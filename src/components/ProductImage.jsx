@@ -6,10 +6,9 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
   const [inView, setInView] = React.useState(priority);
   const wrapperRef = React.useRef(null);
 
-  // Carrega assim que a imagem entra PERTO do viewport (segue o scroll).
-  // rootMargin generoso pré-carrega à frente da rolagem -> o cliente não se
-  // depara com imagem carregando. SEM fila: o navegador (HTTP/2 + lazy nativo)
-  // cuida da concorrência e já prioriza o que está na tela.
+  // Carrega pouco antes de a imagem entrar no viewport, para preparar a rolagem
+  // sem disparar downloads de várias telas de distância na primeira visita.
+  // A prioridade alta fica reservada aos poucos itens marcados como priority.
   // Reset do fade SÓ quando a FOTO troca. Resetar também no flip de `priority`
   // (produto entra/sai do top-2 a cada busca/filtro/reordenação da grade)
   // apagava imagem JÁ carregada: o <img> persiste no DOM, 'load' não dispara de
@@ -26,7 +25,7 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
       (entries) => entries.forEach((entry) => {
         if (entry.isIntersecting) { setInView(true); io.disconnect(); }
       }),
-      { rootMargin: '2500px 0px', threshold: 0.01 }
+      { rootMargin: '900px 0px', threshold: 0.01 }
     );
     io.observe(el);
     return () => io.disconnect();
@@ -63,7 +62,7 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
           srcSet={srcSet}
           sizes={(fullRes || fixedWidth) ? undefined : (sizesProp || "(min-width: 1280px) 22vw, (min-width: 1024px) 30vw, 50vw")}
           alt={alt}
-          loading="eager"
+          loading={priority ? 'eager' : 'lazy'}
           decoding="async"
           fetchPriority={priority ? 'high' : 'auto'}
           onLoad={() => setLoaded(true)}

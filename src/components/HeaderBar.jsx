@@ -87,6 +87,7 @@ const HeaderBar = ({
                   <img
                     src={optimizeImage(config.logoUrl, LOGO_W, 90)}
                     alt={config.brandName}
+                    fetchPriority="high"
                     style={{
                       transform: `scale(${config.logoZoom || 1})`,
                       maxWidth: '180px',
@@ -102,6 +103,7 @@ const HeaderBar = ({
                   <img
                     src={optimizeImage(config.logoUrl, LOGO_W, 90)}
                     alt={config.brandName}
+                    fetchPriority="high"
                     style={{
                       transform: `scale(${config.logoZoom || 1})`,
                       transformOrigin: 'left center',

@@ -24,6 +24,9 @@ export const markWsrvFailed = () => {
 export const optimizeImage = (src, width = 600, quality = 90, sharp = 1) => {
   if (!src || typeof src !== 'string') return src;
   if (src.startsWith('data:') || src.startsWith('blob:')) return src;
+  // Assets do próprio site (ex.: fallback da logo) já são servidos pelo Vercel;
+  // não enviar caminhos relativos ao proxy de imagens externo.
+  if (src.startsWith('/') && !src.startsWith('//')) return src;
   try {
     const clean = src.split('?')[0];
 

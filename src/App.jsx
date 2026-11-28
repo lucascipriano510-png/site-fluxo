@@ -235,7 +235,13 @@ function App() {
   const [config, setConfigState] = useState(() => {
     try {
       const cached = JSON.parse(localStorage.getItem(CONFIG_CACHE_KEY) || 'null');
-      if (cached && Date.now() - cached.ts < CONFIG_CACHE_TTL && cached.data) return { ...SITE_DEFAULT_CONFIG, ...cached.data };
+      if (cached && Date.now() - cached.ts < CONFIG_CACHE_TTL && cached.data) {
+        return {
+          ...SITE_DEFAULT_CONFIG,
+          ...cached.data,
+          logoUrl: cached.data.logoUrl || SITE_DEFAULT_CONFIG.logoUrl,
+        };
+      }
     } catch {}
     return SITE_DEFAULT_CONFIG;
   });

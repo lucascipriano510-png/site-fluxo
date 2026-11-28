@@ -7,7 +7,7 @@ export const DEFAULT_CONFIG = {
   location: 'UBERABA, MG',
   minOrder: 0,
   pixelId: '',
-  logoUrl: '',
+  logoUrl: '/brand-logo-fallback.webp',
   logoZoom: 1.5,
   marqueePhrases: [
     'ALTO PADRÃO EM CADA DETALHE',
@@ -27,7 +27,7 @@ const rowToConfig = (row) => ({
   location: row.location || DEFAULT_CONFIG.location,
   minOrder: Number(row.min_order || 0),
   pixelId: row.pixel_id || '',
-  logoUrl: row.logo_url || '',
+  logoUrl: row.logo_url || DEFAULT_CONFIG.logoUrl,
   logoZoom: Number(row.logo_zoom || 1.5),
   marqueePhrases: Array.isArray(row.marquee_phrases) ? row.marquee_phrases : DEFAULT_CONFIG.marqueePhrases,
   category_images: (row.category_images && typeof row.category_images === 'object') ? row.category_images : {},

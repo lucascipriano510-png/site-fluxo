@@ -4,6 +4,33 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#09090b" />
+    <style>
+      #boot-shell { display: none; position: fixed; inset: 0; z-index: 10000; overflow: hidden; background: #09090b; color: #e5e7eb; font-family: Arial, sans-serif; opacity: 1; }
+      html.boot-shell-active #boot-shell { display: block; }
+      html.boot-shell-active #root { visibility: hidden; }
+      #boot-shell.boot-shell-exiting { display: block; opacity: 0; pointer-events: none; transition: opacity 180ms ease; }
+      .boot-marquee { height: 34px; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0 16px; border-bottom: 1px solid rgba(255,255,255,.08); color: #a1a1aa; background: #09090b; font-size: 9px; font-weight: 800; letter-spacing: .18em; white-space: nowrap; }
+      .boot-header { height: 80px; display: flex; align-items: center; justify-content: center; padding: 0 24px; border-bottom: 1px solid rgba(255,255,255,.08); background: rgba(9,9,11,.96); }
+      .boot-logo { display: block; width: 180px; max-width: 48vw; height: 70px; object-fit: contain; mix-blend-mode: screen; }
+      .boot-benefits { height: 44px; display: flex; align-items: center; gap: 24px; overflow: hidden; padding: 0 24px; border-bottom: 1px solid rgba(255,255,255,.08); color: #a1a1aa; background: #111113; font-size: 11px; font-weight: 600; white-space: nowrap; }
+      .boot-hero { width: 100%; overflow: hidden; background: #09090b; }
+      .boot-hero img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+      @media (min-width: 1024px) {
+        .boot-header { height: 68px; justify-content: flex-start; padding: 0 max(40px, calc((100vw - 1280px) / 2)); }
+        .boot-benefits { justify-content: center; }
+        .boot-hero img { height: 580px; aspect-ratio: auto; }
+      }
+      @media (prefers-reduced-motion: reduce) { #boot-shell.boot-shell-exiting { transition: none; } }
+    </style>
+    <script>
+      try {
+        var _bootPath = window.location.pathname.replace(/\/+$/, '') || '/';
+        var _bootParams = new URLSearchParams(window.location.search);
+        if (_bootPath === '/' && !_bootParams.has('produto') && !_bootParams.has('produto_id') && !_bootParams.has('sacola')) {
+          document.documentElement.classList.add('boot-shell-active');
+        }
+      } catch (e) { /* o shell é um ganho progressivo */ }
+    </script>
     <!-- PWA instalável (manifest só — SEM service worker de propósito: cache de SW
          já causou site desatualizado neste projeto; o ganho aqui é o "instalar app"
          com ícone/standalone, sem risco de servir versão velha) -->
@@ -18,6 +45,18 @@
     <!-- Poster do hero-vídeo: LCP do 1º acesso (63 KB, asset local fixo — ao
          contrário do banner dinâmico removido acima, esta URL nunca muda). -->
     <link rel="preload" as="image" href="/hero-poster.jpg" fetchpriority="high" />
+    <!-- Em primeiro acesso/cache vencido, adianta a logo de fallback junto do HTML. -->
+    <script>
+      try {
+        var _configCache = JSON.parse(localStorage.getItem('@fluxo:config-cache-v1') || 'null');
+        var _hasFreshLogo = !!(_configCache && _configCache.data && _configCache.data.logoUrl && Date.now() - Number(_configCache.ts) < 86400000);
+        if (!_hasFreshLogo) {
+          var _logoPreload = document.createElement('link');
+          _logoPreload.rel = 'preload'; _logoPreload.as = 'image'; _logoPreload.href = '/brand-logo-fallback.webp'; _logoPreload.fetchPriority = 'high';
+          document.head.appendChild(_logoPreload);
+        }
+      } catch (e) { /* fallback de logo segue carregando pelo React */ }
+    </script>
     <!-- Preconnect para reduzir handshake TLS nas requisições críticas -->
     <link rel="preconnect" href="https://tapgnlrjhrhewqlpahvg.supabase.co" crossorigin />
     <!-- wsrv.nl serve TODAS as imagens de produto: preconnect (TLS quente) acelera o 1º paint -->
@@ -29,39 +68,55 @@
          Em 4G ruim o CSS bloqueante do Google segurava o render inteiro. -->
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Anton&family=Archivo:wght@400;500;600;700;800;900&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Anton&family=Archivo:wght@400;500;600;700;800;900&display=swap" /></noscript>
-    <!-- Preload das 2 PRIMEIRAS imagens do grid, com a URL EXATA que ESTE
-         aparelho renderizou na visita anterior (currentSrc salvo pelo App em
-         @fluxo:preload-imgs-v1). Começa o download junto com o JS em vez de
-         esperar a cascata JS→React→catálogo→<img> (~2,5s medidos 2026-07-13).
-         Diferente do preload de banner removido acima, aqui a URL nunca
-         "não bate": é a própria URL da última renderização. SEM crossorigin
-         de propósito — o <img> do card também não tem (par preload↔uso tem
-         que casar, senão baixa dobrado). Host preso em wsrv.nl/supabase. -->
+    <!-- Preload das 2 PRIMEIRAS imagens do grid, com a URL EXATA usada na
+         visita anterior. O trabalho começa depois do paint inicial e com baixa
+         prioridade para não competir com a marca e o poster do hero. -->
     <script>
       try {
-        JSON.parse(localStorage.getItem('@fluxo:preload-imgs-v1') || '[]').slice(0, 2).forEach(function (u) {
-          if (typeof u !== 'string') return;
-          if (u.indexOf('https://wsrv.nl/') !== 0 && u.indexOf('https://tapgnlrjhrhewqlpahvg.supabase.co/') !== 0) return;
-          var l = document.createElement('link');
-          l.rel = 'preload'; l.as = 'image'; l.href = u; l.fetchPriority = 'high';
-          document.head.appendChild(l);
+        var _preloadFirstProductImages = function () {
+          try {
+            JSON.parse(localStorage.getItem('@fluxo:preload-imgs-v1') || '[]').slice(0, 2).forEach(function (u) {
+              if (typeof u !== 'string') return;
+              if (u.indexOf('https://wsrv.nl/') !== 0 && u.indexOf('https://tapgnlrjhrhewqlpahvg.supabase.co/') !== 0) return;
+              var l = document.createElement('link');
+              l.rel = 'preload'; l.as = 'image'; l.href = u; l.fetchPriority = 'low';
+              document.head.appendChild(l);
+            });
+          } catch (e) { /* sem localStorage/JSON ruim: segue sem preload */ }
+        };
+        window.requestAnimationFrame(function () {
+          window.requestAnimationFrame(function () {
+            if ('requestIdleCallback' in window) window.requestIdleCallback(_preloadFirstProductImages, { timeout: 1600 });
+            else window.setTimeout(_preloadFirstProductImages, 350);
+          });
         });
       } catch (e) { /* sem localStorage/JSON ruim: segue sem preload */ }
     </script>
-    <!-- FETCH ADIANTADO DO CATÁLOGO: a mesma query do fetchProducts()
-         (src/lib/supabase.js — mudou lá, muda AQUI) disparada no parse do HTML,
-         antes de baixar o bundle. No 1º acesso isso corta a cascata
-         bundle→React→fetch: quando o App monta, o JSON (~16 KB gz) já chegou
-         ou está a caminho. O App consome window.__fluxoProducts UMA vez
-         (App.jsx, load de produtos); polling segue pelo client normal.
-         A chave é a MESMA publishable exposta no bundle (supabaseClient.js). -->
+    <!-- FETCH ADIANTADO DO CATÁLOGO: mantém a cascata bundle→React→fetch curta,
+         mas só começa depois de duas oportunidades de paint do shell. A primeira
+         dobra não depende da rede/Supabase; os dados começam a montar em segundo
+         plano e o App consome window.__fluxoProducts uma vez. -->
     <script>
       try {
         var _fk = 'sb_publishable_XaGrDdX2df8qolf2WocwuQ_FsVP1-kW';
-        window.__fluxoProducts = fetch(
-          'https://tapgnlrjhrhewqlpahvg.supabase.co/rest/v1/products?select=*&order=id.asc',
-          { headers: { apikey: _fk, Authorization: 'Bearer ' + _fk } }
-        ).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+        window.__fluxoProducts = new Promise(function (resolve) {
+          var _startCatalogFetch = function () {
+            fetch('https://tapgnlrjhrhewqlpahvg.supabase.co/rest/v1/products?select=*&order=id.asc', {
+              headers: { apikey: _fk, Authorization: 'Bearer ' + _fk }
+            }).then(function (r) { return r.ok ? r.json() : null; }).then(resolve).catch(function () { resolve(null); });
+          };
+          var _afterFirstPaint = function () {
+            if (window.requestAnimationFrame) {
+              window.requestAnimationFrame(function () {
+                window.requestAnimationFrame(function () {
+                  if ('requestIdleCallback' in window) window.requestIdleCallback(_startCatalogFetch, { timeout: 1200 });
+                  else window.setTimeout(_startCatalogFetch, 250);
+                });
+              });
+            } else window.setTimeout(_startCatalogFetch, 250);
+          };
+          _afterFirstPaint();
+        });
       } catch (e) { /* sem fetch adiantado: App busca como sempre */ }
     </script>
     <title>FLUXO OUTLET</title>
@@ -87,6 +142,12 @@
     <meta name="twitter:image" content="https://fluxooutlet.com.br/og-image.jpg" />
   </head>
   <body>
+    <div id="boot-shell">
+      <div class="boot-marquee">✦ STREETWEAR E GRIFE MASCULINA&nbsp; · &nbsp;PEÇA ESCOLHIDA A DEDO&nbsp; · &nbsp;DAQUI DE UBERABA ✦</div>
+      <header class="boot-header"><img class="boot-logo" src="/brand-logo-fallback.webp" alt="Fluxo Outlet — streetwear premium" fetchpriority="high" /></header>
+      <div class="boot-benefits" aria-label="Benefícios da loja"><span>Entrega no mesmo dia em Uberaba</span><span>Retire na loja</span><span>Frete grátis em Uberaba</span><span>Até 4x sem juros</span><span>5% OFF no Pix</span></div>
+      <main class="boot-hero"><img src="/hero-poster.jpg" alt="Fluxo Outlet — coleção streetwear" fetchpriority="high" /></main>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

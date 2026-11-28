@@ -6,6 +6,28 @@ import React from 'react';
 // o poster. Pra voltar ao carrossel: restaurar <BannerCarousel/> no App.jsx.
 const HeroVideo = () => {
   const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  const [videoReady, setVideoReady] = React.useState(false);
+
+  React.useEffect(() => {
+    if (reduce) return;
+    let idleId = 0;
+    let timerId = 0;
+    const startWhenIdle = () => {
+      if ('requestIdleCallback' in window) {
+        idleId = window.requestIdleCallback(() => setVideoReady(true), { timeout: 2500 });
+      } else {
+        timerId = window.setTimeout(() => setVideoReady(true), 1500);
+      }
+    };
+    if (document.readyState === 'complete') startWhenIdle();
+    else window.addEventListener('load', startWhenIdle, { once: true });
+    return () => {
+      window.removeEventListener('load', startWhenIdle);
+      if ('cancelIdleCallback' in window && idleId) window.cancelIdleCallback(idleId);
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [reduce]);
+
   return (
     <section className="flux-hero-stage">
       <div className="flux-hero relative w-full overflow-hidden bg-[var(--flux-void)] select-none">
@@ -13,13 +35,13 @@ const HeroVideo = () => {
           <img src="/hero-poster.jpg" alt="Fluxo Outlet" className="flux-hero__media w-full aspect-video lg:aspect-auto lg:h-[580px] object-cover" draggable={false} />
         ) : (
           <video
-            src="/hero-brand.mp4"
+            src={videoReady ? '/hero-brand.mp4' : undefined}
             poster="/hero-poster.jpg"
             autoPlay
             muted
             loop
             playsInline
-            preload="metadata"
+            preload="none"
             aria-label="Fluxo Outlet"
             className="flux-hero__media w-full aspect-video lg:aspect-auto lg:h-[580px] object-cover"
           />
