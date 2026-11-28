@@ -79,14 +79,15 @@
               if (typeof u !== 'string') return;
               if (u.indexOf('https://wsrv.nl/') !== 0 && u.indexOf('https://tapgnlrjhrhewqlpahvg.supabase.co/') !== 0) return;
               var l = document.createElement('link');
-              l.rel = 'preload'; l.as = 'image'; l.href = u; l.fetchPriority = 'high';
+              l.rel = 'preload'; l.as = 'image'; l.href = u; l.fetchPriority = 'low';
               document.head.appendChild(l);
             });
           } catch (e) { /* sem localStorage/JSON ruim: segue sem preload */ }
         };
         window.requestAnimationFrame(function () {
           window.requestAnimationFrame(function () {
-            window.setTimeout(_preloadFirstProductImages, 100);
+            if ('requestIdleCallback' in window) window.requestIdleCallback(_preloadFirstProductImages, { timeout: 1600 });
+            else window.setTimeout(_preloadFirstProductImages, 350);
           });
         });
       } catch (e) { /* sem localStorage/JSON ruim: segue sem preload */ }
@@ -108,7 +109,8 @@
             if (window.requestAnimationFrame) {
               window.requestAnimationFrame(function () {
                 window.requestAnimationFrame(function () {
-                  _startCatalogFetch();
+                  if ('requestIdleCallback' in window) window.requestIdleCallback(_startCatalogFetch, { timeout: 1200 });
+                  else window.setTimeout(_startCatalogFetch, 250);
                 });
               });
             } else window.setTimeout(_startCatalogFetch, 250);

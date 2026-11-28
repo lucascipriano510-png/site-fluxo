@@ -44,10 +44,18 @@ function startApp() {
 }
 
 function startAfterFirstPaint() {
+  const startWhenIdle = () => {
+    if ("requestIdleCallback" in window) {
+      window.requestIdleCallback(startApp, { timeout: 1200 });
+    } else {
+      window.setTimeout(startApp, 300);
+    }
+  };
+
   if (window.requestAnimationFrame) {
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.setTimeout(startApp, 80)));
+    window.requestAnimationFrame(() => window.requestAnimationFrame(startWhenIdle));
   } else {
-    window.setTimeout(startApp, 150);
+    window.setTimeout(startApp, 300);
   }
 }
 
