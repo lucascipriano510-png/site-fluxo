@@ -37,6 +37,25 @@ async function getAuthenticatedUser(req) {
 }
 
 export default async function handler(req, res) {
+  if (req.method === "GET") {
+    try {
+      const user = await getAuthenticatedUser(req);
+      if (!user || user.id !== process.env.META_ADMIN_USER_ID)
+        return json(res, 401, { error: "Unauthorized" });
+
+      const appId = String(process.env.META_APP_ID || "");
+      if (!validMetaId(appId))
+        return json(res, 503, { error: "Onboarding is not configured on the server." });
+
+      return json(res, 200, { app_id: appId });
+    } catch (error) {
+      console.error("[whatsapp-onboarding] app ID lookup failed", {
+        message: error instanceof Error ? error.message : "unknown",
+      });
+      return json(res, 500, { error: "Could not load the Meta app configuration." });
+    }
+  }
+
   if (req.method !== "POST") return json(res, 405, { error: "Method not allowed" });
 
   const required = [

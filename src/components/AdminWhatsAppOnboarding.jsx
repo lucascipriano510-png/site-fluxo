@@ -16,7 +16,6 @@ const META_ORIGINS = new Set([
   "https://business.facebook.com",
 ]);
 
-const META_APP_ID = import.meta.env.VITE_META_APP_ID;
 const META_CONFIG_ID = import.meta.env.VITE_META_WHATSAPP_CONFIG_ID;
 const META_GRAPH_VERSION = import.meta.env.VITE_META_GRAPH_VERSION || "v25.0";
 
@@ -56,6 +55,7 @@ export default function AdminWhatsAppOnboarding() {
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
+  const [metaAppId, setMetaAppId] = useState("");
   const [sdkReady, setSdkReady] = useState(false);
   const [status, setStatus] = useState("idle");
   const [message, setMessage] = useState("Nenhuma conta do WhatsApp conectada por aqui.");
@@ -82,14 +82,56 @@ export default function AdminWhatsAppOnboarding() {
   }, []);
 
   useEffect(() => {
-    if (!session || !META_APP_ID || !META_CONFIG_ID) return undefined;
+    if (!session) {
+      setMetaAppId("");
+      setSdkReady(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const loadMetaAppId = async () => {
+      try {
+        const {
+          data: { session: activeSession },
+        } = await supabase.auth.getSession();
+        if (!activeSession?.access_token)
+          throw new Error("Sua sessão administrativa expirou. Entre novamente.");
+
+        const response = await fetch("/api/meta/whatsapp/onboarding", {
+          headers: { Authorization: `Bearer ${activeSession.access_token}` },
+        });
+        const body = await response.json().catch(() => ({}));
+        const appId = String(body.app_id || "");
+        if (!response.ok || !/^\d{5,32}$/.test(appId))
+          throw new Error(body.error || "Não foi possível carregar a configuração da Meta.");
+
+        if (!cancelled) setMetaAppId(appId);
+      } catch (error) {
+        if (!cancelled) {
+          setStatus("error");
+          setMessage(
+            error instanceof Error
+              ? error.message
+              : "Não foi possível carregar a configuração da Meta.",
+          );
+        }
+      }
+    };
+    loadMetaAppId();
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (!session || !metaAppId || !META_CONFIG_ID) return undefined;
     let cancelled = false;
     const existing = document.getElementById("facebook-jssdk");
 
     window.fbAsyncInit = () => {
       if (!window.FB || cancelled) return;
       window.FB.init({
-        appId: META_APP_ID,
+        appId: metaAppId,
         cookie: true,
         xfbml: true,
         version: META_GRAPH_VERSION,
@@ -111,7 +153,7 @@ export default function AdminWhatsAppOnboarding() {
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, metaAppId]);
 
   const sendOnboarding = useCallback(async () => {
     const { code, wabaId, phoneNumberId } = signupRef.current;
@@ -177,7 +219,7 @@ export default function AdminWhatsAppOnboarding() {
   }, [sendOnboarding]);
 
   const startSignup = () => {
-    if (!window.FB || !sdkReady || !META_CONFIG_ID) return;
+    if (!window.FB || !sdkReady || !metaAppId || !META_CONFIG_ID) return;
     signupRef.current = initialSignup;
     setStatus("opening");
     setMessage("Abrindo a Meta em uma janela segura…");
@@ -293,7 +335,7 @@ export default function AdminWhatsAppOnboarding() {
     );
   }
 
-  const isConfigured = Boolean(META_APP_ID && META_CONFIG_ID);
+  const isConfigured = Boolean(metaAppId && META_CONFIG_ID);
   return (
     <main className="min-h-dvh bg-zinc-950 px-5 py-8 text-zinc-100 sm:py-12">
       <section className="mx-auto w-full max-w-2xl">
@@ -341,9 +383,9 @@ export default function AdminWhatsAppOnboarding() {
         {!isConfigured && (
           <p className="mt-6 rounded-xl bg-amber-400/10 px-4 py-3 text-sm leading-6 text-amber-100">
             <CircleAlert className="mr-2 inline-block" size={17} />
-            O Embedded Signup desta tela é opcional e só pode ser iniciado quando{" "}
-            <code>VITE_META_APP_ID</code> e <code>VITE_META_WHATSAPP_CONFIG_ID</code> estiverem
-            configurados. A ausência do Config ID não bloqueia o webhook nem a WhatsApp Cloud API.
+            Esta tela usa o App ID da Meta do servidor e o Configuration ID do Embedded Signup, que
+            são valores diferentes. A ausência do Configuration ID não bloqueia o webhook nem a
+            WhatsApp Cloud API.
           </p>
         )}
         <div className="mt-10 border-t border-white/10 pt-5 text-sm leading-6 text-zinc-400">
