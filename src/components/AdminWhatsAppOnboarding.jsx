@@ -157,7 +157,7 @@ export default function AdminWhatsAppOnboarding() {
 
   const sendOnboarding = useCallback(async () => {
     const { code, wabaId, phoneNumberId } = signupRef.current;
-    if (!code || !wabaId || !phoneNumberId || sendingRef.current) return;
+    if (!code || !wabaId || sendingRef.current) return;
     sendingRef.current = true;
     setStatus("waiting");
     setMessage("Concluindo a conexão segura com a Meta…");
@@ -173,13 +173,21 @@ export default function AdminWhatsAppOnboarding() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${activeSession.access_token}`,
         },
-        body: JSON.stringify({ code, waba_id: wabaId, phone_number_id: phoneNumberId }),
+        body: JSON.stringify({
+          code,
+          waba_id: wabaId,
+          ...(phoneNumberId ? { phone_number_id: phoneNumberId } : {}),
+        }),
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || !body.ok)
         throw new Error(body.error || "Não foi possível salvar a conexão.");
       setStatus("connected");
-      setMessage("WhatsApp conectado e pronto para uso.");
+      setMessage(
+        body.webhook_subscribed
+          ? "WhatsApp conectado e inscrição do webhook ativa."
+          : "Conexão salva, mas a Meta não confirmou a inscrição do webhook. Não envie mensagens reais até revisar essa inscrição.",
+      );
     } catch (error) {
       setStatus("error");
       setMessage(error instanceof Error ? error.message : "Ocorreu um erro ao conectar.");
@@ -192,14 +200,17 @@ export default function AdminWhatsAppOnboarding() {
     const onMessage = (event) => {
       const signup = parseSignupMessage(event);
       if (!signup) return;
-      if (signup.eventName === "FINISH") {
+      if (
+        signup.eventName === "FINISH" ||
+        signup.eventName === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING"
+      ) {
         const wabaId = String(signup.data.waba_id || signup.data.wabaId || "");
         const phoneNumberId = String(
           signup.data.phone_number_id || signup.data.phoneNumberId || "",
         );
-        if (!wabaId || !phoneNumberId) {
+        if (!wabaId) {
           setStatus("error");
-          setMessage("A Meta não enviou os identificadores necessários. Tente novamente.");
+          setMessage("A Meta não enviou o ID da conta WhatsApp. Tente novamente.");
           return;
         }
         signupRef.current = { ...signupRef.current, wabaId, phoneNumberId };
@@ -208,7 +219,12 @@ export default function AdminWhatsAppOnboarding() {
         sendOnboarding();
       } else if (signup.eventName === "CANCEL") {
         setStatus("cancelled");
-        setMessage("A conexão foi cancelada na Meta. Nenhuma alteração foi salva.");
+        const currentStep = String(signup.data.current_step || "");
+        setMessage(
+          currentStep
+            ? `A conexão foi cancelada na etapa ${currentStep}. Nenhuma alteração foi salva.`
+            : "A conexão foi cancelada na Meta. Nenhuma alteração foi salva.",
+        );
       } else if (signup.eventName === "ERROR") {
         setStatus("error");
         setMessage("A Meta informou um erro no onboarding. Revise a configuração e tente de novo.");
@@ -217,6 +233,18 @@ export default function AdminWhatsAppOnboarding() {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [sendOnboarding]);
+
+  useEffect(() => {
+    if (status !== "waiting" || message !== "Aguardando a confirmação final da Meta…")
+      return undefined;
+    const timeout = window.setTimeout(() => {
+      setStatus("error");
+      setMessage(
+        "A Meta fechou sem retornar os dados da conta WhatsApp. Você pode tentar novamente; se fechar após as permissões, envie um print da última tela.",
+      );
+    }, 60_000);
+    return () => window.clearTimeout(timeout);
+  }, [status, message]);
 
   const startSignup = () => {
     if (!window.FB || !sdkReady || !metaAppId || !META_CONFIG_ID) return;

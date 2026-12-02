@@ -77,12 +77,14 @@ export default async function handler(req, res) {
       return json(res, 401, { error: "Unauthorized" });
 
     const { code, waba_id: wabaId, phone_number_id: phoneNumberId } = req.body || {};
+    const hasPhoneNumberId =
+      phoneNumberId !== undefined && phoneNumberId !== null && phoneNumberId !== "";
     if (
       typeof code !== "string" ||
       code.length < 8 ||
       code.length > 4096 ||
       !validMetaId(wabaId) ||
-      !validMetaId(phoneNumberId)
+      (hasPhoneNumberId && (typeof phoneNumberId !== "string" || !validMetaId(phoneNumberId)))
     ) {
       return json(res, 400, { error: "Invalid onboarding payload." });
     }
@@ -100,6 +102,47 @@ export default async function handler(req, res) {
         status: tokenResponse.status,
       });
       return json(res, 502, { error: "Meta did not authorize the connection." });
+    }
+
+    let resolvedPhoneNumberId = hasPhoneNumberId ? phoneNumberId : "";
+    if (!resolvedPhoneNumberId) {
+      const phoneNumbersUrl = new URL(
+        `https://graph.facebook.com/${GRAPH_VERSION}/${wabaId}/phone_numbers`,
+      );
+      phoneNumbersUrl.searchParams.set("fields", "id,display_phone_number");
+      phoneNumbersUrl.searchParams.set("limit", "100");
+      const phoneNumbersResponse = await fetch(phoneNumbersUrl, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: "application/json",
+        },
+      });
+      const phoneNumbersPayload = await phoneNumbersResponse.json().catch(() => ({}));
+      if (!phoneNumbersResponse.ok) {
+        console.warn("[whatsapp-onboarding] phone number lookup failed", {
+          status: phoneNumbersResponse.status,
+        });
+        return json(502, {
+          error: "A Meta autorizou a conta, mas não foi possível localizar o número WhatsApp.",
+        });
+      }
+
+      const phoneNumberIds = Array.isArray(phoneNumbersPayload.data)
+        ? phoneNumbersPayload.data.map((phone) => String(phone?.id || "")).filter(validMetaId)
+        : [];
+      if (phoneNumberIds.length === 0) {
+        return json(res, 409, {
+          error:
+            "A Meta não retornou um número WhatsApp para essa conta. Nenhuma conexão foi salva.",
+        });
+      }
+      if (phoneNumberIds.length > 1) {
+        return json(res, 409, {
+          error:
+            "A Meta retornou mais de um número. Não selecionei nenhum para evitar conectar o número errado; tente novamente após escolher o número correto no fluxo.",
+        });
+      }
+      resolvedPhoneNumberId = phoneNumberIds[0];
     }
 
     const subscribeResponse = await fetch(
@@ -124,7 +167,7 @@ export default async function handler(req, res) {
     const connection = {
       business_id: process.env.META_BUSINESS_ID,
       waba_id: String(wabaId),
-      phone_number_id: String(phoneNumberId),
+      phone_number_id: resolvedPhoneNumberId,
       meta_app_id: process.env.META_APP_ID,
       status: "connected",
       connected_at: new Date().toISOString(),
@@ -158,7 +201,7 @@ export default async function handler(req, res) {
       status: "connected",
       webhook_subscribed: subscribed,
       waba_id: String(wabaId),
-      phone_number_id: String(phoneNumberId),
+      phone_number_id: resolvedPhoneNumberId,
     });
   } catch (error) {
     console.error("[whatsapp-onboarding] unexpected failure", {
