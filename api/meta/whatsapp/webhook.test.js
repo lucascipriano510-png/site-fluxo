@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 
 process.env.SUPABASE_URL ||= 'https://supabase.test';
 process.env.SUPABASE_SERVICE_ROLE_KEY ||= 'service-role-test-only';
-const { default: webhookHandler, extractInboundMessages, verifyChallenge, verifyMetaSignature } = await import('./webhook.js');
+const { default: webhookHandler, extractInboundMessages, extractMessageStatuses, verifyChallenge, verifyMetaSignature } = await import('./webhook.js');
 
 const APP_SECRET = 'local-test-only';
 
@@ -51,6 +51,10 @@ test('extrai mensagem recebida, telefone e referral, ignorando status e IDs dupl
   assert.equal(messages[0].content, 'Olá, gostaria de saber o preço.');
   assert.equal(messages[0].referral.source_type, 'ad');
   assert.equal(messages[0].phone_number_id, '1234567890');
+  const statuses = extractMessageStatuses(payload);
+  assert.equal(statuses.length, 1);
+  assert.equal(statuses[0].meta_message_id, 'wamid.outgoing');
+  assert.equal(statuses[0].delivery_status, 'delivered');
 });
 
 test('não interpreta status de entrega nem mensagem sem número como venda', () => {
@@ -64,7 +68,7 @@ test('não interpreta status de entrega nem mensagem sem número como venda', ()
   assert.deepEqual(extractInboundMessages(payload), []);
 });
 
-test('persiste contato e mensagem recebida via PostgREST simulado, sem registrar status como conversa', async () => {
+test('persiste mensagem inbound e envia callbacks de status ao RPC sem tratá-los como conversa', async () => {
   const raw = Buffer.from(JSON.stringify({
     object: 'whatsapp_business_account',
     entry: [{ changes: [{ field: 'messages', value: {
@@ -101,7 +105,7 @@ test('persiste contato e mensagem recebida via PostgREST simulado, sem registrar
 
     await webhookHandler(req, res);
     assert.equal(result.statusCode, 200);
-    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1 });
+    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, statuses: 1 });
     const contactUpserts = calls.filter((call) => call.method === 'POST' && call.url.includes('whatsapp_crm_contacts?'));
     assert.equal(contactUpserts.length, 2);
     assert.equal(contactUpserts[0].body[0].phone_digits, '5534999990000');
@@ -110,6 +114,10 @@ test('persiste contato e mensagem recebida via PostgREST simulado, sem registrar
     assert.equal(messageInsert.body[0].meta_message_id, 'wamid.persist.test');
     assert.equal(messageInsert.body[0].direction, 'inbound');
     assert.equal(messageInsert.body[0].content, 'Teste local; não é uma venda.');
+    const statusRpc = calls.find((call) => call.url.includes('/rpc/whatsapp_crm_record_message_status'));
+    assert.equal(statusRpc.method, 'POST');
+    assert.equal(statusRpc.body.p_meta_message_id, 'wamid.status.test');
+    assert.equal(statusRpc.body.p_status, 'delivered');
     assert.equal(calls.some((call) => call.url.includes('orders')), false);
   } finally {
     globalThis.fetch = oldFetch;

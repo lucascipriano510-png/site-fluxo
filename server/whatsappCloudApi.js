@@ -1,0 +1,154 @@
+import { createDecipheriv } from 'node:crypto';
+import { getServerSupabaseConfig } from './whatsappAdmin.js';
+
+const GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v25.0';
+const TEMPLATE_NAME = 'fluxo_rewards';
+const TEMPLATE_LANGUAGE = 'pt_BR';
+
+export class WhatsAppCloudError extends Error {
+  constructor(message, { status = 502, code = null, graphStatus = null } = {}) {
+    super(message);
+    this.name = 'WhatsAppCloudError';
+    this.status = status;
+    this.code = code;
+    this.graphStatus = graphStatus;
+  }
+}
+
+function decryptToken(row) {
+  const key = Buffer.from(process.env.META_TOKEN_ENCRYPTION_KEY || '', 'base64');
+  if (key.length !== 32) throw new WhatsAppCloudError('A chave de descriptografia da conexão não está configurada.', { status: 503 });
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(row.access_token_iv, 'base64'));
+    decipher.setAuthTag(Buffer.from(row.access_token_tag, 'base64'));
+    return Buffer.concat([
+      decipher.update(Buffer.from(row.access_token_ciphertext, 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+  } catch {
+    throw new WhatsAppCloudError('Não foi possível abrir a conexão WhatsApp armazenada.', { status: 503 });
+  }
+}
+
+export async function loadConnectedWhatsApp() {
+  const { url, serviceRoleKey } = getServerSupabaseConfig();
+  if (!url || !serviceRoleKey) throw new WhatsAppCloudError('WhatsApp/Supabase não configurado no servidor.', { status: 503 });
+  const endpoint = new URL('/rest/v1/whatsapp_meta_connections', url);
+  endpoint.searchParams.set('select', 'business_id,waba_id,phone_number_id,access_token_ciphertext,access_token_iv,access_token_tag');
+  endpoint.searchParams.set('status', 'eq.connected');
+  endpoint.searchParams.set('order', 'connected_at.desc.nullslast');
+  endpoint.searchParams.set('limit', '1');
+  const response = await fetch(endpoint, {
+    headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}`, Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new WhatsAppCloudError('Não foi possível consultar a conexão WhatsApp.', { status: 503 });
+  const [row] = await response.json();
+  if (!row) throw new WhatsAppCloudError('Nenhuma conexão WhatsApp Cloud API ativa foi encontrada.', { status: 503, code: 'whatsapp_connection_missing' });
+  return {
+    wabaId: row.waba_id,
+    phoneNumberId: row.phone_number_id,
+    accessToken: decryptToken(row),
+  };
+}
+
+export async function graphRequest(connection, path, { method = 'GET', body } = {}) {
+  const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}${path}`);
+  const response = await fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${connection.accessToken}`,
+      Accept: 'application/json',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    cache: 'no-store',
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = payload?.error || {};
+    const message = String(error.message || 'A API da Meta recusou o envio.').slice(0, 500);
+    throw new WhatsAppCloudError(message, {
+      status: 502,
+      code: error.code == null ? null : String(error.code),
+      graphStatus: response.status,
+    });
+  }
+  return payload;
+}
+
+export async function loadApprovedRewardsTemplate(connection) {
+  const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}/${connection.wabaId}/message_templates`);
+  url.searchParams.set('name', TEMPLATE_NAME);
+  url.searchParams.set('fields', 'name,status,language,category,components');
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${connection.accessToken}`, Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = payload?.error || {};
+    throw new WhatsAppCloudError(String(error.message || 'Não foi possível verificar o template na Meta.').slice(0, 500), {
+      status: 502,
+      code: error.code == null ? null : String(error.code),
+      graphStatus: response.status,
+    });
+  }
+
+  const templates = Array.isArray(payload.data) ? payload.data : [];
+  const template = templates.find((item) => item.name === TEMPLATE_NAME && item.language === TEMPLATE_LANGUAGE);
+  if (!template) throw new WhatsAppCloudError('O template fluxo_rewards em pt_BR ainda não está disponível na conta conectada.', { status: 409, code: 'rewards_template_missing' });
+  if (template.status !== 'APPROVED' || template.category !== 'MARKETING') {
+    throw new WhatsAppCloudError('O template fluxo_rewards precisa estar aprovado na categoria MARKETING.', { status: 409, code: 'rewards_template_not_approved' });
+  }
+  const components = Array.isArray(template.components) ? template.components : [];
+  const bodyText = components.find((component) => component.type === 'BODY')?.text || '';
+  if (!bodyText.includes('{{1}}')) {
+    throw new WhatsAppCloudError('O template fluxo_rewards precisa ter {{1}} no corpo para o nome do cliente.', { status: 409, code: 'rewards_template_parameter_mismatch' });
+  }
+  if (!/15\s*%/i.test(bodyText) || !/30\s*dias?/i.test(bodyText)) {
+    throw new WhatsAppCloudError('O corpo aprovado do template fluxo_rewards precisa informar 15% OFF e validade de 30 dias.', { status: 409, code: 'rewards_template_terms_mismatch' });
+  }
+  const buttons = components.find((component) => component.type === 'BUTTONS')?.buttons || [];
+  const copyCodeIndex = buttons.findIndex((button) => button.type === 'COPY_CODE');
+  if (copyCodeIndex < 0) {
+    throw new WhatsAppCloudError('O template fluxo_rewards precisa conter o botão COPY_CODE da Meta.', { status: 409, code: 'rewards_template_copy_button_missing' });
+  }
+  return { name: TEMPLATE_NAME, language: TEMPLATE_LANGUAGE, copyCodeIndex };
+}
+
+export async function sendWhatsAppText(connection, { to, text }) {
+  return graphRequest(connection, `/${connection.phoneNumberId}/messages`, {
+    method: 'POST',
+    body: {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'text',
+      text: { preview_url: false, body: text },
+    },
+  });
+}
+
+export async function sendWhatsAppRewardsTemplate(connection, template, { to, name, code }) {
+  return graphRequest(connection, `/${connection.phoneNumberId}/messages`, {
+    method: 'POST',
+    body: {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'template',
+      template: {
+        name: template.name,
+        language: { code: template.language },
+        components: [
+          { type: 'body', parameters: [{ type: 'text', text: name }] },
+          {
+            type: 'button',
+            sub_type: 'copy_code',
+            index: template.copyCodeIndex,
+            parameters: [{ type: 'coupon_code', coupon_code: code }],
+          },
+        ],
+      },
+    },
+  });
+}

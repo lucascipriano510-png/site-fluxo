@@ -104,9 +104,19 @@ export default async function handler(req, res) {
       if (!contact) return sendJson(res, 404, { error: 'Contato não encontrado.' });
 
       const messages = contact.contact_id ? await readRest(restUrl(base, 'whatsapp_crm_messages', {
-        select: 'id,meta_message_id,direction,message_type,content,message_at,referral,phone_number_id',
+        select: 'id,meta_message_id,direction,message_type,content,message_at,referral,phone_number_id,delivery_status,delivery_status_at,error_code,error_detail,template_name,reward_id',
         contact_id: `eq.${contact.contact_id}`, order: 'message_at.asc', limit: 500,
       }), serviceRoleKey) : [];
+      const rewardIds = [...new Set(messages.map((message) => message.reward_id).filter(Boolean))];
+      const rewardMap = new Map();
+      if (rewardIds.length) {
+        const rewards = await readRest(restUrl(base, 'loyalty_rewards', {
+          select: 'id,code,status,cycle_number,discount_percent,max_discount,issued_at,expires_at,redeemed_at,redeemed_order_id,discount_amount,origin_order_id',
+          id: `in.(${rewardIds.join(',')})`, limit: 200,
+        }), serviceRoleKey);
+        for (const reward of rewards) rewardMap.set(reward.id, reward);
+      }
+      for (const message of messages) message.reward = rewardMap.get(message.reward_id) || null;
       const orders = contact.phone_digits ? await readRest(restUrl(base, 'orders', {
         select: 'id,order_number,items,value,status,created_at,sales_channel,meta_purchase_event_id',
         phone_digits: `eq.${contact.phone_digits}`, order: 'created_at.desc', limit: 200,

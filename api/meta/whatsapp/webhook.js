@@ -84,6 +84,35 @@ export function extractInboundMessages(payload) {
   return result;
 }
 
+export function extractMessageStatuses(payload) {
+  const result = [];
+  if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload.entry)) return result;
+  for (const entry of payload.entry) {
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      if (change?.field !== 'messages') continue;
+      const value = change?.value || {};
+      for (const status of Array.isArray(value.statuses) ? value.statuses : []) {
+        const metaMessageId = String(status?.id || '').trim();
+        const deliveryStatus = String(status?.status || '').toLowerCase();
+        if (!metaMessageId || !['sent', 'delivered', 'read', 'failed'].includes(deliveryStatus)) continue;
+        const rawTimestamp = Number(status?.timestamp);
+        const statusAt = Number.isFinite(rawTimestamp) && rawTimestamp > 0
+          ? new Date(rawTimestamp * 1000).toISOString()
+          : new Date().toISOString();
+        const firstError = Array.isArray(status?.errors) ? status.errors[0] : null;
+        result.push({
+          meta_message_id: metaMessageId,
+          delivery_status: deliveryStatus,
+          delivery_status_at: statusAt,
+          error_code: firstError?.code == null ? null : String(firstError.code).slice(0, 80),
+          error_detail: String(firstError?.error_data?.details || firstError?.message || firstError?.title || '').slice(0, 500) || null,
+        });
+      }
+    }
+  }
+  return [...new Map(result.map((status) => [`${status.meta_message_id}:${status.delivery_status}`, status])).values()];
+}
+
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -183,6 +212,22 @@ async function persistInboundMessages(messages) {
   return { received: messages.length, stored: uniqueMessages.length };
 }
 
+async function persistMessageStatuses(statuses) {
+  for (const status of statuses) {
+    await postgrest('rpc/whatsapp_crm_record_message_status', {
+      method: 'POST',
+      body: JSON.stringify({
+        p_meta_message_id: status.meta_message_id,
+        p_status: status.delivery_status,
+        p_status_at: status.delivery_status_at,
+        p_error_code: status.error_code,
+        p_error_detail: status.error_detail,
+      }),
+    });
+  }
+  return { statuses: statuses.length };
+}
+
 function queryOf(req) {
   if (req.query && Object.keys(req.query).length) return req.query;
   return Object.fromEntries(new URL(req.url || '/', 'https://localhost').searchParams.entries());
@@ -221,9 +266,11 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, ignored: true });
 
   const messages = extractInboundMessages(payload);
+  const statuses = extractMessageStatuses(payload);
   try {
     const result = await persistInboundMessages(messages);
-    return res.status(200).json({ ok: true, ...result });
+    await persistMessageStatuses(statuses);
+    return res.status(200).json({ ok: true, ...result, statuses: statuses.length });
   } catch {
     return res.status(500).json({ error: 'Could not persist WhatsApp event; Meta may retry.' });
   }

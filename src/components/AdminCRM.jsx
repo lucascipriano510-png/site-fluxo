@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ChevronLeft, Clock, MessageCircle, Phone, Plus, RefreshCcw, Search, ShoppingBag, UserRound } from 'lucide-react';
-import { createWhatsAppCrmTask, fetchWhatsAppCrmContacts, fetchWhatsAppCrmHistory, fetchWhatsAppCrmMetrics, fetchWhatsAppCrmTasks, updateWhatsAppCrmTask } from '../lib/whatsappCrm';
+import { AlertCircle, Check, CheckCheck, ChevronLeft, Clock, Gift, MessageCircle, Phone, Plus, RefreshCcw, Search, Send, ShoppingBag, Tag, UserRound } from 'lucide-react';
+import { createWhatsAppCrmTask, fetchWhatsAppCrmContacts, fetchWhatsAppCrmHistory, fetchWhatsAppCrmMetrics, fetchWhatsAppCrmTasks, sendWhatsAppCrmRewards, sendWhatsAppCrmText, setWhatsAppCrmMarketingConsent, updateWhatsAppCrmTask } from '../lib/whatsappCrm';
 import ManualSale from './ManualSale';
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -22,6 +22,24 @@ function timelineFor(history) {
   ].sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0));
 }
 
+function newRequestId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+    const value = Math.floor(Math.random() * 16);
+    return (char === 'x' ? value : (value & 3) | 8).toString(16);
+  });
+}
+
+function DeliveryIndicator({ status }) {
+  if (status === 'failed') return <AlertCircle size={12} className="text-rose-400" aria-label="Falhou" />;
+  if (status === 'read' || status === 'delivered') return <CheckCheck size={12} className="text-sky-300" aria-label={status === 'read' ? 'Lida' : 'Entregue'} />;
+  if (status === 'sent') return <Check size={12} className="text-zinc-400" aria-label="Aceita pela Meta" />;
+  if (status === 'pending') return <Clock size={12} className="text-amber-300" aria-label="Aguardando envio" />;
+  return <MessageCircle size={12} className="text-zinc-500" aria-label="Status não confirmado" />;
+}
+
+const REWARD_STATUS = { ACTIVE: 'Ativo', REDEEMED: 'Utilizado', EXPIRED: 'Expirado', CANCELLED: 'Cancelado' };
+
 export default function AdminCRM({ showToast, products, setProducts, setLeads, mapOrderRow }) {
   const [contacts, setContacts] = useState([]);
   const [query, setQuery] = useState('');
@@ -42,6 +60,11 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
   const [taskNote, setTaskNote] = useState('');
   const [taskDue, setTaskDue] = useState(() => localInputDate(new Date(Date.now() + 24 * 60 * 60 * 1000)));
   const [savingTask, setSavingTask] = useState(false);
+  const [messageDraft, setMessageDraft] = useState('');
+  const [sendingText, setSendingText] = useState(false);
+  const [sendingReward, setSendingReward] = useState(false);
+  const [savingConsent, setSavingConsent] = useState(false);
+  const [consentConfirmed, setConsentConfirmed] = useState(false);
 
   const load = useCallback(async ({ reset = false } = {}) => {
     setLoading(true);
@@ -69,6 +92,23 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
     return () => clearTimeout(timer);
   }, [query, segment]);
   useEffect(() => { refreshOverview(); }, []);
+  useEffect(() => {
+    if (!selected?.phone_digits) return undefined;
+    let active = true;
+    const refreshConversation = async () => {
+      try {
+        const next = await fetchWhatsAppCrmHistory(selected);
+        if (!active) return;
+        setHistory(next);
+        if (next.contact) setSelected((current) => current?.phone_digits === selected.phone_digits ? { ...current, ...next.contact } : current);
+      } catch {
+        // Polling é silencioso para não interromper o uso do CRM por uma falha transitória.
+      }
+    };
+    const timer = window.setInterval(refreshConversation, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [selected?.phone_digits, selected?.contact_id]);
+  useEffect(() => { setConsentConfirmed(false); setMessageDraft(''); }, [selected?.phone_digits]);
 
   const openContact = async (contact) => {
     setSelected(contact); setHistory(null); setHistoryLoading(true);
@@ -113,7 +153,63 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
     } catch (error) { showToast(error?.message || 'Não foi possível concluir a ação.', 'error'); }
   };
 
+  const refreshSelectedHistory = async () => {
+    if (!selected) return null;
+    const next = await fetchWhatsAppCrmHistory(selected);
+    setHistory(next);
+    if (next.contact) setSelected((current) => current?.phone_digits === selected.phone_digits ? { ...current, ...next.contact } : current);
+    return next;
+  };
+
+  const submitMessage = async (event) => {
+    event.preventDefault();
+    if (!selected || !messageDraft.trim() || !canReplyWithin24h) return;
+    setSendingText(true);
+    try {
+      const result = await sendWhatsAppCrmText({ phone: selected.phone_digits, text: messageDraft.trim(), request_id: newRequestId() });
+      setMessageDraft('');
+      await refreshSelectedHistory();
+      showToast(result.duplicate ? 'Esta solicitação já estava registrada no CRM.' : 'Mensagem aceita pela Meta; aguardando confirmação de entrega.');
+    } catch (error) { showToast(error?.message || 'Não foi possível enviar a mensagem.', 'error'); }
+    finally { setSendingText(false); }
+  };
+
+  const sendRewards = async () => {
+    if (!selected || !selected.marketing_opt_in || selected.marketing_opt_out_at || sendingReward) return;
+    setSendingReward(true);
+    try {
+      const result = await sendWhatsAppCrmRewards({ phone: selected.phone_digits, name: selected.display_name || '', request_id: newRequestId() });
+      await refreshSelectedHistory();
+      showToast(result.duplicate ? 'O envio deste cupom já estava registrado.' : `Template aceito pela Meta; cupom ${result.reward?.code || ''} vinculado ao histórico. Aguardando entrega.`);
+    } catch (error) { showToast(error?.message || 'Não foi possível enviar o FLUXO Rewards.', 'error'); }
+    finally { setSendingReward(false); }
+  };
+
+  const saveMarketingConsent = async (enable) => {
+    if (!selected || savingConsent || (enable && !consentConfirmed)) return;
+    setSavingConsent(true);
+    try {
+      const result = await setWhatsAppCrmMarketingConsent({
+        phone: selected.phone_digits,
+        name: selected.display_name || '',
+        marketing_opt_in: enable,
+        consent_confirmed: enable,
+      });
+      setSelected((current) => current?.phone_digits === selected.phone_digits ? { ...current, ...result.contact } : current);
+      setConsentConfirmed(false);
+      await refreshSelectedHistory();
+      showToast(enable ? 'Opt-in promocional registrado no contato.' : 'Preferência promocional desativada.');
+    } catch (error) { showToast(error?.message || 'Não foi possível salvar o consentimento.', 'error'); }
+    finally { setSavingConsent(false); }
+  };
+
   const timeline = useMemo(() => timelineFor(history), [history]);
+  const messages = history?.messages || [];
+  const activityTimeline = useMemo(() => timeline.filter((event) => event.kind !== 'message'), [timeline]);
+  const lastInbound = messages.slice().reverse().find((message) => message.direction === 'inbound');
+  const lastInboundAt = lastInbound?.message_at ? Date.parse(lastInbound.message_at) : NaN;
+  const replyWindowUntil = Number.isFinite(lastInboundAt) ? lastInboundAt + 24 * 60 * 60 * 1000 : NaN;
+  const canReplyWithin24h = Number.isFinite(lastInboundAt) && lastInboundAt <= Date.now() && Date.now() < replyWindowUntil;
 
   return (
     <section className="p-5 sm:p-6 pb-32 space-y-4 animate-in">
@@ -152,6 +248,47 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
             </div><button type="button" onClick={() => { setSaleContact(selected); setSaleModalOpen(true); }} className="rounded-xl bg-emerald-500 px-4 py-3 text-[9px] font-black uppercase text-zinc-950">Registrar venda WhatsApp</button></div>
           </div>
 
+          <section className="overflow-hidden rounded-3xl border border-white/10 bg-zinc-900">
+            <header className="flex items-center justify-between gap-3 border-b border-white/5 px-4 py-3">
+              <div><h4 className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-white"><MessageCircle size={14} className="text-zinc-300" /> Conversa WhatsApp</h4><p className="mt-1 text-[9px] text-zinc-500">Mensagens atualizadas automaticamente a cada 5 segundos</p></div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/15 bg-emerald-500/5 px-2 py-1 text-[8px] font-bold uppercase text-emerald-300"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> Ao vivo</span>
+            </header>
+            <div className="max-h-[62vh] min-h-[240px] space-y-3 overflow-y-auto bg-zinc-950/75 px-3 py-4 sm:px-5">
+              {historyLoading ? <p className="py-12 text-center text-xs text-zinc-500">Carregando conversa…</p> : messages.length === 0 ? <div className="py-12 text-center"><MessageCircle className="mx-auto mb-2 text-zinc-700" size={22} /><p className="text-xs text-zinc-500">Ainda não há mensagens nesta conversa.</p><p className="mt-1 text-[10px] text-zinc-600">Mensagens recebidas e respostas oficiais aparecerão aqui.</p></div> : messages.map((message) => {
+                const outbound = message.direction === 'outbound';
+                const reward = message.reward;
+                const state = message.delivery_status;
+                return <div key={`chat-${message.id}`} className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}>
+                  <article className={`max-w-[88%] rounded-2xl border px-3 py-2.5 sm:max-w-[78%] ${outbound ? 'rounded-br-md border-amber-300/10 bg-[#29251c] text-zinc-100' : 'rounded-bl-md border-white/5 bg-zinc-800 text-zinc-100'}`}>
+                    <div className="mb-1.5 flex items-center justify-between gap-4 text-[9px] text-zinc-400"><span className="font-bold uppercase tracking-wide">{outbound ? 'Fluxo Outlet' : selected.display_name || 'Cliente'}{outbound && message.message_type === 'template' ? ' · template' : ''}</span><time className="shrink-0">{dateTime(message.message_at)}</time></div>
+                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{message.content || `[Conteúdo ${message.message_type || 'não textual'}]`}</p>
+                    {message.referral?.source_type && <p className="mt-2 text-[9px] text-emerald-300">Origem: {message.referral.source_type}{message.referral.ctwa_clid ? ' · anúncio Click-to-WhatsApp' : ''}</p>}
+                    {reward && <div className="mt-3 rounded-xl border border-amber-300/15 bg-black/25 p-3">
+                      <div className="flex items-center justify-between gap-2"><span className="flex items-center gap-1.5 text-[9px] font-black uppercase text-amber-200"><Tag size={12} /> Cupom FLUXO Rewards</span><span className="rounded-full bg-white/5 px-2 py-1 text-[8px] text-zinc-300">{REWARD_STATUS[reward.status] || reward.status}</span></div>
+                      <p className="mt-2 font-mono text-sm font-black tracking-wider text-white">{reward.code}</p>
+                      <p className="mt-1 text-[10px] text-zinc-300">{Number(reward.discount_percent)}% OFF{reward.max_discount == null ? ' · sem teto' : ` · até ${BRL.format(Number(reward.max_discount))}`}</p>
+                      <p className="mt-2 text-[9px] leading-relaxed text-zinc-500">Emitido: {dateTime(reward.issued_at)} · Válido até: {dateTime(reward.expires_at)}<br />Pedido de origem: #{reward.origin_order_id}{reward.redeemed_at ? ` · Usado em ${dateTime(reward.redeemed_at)}${reward.redeemed_order_id ? ` · pedido #${reward.redeemed_order_id}` : ''}` : ''}</p>
+                    </div>}
+                    {outbound && <div className="mt-2 flex items-center justify-end gap-1 text-[9px] text-zinc-500"><DeliveryIndicator status={state} /><span>{state === 'read' ? 'Lida' : state === 'delivered' ? 'Entregue' : state === 'sent' ? 'Aceita pela Meta' : state === 'pending' ? 'Aguardando' : state === 'failed' ? 'Falhou' : state === 'unknown' ? 'Status incerto' : 'Registrada'}</span></div>}
+                    {outbound && state === 'failed' && message.error_detail && <p className="mt-1 break-words text-[9px] text-rose-300">{message.error_detail}</p>}
+                  </article>
+                </div>;
+              })}
+            </div>
+            <form onSubmit={submitMessage} className="border-t border-white/5 bg-zinc-900 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2 text-[9px] text-zinc-500"><span>{canReplyWithin24h ? 'Janela de resposta aberta' : 'Janela de resposta de 24h fechada'}</span>{canReplyWithin24h && <span>até {new Date(replyWindowUntil).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}</div>
+              <div className="flex items-end gap-2"><textarea value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} disabled={!canReplyWithin24h || sendingText} maxLength={4096} rows={2} placeholder={canReplyWithin24h ? 'Escreva uma resposta…' : 'Respostas livres disponíveis por 24h após a última mensagem do cliente'} className="min-h-11 flex-1 resize-y rounded-xl border border-white/10 bg-zinc-950 p-3 text-xs text-white outline-none placeholder:text-zinc-600 focus:border-white/20 disabled:opacity-50" /><button type="submit" disabled={!canReplyWithin24h || !messageDraft.trim() || sendingText} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-zinc-100 text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-40" aria-label="Enviar mensagem">{sendingText ? <RefreshCcw size={15} className="animate-spin" /> : <Send size={15} />}</button></div>
+              {!canReplyWithin24h && <p className="mt-2 text-[9px] text-zinc-600">A Meta só permite mensagem de texto livre dentro de 24 horas da mensagem recebida. Use um template aprovado para iniciar fora desse prazo.</p>}
+            </form>
+          </section>
+
+          <section className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-white"><Gift size={14} className="text-amber-300" /> FLUXO Rewards · envio manual</h4>{selected.marketing_opt_in && <span className="rounded-full border border-emerald-500/20 px-2 py-1 text-[8px] font-bold uppercase text-emerald-300">Opt-in registrado</span>}</div>
+            {!selected.marketing_opt_in ? <div className="space-y-2 rounded-2xl border border-white/5 bg-zinc-950 p-3"><p className="text-[10px] leading-relaxed text-zinc-400">Para enviar uma mensagem promocional, registre primeiro o consentimento explícito do cliente.</p><label className="flex items-start gap-2 text-[10px] leading-relaxed text-zinc-300"><input type="checkbox" checked={consentConfirmed} onChange={(event) => setConsentConfirmed(event.target.checked)} className="mt-0.5 accent-amber-300" />Confirmo que este cliente aceitou receber mensagens promocionais da Fluxo Outlet.</label><button type="button" onClick={() => saveMarketingConsent(true)} disabled={!consentConfirmed || savingConsent} className="rounded-xl border border-white/10 px-3 py-2 text-[9px] font-black uppercase text-zinc-200 disabled:opacity-40">{savingConsent ? 'Salvando…' : 'Registrar consentimento'}</button></div> : <button type="button" onClick={() => saveMarketingConsent(false)} disabled={savingConsent} className="text-[9px] text-zinc-500 underline decoration-zinc-700 underline-offset-2 disabled:opacity-40">Desativar consentimento promocional</button>}
+            <button type="button" onClick={sendRewards} disabled={!selected.marketing_opt_in || Boolean(selected.marketing_opt_out_at) || sendingReward} className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-[10px] font-black uppercase tracking-wider text-zinc-950 transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-40">{sendingReward ? <RefreshCcw size={14} className="animate-spin" /> : <Gift size={14} />}{sendingReward ? 'Enviando…' : 'ENVIAR FLUXO REWARDS'}</button>
+            <p className="text-[9px] leading-relaxed text-zinc-600">O servidor valida elegibilidade e template aprovado antes de emitir o cupom; o mesmo código do ledger será enviado e associado ao histórico.</p>
+          </section>
+
           <form onSubmit={submitTask} className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900 p-4">
             <h4 className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-white"><Plus size={14} className="text-emerald-400" /> Próxima ação</h4>
             <input value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} maxLength={120} required placeholder="Ex.: Retomar conversa sobre calça" className="w-full rounded-xl border border-white/10 bg-zinc-950 p-3 text-xs text-white outline-none focus:border-emerald-500/40" />
@@ -164,13 +301,9 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
           </form>
 
           <div className="rounded-3xl border border-white/10 bg-zinc-900 p-4">
-            <h4 className="mb-3 flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-white"><Clock size={14} className="text-emerald-400" /> Linha do tempo ({timeline.length})</h4>
-            {historyLoading ? <p className="py-5 text-center text-xs text-zinc-500">Carregando histórico…</p> : !timeline.length ? <p className="py-5 text-center text-xs text-zinc-500">Ainda não há atividade associada a este cliente.</p> : <div className="max-h-[55vh] space-y-2 overflow-y-auto">
-              {timeline.map((event) => {
-                if (event.kind === 'message') {
-                  const message = event.item;
-                  return <article key={`m-${message.id}`} className="rounded-2xl bg-zinc-950 p-3"><div className="mb-1 flex justify-between gap-2 text-[9px] text-zinc-500"><span className="flex items-center gap-1"><MessageCircle size={11} /> Mensagem recebida · {message.message_type || 'mensagem'}</span><time>{dateTime(message.message_at)}</time></div><p className="whitespace-pre-wrap break-words text-xs text-zinc-200">{message.content || `[Conteúdo ${message.message_type || 'não textual'}]`}</p>{message.referral?.source_type && <p className="mt-2 text-[9px] text-emerald-400">Origem: {message.referral.source_type}{message.referral.ctwa_clid ? ' · anúncio Click-to-WhatsApp' : ''}</p>}</article>;
-                }
+            <h4 className="mb-3 flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-white"><Clock size={14} className="text-zinc-400" /> Compras e atividade ({activityTimeline.length})</h4>
+            {historyLoading ? <p className="py-5 text-center text-xs text-zinc-500">Carregando histórico…</p> : !activityTimeline.length ? <p className="py-5 text-center text-xs text-zinc-500">Ainda não há compras ou atividade de site associada a este cliente.</p> : <div className="max-h-[55vh] space-y-2 overflow-y-auto">
+              {activityTimeline.map((event) => {
                 if (event.kind === 'site') {
                   const item = event.item;
                   return <article key={`s-${item.id}`} className="rounded-2xl border border-sky-500/10 bg-sky-950/20 p-3"><div className="mb-1 flex justify-between gap-2 text-[9px] text-zinc-500"><span>Atividade no site · {item.event}</span><time>{dateTime(item.created_at)}</time></div><p className="text-xs text-zinc-200">{item.product_name || item.product_sku || item.category || 'Navegação registrada'}{item.size ? ` · Tam. ${item.size}` : ''}{Number(item.qty) > 0 ? ` · ${item.qty} un.` : ''}</p></article>;
@@ -178,7 +311,7 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
                 const order = event.item;
                 let items = order.items;
                 if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
-                return <article key={`o-${order.id}`} className="rounded-2xl border border-emerald-500/10 bg-emerald-950/20 p-3"><div className="flex items-center justify-between gap-2"><strong className="flex items-center gap-1 text-xs text-white"><ShoppingBag size={12} /> Pedido #{order.order_number || order.id}</strong><span className="text-xs font-black text-emerald-400">{BRL.format(Number(order.value || 0))}</span></div><p className="mt-1 text-[10px] text-zinc-500">{dateTime(order.created_at)} · {order.status || '—'} · {order.sales_channel === 'whatsapp' ? 'WhatsApp' : order.sales_channel === 'website' ? 'Site' : 'Origem não marcada'}</p><p className="mt-2 text-[10px] text-zinc-300">{(Array.isArray(items) ? items : []).map((item) => `${item.name || 'Produto'} (${item.qty ?? item.quantity ?? 1}×${item.size ? `, ${item.size}` : ''})`).join(' · ') || 'Itens não disponíveis'}</p></article>;
+                return <article key={`o-${order.id}`} className="rounded-2xl border border-white/5 bg-zinc-950 p-3"><div className="flex items-center justify-between gap-2"><strong className="flex items-center gap-1 text-xs text-white"><ShoppingBag size={12} /> Pedido #{order.order_number || order.id}</strong><span className="text-xs font-black text-zinc-200">{BRL.format(Number(order.value || 0))}</span></div><p className="mt-1 text-[10px] text-zinc-500">{dateTime(order.created_at)} · {order.status || '—'} · {order.sales_channel === 'whatsapp' ? 'WhatsApp' : order.sales_channel === 'website' ? 'Site' : 'Origem não marcada'}</p><p className="mt-2 text-[10px] text-zinc-300">{(Array.isArray(items) ? items : []).map((item) => `${item.name || 'Produto'} (${item.qty ?? item.quantity ?? 1}×${item.size ? `, ${item.size}` : ''})`).join(' · ') || 'Itens não disponíveis'}</p></article>;
               })}
             </div>}
           </div>

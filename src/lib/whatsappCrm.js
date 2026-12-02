@@ -14,12 +14,19 @@ async function crmRequest(path, { method = 'GET', params = {}, body } = {}) {
     cache: 'no-store',
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || 'Falha ao consultar o CRM.');
+  if (!response.ok) {
+    const requestError = new Error(payload.error || 'Falha ao consultar o CRM.');
+    requestError.status = response.status;
+    requestError.payload = payload;
+    throw requestError;
+  }
   return payload;
 }
 
 const crmPath = '/api/meta/whatsapp/crm';
 const tasksPath = '/api/meta/whatsapp/tasks';
+const sendPath = '/api/meta/whatsapp/send';
+const consentPath = '/api/meta/whatsapp/consent';
 export function fetchWhatsAppCrmMetrics() { return crmRequest(crmPath, { params: { mode: 'metrics' } }); }
 export function fetchWhatsAppCrmContacts({ q = '', segment = 'all', limit = 50, offset = 0 } = {}) {
   return crmRequest(crmPath, { params: { mode: 'contacts', q, segment, limit: String(limit), offset: String(offset) } });
@@ -32,3 +39,15 @@ export function fetchWhatsAppCrmTasks({ status = 'pending', limit = 100 } = {}) 
 }
 export function createWhatsAppCrmTask(task) { return crmRequest(tasksPath, { method: 'POST', body: task }); }
 export function updateWhatsAppCrmTask(task) { return crmRequest(tasksPath, { method: 'PATCH', body: task }); }
+export function sendWhatsAppCrmText({ phone, text, request_id }) {
+  return crmRequest(sendPath, { method: 'POST', body: { type: 'text', phone, text, request_id } });
+}
+export function sendWhatsAppCrmRewards({ phone, name, request_id }) {
+  return crmRequest(sendPath, { method: 'POST', body: { type: 'reward', phone, name, request_id } });
+}
+export function setWhatsAppCrmMarketingConsent({ phone, name, marketing_opt_in, consent_confirmed = false }) {
+  return crmRequest(consentPath, {
+    method: 'POST',
+    body: { phone, name, marketing_opt_in, consent_confirmed },
+  });
+}

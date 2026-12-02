@@ -28,18 +28,19 @@ A tabela `site_lead_signals` já existe e pode enriquecer interesse em produtos 
 
 5. **Segurança de pedidos em etapa controlada.** Usar rotas server-side autenticadas para leitura/alteração administrativa; o checkout mantém `INSERT` público com validações já existentes e não pede retorno de linha/SELECT. A migration proposta revoga `SELECT`, `UPDATE` e `DELETE` públicos, mantendo `INSERT` público para checkout. Preservar o envio de pedidos pelo cliente e validar os contratos de código antes de qualquer migration de produção. Não aplicar permissões no banco nesta tarefa.
 
-6. **IA e envio de mensagens ficam para depois.** Não incluir chatbot, envio automático, campanhas ou chamadas de IA nesta primeira entrega. Se forem desejados, tratar como uma etapa separada com templates aprovados, janela/custos da Meta, consentimento e revisão humana.
+6. **Mensagens e Rewards nesta execução.** A autorização posterior do usuário ampliou o escopo: transformar a área CRM existente em inbox com balões e envio manual real pela Cloud API, e integrar a ação manual FLUXO Rewards. Não incluir chatbot, campanhas automáticas ou disparos automáticos. Respeitar janela de atendimento, consentimento promocional, aprovação do template, revisão humana e limites de custo da Meta.
 
 ## Arquitetura e arquivos
 
-- `src/components/AdminCRM.jsx`: manter como entrada da aba CRM e decompor a tela em componentes menores sob `src/components/crm/` (visão geral, lista/segmentos, perfil/timeline e fila de ações), reutilizando o modal `ManualSale`.
-- `src/lib/whatsappCrm.js`: centralizar chamadas autenticadas para métricas, clientes, timeline e tarefas; nenhum segredo Supabase no navegador.
-- `api/meta/whatsapp/crm.js`: evoluir a consulta do CRM e a paginação global sem alterar o contrato de webhook.
+- `src/components/AdminCRM.jsx`: manter a entrada da aba CRM e acrescentar inbox/conversa, composer, autoatualização, opt-in promocional e botão manual de Rewards, reutilizando `ManualSale`.
+- `src/lib/whatsappCrm.js`: centralizar chamadas autenticadas para métricas, clientes, timeline, tarefas, envio e consentimento; nenhum segredo Supabase ou Meta no navegador.
+- `api/meta/whatsapp/crm.js`: evoluir consulta e histórico de mensagens com paginação, sem enfraquecer a autenticação admin.
+- `api/meta/whatsapp/send.js` e `server/whatsappCloudApi.js`: enviar texto/template somente pelo backend usando a conexão cifrada existente; impor janela de 24 horas para texto e validar template/aprovação antes de emitir reward.
 - `api/meta/whatsapp/tasks.js`: novo endpoint administrativo para criar/atualizar/concluir tarefas, protegido por `requireMetaAdmin` e `service_role` no servidor.
 - `api/admin/orders.js`: chamadas administrativas de pedidos e registro transacional de venda com autorização verificada no servidor.
 - `src/lib/orders.js` e `src/App.jsx`: preservar a entrada de pedidos do checkout; adaptar apenas os caminhos necessários para que a política RLS segura não quebre o fluxo público.
 - `supabase/migrations/`: migrations pequenas para tarefas e, se aprovado, RPC transacional de venda e regras de acesso. Conferir o esquema real; não executar os antigos `SUPABASE_CRM_SETUP.sql`/`SUPABASE_ORDERS_SETUP.sql` como se fossem o banco atual.
-- `api/meta/whatsapp/webhook.js`: preservar validação HMAC, deduplicação por ID da Meta, registro apenas de mensagens recebidas e captura de referral/Click-to-WhatsApp. A modificação local preexistente em `supabase/functions/webhook-meta/index.ts` permanece intocada e fora do escopo.
+- `api/meta/whatsapp/webhook.js`: preservar validação HMAC, deduplicação de inbound e captura de referral/Click-to-WhatsApp; correlacionar status Meta dos envios pelo `wamid`. A modificação local preexistente em `supabase/functions/webhook-meta/index.ts` permanece intocada e fora do commit.
 
 ## Direção visual
 
@@ -47,7 +48,7 @@ Reutilizar a interface administrativa atual, escura e mobile-first, em vez de cr
 
 ## Limites desta aprovação
 
-Este arquivo é somente um plano. Até você aprovar o escopo, não há alterações de código, migration, gravação Supabase, commit, push ou deploy. Mesmo depois da aprovação, qualquer migration aplicada ao Supabase de produção e qualquer publicação serão confirmadas separadamente. A branch atual é `Resgate-emergency`; há uma alteração não commitada preexistente no webhook que deve permanecer intacta.
+Este plano foi atualizado após a autorização do usuário para executar o escopo combinado, aplicar somente migrations aditivas ao Supabase existente e fazer commit/push seletivo à branch `Resgate-emergency`. Isso não comprova que um envio real possa ser testado: a auditoria encontrou zero conexões `connected` em `whatsapp_meta_connections` e o template ainda está sendo recriado. A alteração local preexistente em `supabase/functions/webhook-meta/index.ts` deve permanecer intacta e fora do commit.
 
 ## Referências
 
