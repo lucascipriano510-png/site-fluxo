@@ -105,12 +105,16 @@ export async function loadApprovedRewardsTemplate(connection) {
   const headerText = components.find((component) => component.type === 'HEADER' && component.format === 'TEXT')?.text || '';
   const bodyText = components.find((component) => component.type === 'BODY')?.text || '';
   const footerText = components.find((component) => component.type === 'FOOTER')?.text || '';
-  const bodyKeys = [...new Set([...bodyText.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].map((match) => match[1].trim()))];
+  const bodyMatches = [...bodyText.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)];
+  const bodyKeys = [...new Set(bodyMatches.map((match) => match[1].trim()).filter(Boolean))];
+  const hasEmptyBodyParameter = bodyMatches.some((match) => !match[1].trim()) || /\{\s*\}/.test(bodyText);
   const nameParameterNames = new Set(['name', 'nome', 'firstname', 'first_name', 'customername', 'customer_name', 'nome_cliente', 'cliente']);
-  if (bodyKeys.length > 1 || (bodyKeys.length === 1 && /^\d+$/.test(bodyKeys[0]) && bodyKeys[0] !== '1')) {
+  if ((hasEmptyBodyParameter && bodyKeys.length > 0) || bodyKeys.length > 1 || (bodyKeys.length === 1 && /^\d+$/.test(bodyKeys[0]) && bodyKeys[0] !== '1')) {
     throw new WhatsAppCloudError('O template fluxo_rewards possui variáveis no corpo que não correspondem a um único nome de cliente.', { status: 409, code: 'rewards_template_parameter_mismatch' });
   }
-  const bodyParameter = bodyKeys.length === 0
+  const bodyParameter = hasEmptyBodyParameter
+    ? { type: 'text' }
+    : bodyKeys.length === 0
     ? null
     : /^\d+$/.test(bodyKeys[0])
       ? { type: 'text' }
@@ -133,9 +137,13 @@ export async function loadApprovedRewardsTemplate(connection) {
 
 export function renderApprovedRewardsTemplate(template, name) {
   const customerName = typeof name === 'string' && name.trim() ? name.trim() : 'Cliente';
-  return [template.headerText, template.bodyText, template.footerText]
+  const textComponents = [template.headerText, template.bodyText]
     .filter((componentText) => typeof componentText === 'string' && componentText.trim())
-    .map((componentText) => componentText.replace(/\{\{\s*[^{}]+?\s*\}\}/g, customerName))
+  const visibleText = textComponents.join('\n\n').replace(/\s+/g, ' ').toLowerCase();
+  const footerText = typeof template.footerText === 'string' ? template.footerText.trim() : '';
+  if (footerText && !visibleText.includes(footerText.replace(/\s+/g, ' ').toLowerCase())) textComponents.push(footerText);
+  return textComponents
+    .map((componentText) => componentText.replace(/\{\{\s*[^{}]*?\s*\}\}|\{\s*\}/g, customerName))
     .join('\n\n');
 }
 

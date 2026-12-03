@@ -20,6 +20,9 @@ test('mensagem Rewards antiga passa a exibir o corpo Meta, saudação e texto pr
 });
 
 test('conteúdo de template persistido pela Meta não é substituído pelo fallback', () => {
-  const content = 'FLUXO REWARDS\n\nOlá, Lucas! Texto retornado pelo template aprovado.';
-  assert.equal(rewardsTemplateDisplayContent(content, 'Lucas'), content);
+  const content = 'FLUXO REWARDS\n\nOlá, {}! Texto retornado pelo template aprovado.\n\nUso único, pessoal e intransferível. Não cumulativo.\n\nUso único, pessoal e intransferível. Não cumulativo.';
+  assert.equal(
+    rewardsTemplateDisplayContent(content, 'Lucas'),
+    'FLUXO REWARDS\n\nOlá, Lucas! Texto retornado pelo template aprovado.\n\nUso único, pessoal e intransferível. Não cumulativo.',
+  );
 });
