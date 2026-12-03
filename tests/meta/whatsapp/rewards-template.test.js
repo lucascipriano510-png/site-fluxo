@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApprovedRewardsTemplate, sendWhatsAppRewardsTemplate } from '../../../server/whatsappCloudApi.js';
+import { loadApprovedRewardsTemplate, renderApprovedRewardsTemplate, sendWhatsAppRewardsTemplate } from '../../../server/whatsappCloudApi.js';
 
 function response(payload, status = 200) {
   return {
@@ -75,6 +75,15 @@ test('template com variável posicional {{1}} continua recebendo o nome', async 
     type: 'body',
     parameters: [{ type: 'text', text: 'Lucas' }],
   });
+});
+
+test('prévia salva no histórico reproduz os componentes de texto aprovados e substitui a variável', () => {
+  const content = renderApprovedRewardsTemplate({
+    headerText: 'FLUXO REWARDS',
+    bodyText: 'Olá, {{nome}}! Sua compra tem 15% OFF e validade de 30 dias.',
+    footerText: 'Uso único e intransferível.',
+  }, 'Lucas');
+  assert.equal(content, 'FLUXO REWARDS\n\nOlá, Lucas! Sua compra tem 15% OFF e validade de 30 dias.\n\nUso único e intransferível.');
 });
 
 test('código acima do limite do COPY_CODE é bloqueado localmente antes da chamada à Meta', async () => {

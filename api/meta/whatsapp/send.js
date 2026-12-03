@@ -3,6 +3,7 @@ import {
   WhatsAppCloudError,
   loadApprovedRewardsTemplate,
   loadConnectedWhatsApp,
+  renderApprovedRewardsTemplate,
   sendWhatsAppRewardsTemplate,
   sendWhatsAppText,
 } from '../../../server/whatsappCloudApi.js';
@@ -184,11 +185,6 @@ async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
   };
 }
 
-function discountSummary(reward) {
-  const cap = reward.max_discount == null ? '' : ` (limite de R$ ${Number(reward.max_discount).toFixed(2).replace('.', ',')})`;
-  return `FLUXO Rewards · ${Number(reward.discount_percent)}% OFF${cap} · código ${reward.code} · válido até ${new Date(reward.expires_at).toLocaleDateString('pt-BR')}`;
-}
-
 function requestIdFrom(body) {
   const requestId = String(body?.request_id || '').trim();
   return UUID_RE.test(requestId) ? requestId : '';
@@ -340,6 +336,7 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
   if (existing) return sendJson(req.res, 200, { ok: true, duplicate: true, message: existing, reward });
   const previousSend = await findExistingRewardSend(baseUrl, serviceRoleKey, reward.id);
   if (previousSend) return sendJson(req.res, 409, { error: 'Este benefício já tem um envio registrado; nenhum duplicado foi enviado.', message: previousSend, reward });
+  const customerName = safeText(name || reward.customer_name || contact.display_name || latestOrder?.name, 120) || 'Cliente';
 
   const pending = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
     method: 'POST',
@@ -351,7 +348,7 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
       message_type: 'template',
       template_name: template.name,
       reward_id: reward.id,
-      content: discountSummary(reward),
+      content: renderApprovedRewardsTemplate(template, customerName),
       message_at: new Date().toISOString(),
       phone_number_id: connection.phoneNumberId,
       delivery_status: 'pending',
@@ -363,7 +360,7 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
   try {
     const result = await sendWhatsAppRewardsTemplate(connection, template, {
       to: phone,
-      name: safeText(name || reward.customer_name || contact.display_name || latestOrder?.name, 120) || 'Cliente',
+      name: customerName,
       code: reward.code,
     });
     const wamid = metaMessageId(result);

@@ -102,7 +102,9 @@ export async function loadApprovedRewardsTemplate(connection) {
     throw new WhatsAppCloudError('O template fluxo_rewards precisa estar aprovado na categoria MARKETING.', { status: 409, code: 'rewards_template_not_approved' });
   }
   const components = Array.isArray(template.components) ? template.components : [];
+  const headerText = components.find((component) => component.type === 'HEADER' && component.format === 'TEXT')?.text || '';
   const bodyText = components.find((component) => component.type === 'BODY')?.text || '';
+  const footerText = components.find((component) => component.type === 'FOOTER')?.text || '';
   const bodyKeys = [...new Set([...bodyText.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].map((match) => match[1].trim()))];
   const nameParameterNames = new Set(['name', 'nome', 'firstname', 'first_name', 'customername', 'customer_name', 'nome_cliente', 'cliente']);
   if (bodyKeys.length > 1 || (bodyKeys.length === 1 && /^\d+$/.test(bodyKeys[0]) && bodyKeys[0] !== '1')) {
@@ -126,7 +128,15 @@ export async function loadApprovedRewardsTemplate(connection) {
   if (copyCodeIndex < 0) {
     throw new WhatsAppCloudError('O template fluxo_rewards precisa conter o botão COPY_CODE da Meta.', { status: 409, code: 'rewards_template_copy_button_missing' });
   }
-  return { name: TEMPLATE_NAME, language: TEMPLATE_LANGUAGE, copyCodeIndex, bodyParameter };
+  return { name: TEMPLATE_NAME, language: TEMPLATE_LANGUAGE, copyCodeIndex, bodyParameter, headerText, bodyText, footerText };
+}
+
+export function renderApprovedRewardsTemplate(template, name) {
+  const customerName = typeof name === 'string' && name.trim() ? name.trim() : 'Cliente';
+  return [template.headerText, template.bodyText, template.footerText]
+    .filter((componentText) => typeof componentText === 'string' && componentText.trim())
+    .map((componentText) => componentText.replace(/\{\{\s*[^{}]+?\s*\}\}/g, customerName))
+    .join('\n\n');
 }
 
 export async function sendWhatsAppText(connection, { to, text }) {

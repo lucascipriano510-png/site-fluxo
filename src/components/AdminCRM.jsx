@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Check, CheckCheck, ChevronLeft, Clock, Gift, MessageCircle, Phone, Plus, RefreshCcw, Search, Send, ShoppingBag, Tag, UserRound } from 'lucide-react';
+import { AlertCircle, Check, CheckCheck, ChevronLeft, Clock, Copy, Gift, MessageCircle, Phone, Plus, RefreshCcw, Search, Send, ShoppingBag, UserRound } from 'lucide-react';
 import { checkWhatsAppCrmRewards, createWhatsAppCrmTask, fetchWhatsAppCrmContacts, fetchWhatsAppCrmHistory, fetchWhatsAppCrmMetrics, fetchWhatsAppCrmTasks, sendWhatsAppCrmRewards, sendWhatsAppCrmText, setWhatsAppCrmMarketingConsent, updateWhatsAppCrmTask } from '../lib/whatsappCrm';
+import { rewardsTemplateDisplayContent } from '../lib/rewardsTemplateView';
 import ManualSale from './ManualSale';
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -183,6 +184,16 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
     finally { setSendingText(false); }
   };
 
+  const copyRewardCode = async (code) => {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast('Código do cupom copiado.', 'success');
+    } catch {
+      showToast('Não foi possível copiar o código neste navegador.', 'error');
+    }
+  };
+
   const sendRewards = async () => {
     if (!selected || !selected.marketing_opt_in || selected.marketing_opt_out_at || sendingReward) return;
     setSendingReward(true);
@@ -279,21 +290,26 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
               {historyLoading ? <p className="py-12 text-center text-xs text-zinc-500">Carregando conversa…</p> : messages.length === 0 ? <div className="py-12 text-center"><MessageCircle className="mx-auto mb-2 text-zinc-700" size={22} /><p className="text-xs text-zinc-500">Ainda não há mensagens nesta conversa.</p><p className="mt-1 text-[10px] text-zinc-600">Mensagens recebidas e respostas oficiais aparecerão aqui.</p></div> : messages.map((message) => {
                 const outbound = message.direction === 'outbound';
                 const reward = message.reward;
+                const rewardTemplate = message.message_type === 'template' && reward;
+                const displayContent = rewardTemplate
+                  ? rewardsTemplateDisplayContent(message.content, selected.display_name)
+                  : message.content;
                 const state = message.delivery_status;
-                return <div key={`chat-${message.id}`} className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}>
+                return <div key={`chat-${message.id}`} className={`flex flex-col ${outbound ? 'items-end' : 'items-start'}`}>
                   <article className={`max-w-[88%] rounded-2xl px-3 py-2 sm:max-w-[78%] ${outbound ? 'rounded-tr-sm bg-[#005c4b] text-white' : 'rounded-tl-sm bg-[#202c33] text-[#e9edef]'}`}>
-                    <div className="mb-1 flex items-center justify-between gap-4 text-[9px] text-white/65"><span className="font-semibold">{outbound ? (message.idempotency_key ? 'Fluxo Outlet' : 'WhatsApp Business App') : selected.display_name || 'Cliente'}{outbound && message.message_type === 'template' ? ' · template' : ''}</span><time className="shrink-0" title={dateTime(message.message_at)}>{message.message_at ? new Date(message.message_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—'}</time></div>
-                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{message.content || `[Conteúdo ${message.message_type || 'não textual'}]`}</p>
+                    <div className="mb-1 flex items-center justify-between gap-4 text-[9px] text-white/65"><span className="font-semibold">{outbound ? (message.idempotency_key ? 'Fluxo Outlet' : 'WhatsApp Business App') : selected.display_name || 'Cliente'}{rewardTemplate ? ' · FLUXO Rewards' : outbound && message.message_type === 'template' ? ' · template' : ''}</span><time className="shrink-0" title={dateTime(message.message_at)}>{message.message_at ? new Date(message.message_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—'}</time></div>
+                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{displayContent || `[Conteúdo ${message.message_type || 'não textual'}]`}</p>
+                    {rewardTemplate && <button type="button" onClick={() => copyRewardCode(reward.code)} className="mt-3 flex w-full items-center justify-center gap-2 border-t border-white/15 pt-2.5 text-[11px] font-semibold text-white/90 transition hover:text-white"><Copy size={13} /> Copiar código da oferta</button>}
                     {message.referral?.source_type && <p className="mt-2 text-[9px] text-emerald-300">Origem: {message.referral.source_type}{message.referral.ctwa_clid ? ' · anúncio Click-to-WhatsApp' : ''}</p>}
-                    {reward && <div className="mt-3 rounded-xl border border-amber-300/15 bg-black/25 p-3">
-                      <div className="flex items-center justify-between gap-2"><span className="flex items-center gap-1.5 text-[9px] font-black uppercase text-amber-200"><Tag size={12} /> Cupom FLUXO Rewards</span><span className="rounded-full bg-white/5 px-2 py-1 text-[8px] text-zinc-300">{REWARD_STATUS[reward.status] || reward.status}</span></div>
-                      <p className="mt-2 font-mono text-sm font-black tracking-wider text-white">{reward.code}</p>
-                      <p className="mt-1 text-[10px] text-zinc-300">{Number(reward.discount_percent)}% OFF{reward.max_discount == null ? ' · sem teto' : ` · até ${BRL.format(Number(reward.max_discount))}`}</p>
-                      <p className="mt-2 text-[9px] leading-relaxed text-zinc-500">Emitido: {dateTime(reward.issued_at)} · Válido até: {dateTime(reward.expires_at)}<br />Pedido de origem: #{reward.origin_order_id}{reward.redeemed_at ? ` · Usado em ${dateTime(reward.redeemed_at)}${reward.redeemed_order_id ? ` · pedido #${reward.redeemed_order_id}` : ''}` : ''}</p>
-                    </div>}
                     {outbound && <div className="mt-1 flex items-center justify-end gap-1 text-[9px] text-white/55"><DeliveryIndicator status={state} /><span>{state === 'read' ? 'Lida' : state === 'delivered' ? 'Entregue' : state === 'sent' ? 'Enviada' : state === 'pending' ? 'Aguardando' : state === 'failed' ? 'Falhou' : state === 'unknown' ? 'Status incerto' : 'Registrada'}</span></div>}
                     {outbound && state === 'failed' && message.error_detail && <p className="mt-1 break-words text-[9px] text-rose-300">{message.error_detail}</p>}
                   </article>
+                  {rewardTemplate && <aside className="mt-1 max-w-[88%] rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-[9px] text-zinc-400 sm:max-w-[78%]">
+                    <div className="mb-1 flex items-center justify-between gap-2"><span className="font-bold uppercase tracking-wide text-zinc-300">Metadados do benefício · fora do template Meta</span><span className="rounded-full bg-white/5 px-2 py-1 text-[8px] text-zinc-300">{REWARD_STATUS[reward.status] || reward.status}</span></div>
+                    <p className="font-mono text-[10px] text-zinc-200">{reward.code}</p>
+                    <p className="mt-1 text-zinc-400">{Number(reward.discount_percent)}% OFF{reward.max_discount == null ? ' · sem teto' : ` · até ${BRL.format(Number(reward.max_discount))}`}</p>
+                    <p className="mt-1 leading-relaxed">Emitido: {dateTime(reward.issued_at)} · Válido até: {dateTime(reward.expires_at)}<br />Pedido de origem: #{reward.origin_order_id}{reward.redeemed_at ? ` · Usado em ${dateTime(reward.redeemed_at)}${reward.redeemed_order_id ? ` · pedido #${reward.redeemed_order_id}` : ''}` : ''}</p>
+                  </aside>}
                 </div>;
               })}
             </div>
