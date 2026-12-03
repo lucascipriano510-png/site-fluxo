@@ -103,8 +103,20 @@ export async function loadApprovedRewardsTemplate(connection) {
   }
   const components = Array.isArray(template.components) ? template.components : [];
   const bodyText = components.find((component) => component.type === 'BODY')?.text || '';
-  if (!bodyText.includes('{{1}}')) {
-    throw new WhatsAppCloudError('O template fluxo_rewards precisa ter {{1}} no corpo para o nome do cliente.', { status: 409, code: 'rewards_template_parameter_mismatch' });
+  const bodyKeys = [...new Set([...bodyText.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].map((match) => match[1].trim()))];
+  const nameParameterNames = new Set(['name', 'nome', 'firstname', 'first_name', 'customername', 'customer_name', 'nome_cliente', 'cliente']);
+  if (bodyKeys.length > 1 || (bodyKeys.length === 1 && /^\d+$/.test(bodyKeys[0]) && bodyKeys[0] !== '1')) {
+    throw new WhatsAppCloudError('O template fluxo_rewards possui variáveis no corpo que não correspondem a um único nome de cliente.', { status: 409, code: 'rewards_template_parameter_mismatch' });
+  }
+  const bodyParameter = bodyKeys.length === 0
+    ? null
+    : /^\d+$/.test(bodyKeys[0])
+      ? { type: 'text' }
+      : /^[A-Za-z_][A-Za-z0-9_]*$/.test(bodyKeys[0]) && nameParameterNames.has(bodyKeys[0].toLowerCase())
+        ? { type: 'text', parameter_name: bodyKeys[0] }
+        : null;
+  if (bodyKeys.length === 1 && !bodyParameter) {
+    throw new WhatsAppCloudError('O template fluxo_rewards possui uma variável de corpo com formato não suportado.', { status: 409, code: 'rewards_template_parameter_mismatch' });
   }
   if (!/15\s*%/i.test(bodyText) || !/30\s*dias?/i.test(bodyText)) {
     throw new WhatsAppCloudError('O corpo aprovado do template fluxo_rewards precisa informar 15% OFF e validade de 30 dias.', { status: 409, code: 'rewards_template_terms_mismatch' });
@@ -114,7 +126,7 @@ export async function loadApprovedRewardsTemplate(connection) {
   if (copyCodeIndex < 0) {
     throw new WhatsAppCloudError('O template fluxo_rewards precisa conter o botão COPY_CODE da Meta.', { status: 409, code: 'rewards_template_copy_button_missing' });
   }
-  return { name: TEMPLATE_NAME, language: TEMPLATE_LANGUAGE, copyCodeIndex };
+  return { name: TEMPLATE_NAME, language: TEMPLATE_LANGUAGE, copyCodeIndex, bodyParameter };
 }
 
 export async function sendWhatsAppText(connection, { to, text }) {
@@ -130,6 +142,19 @@ export async function sendWhatsAppText(connection, { to, text }) {
 }
 
 export async function sendWhatsAppRewardsTemplate(connection, template, { to, name, code }) {
+  const components = [];
+  if (template.bodyParameter) {
+    components.push({
+      type: 'body',
+      parameters: [{ ...template.bodyParameter, text: name }],
+    });
+  }
+  components.push({
+    type: 'button',
+    sub_type: 'copy_code',
+    index: template.copyCodeIndex,
+    parameters: [{ type: 'coupon_code', coupon_code: code }],
+  });
   return graphRequest(connection, `/${connection.phoneNumberId}/messages`, {
     method: 'POST',
     body: {
@@ -139,15 +164,7 @@ export async function sendWhatsAppRewardsTemplate(connection, template, { to, na
       template: {
         name: template.name,
         language: { code: template.language },
-        components: [
-          { type: 'body', parameters: [{ type: 'text', text: name }] },
-          {
-            type: 'button',
-            sub_type: 'copy_code',
-            index: template.copyCodeIndex,
-            parameters: [{ type: 'coupon_code', coupon_code: code }],
-          },
-        ],
+        components,
       },
     },
   });

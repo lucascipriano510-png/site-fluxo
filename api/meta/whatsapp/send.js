@@ -27,15 +27,14 @@ function getBearer(req) {
   return value.startsWith('Bearer ') ? value : '';
 }
 
-async function callAuthenticatedRpc(req, functionName, args) {
-  const { url, anonKey } = getServerSupabaseConfig();
-  const bearer = getBearer(req);
-  if (!url || !anonKey || !bearer) throw new Error('Não foi possível validar a sessão administrativa.');
+async function callRewardsAdminRpc(functionName, args) {
+  const { url, serviceRoleKey } = getServerSupabaseConfig();
+  if (!url || !serviceRoleKey) throw new Error('A emissão administrativa de Rewards não está configurada.');
   const response = await fetch(`${url.replace(/\/$/, '')}/rest/v1/rpc/${functionName}`, {
     method: 'POST',
     headers: {
-      apikey: anonKey,
-      Authorization: bearer,
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
@@ -139,25 +138,16 @@ async function getCompletedPurchaseCountThroughOrigin(baseUrl, serviceRoleKey, p
 async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
   const contact = await getContactByPhone(baseUrl, serviceRoleKey, phone);
   const latestOrder = await getLatestCompletedOrder(baseUrl, serviceRoleKey, phone);
-  let reward = null;
+  const reward = await getActiveReward(baseUrl, serviceRoleKey, phone);
   let purchaseCount = 0;
   let previousSend = null;
 
-  if (latestOrder) {
-    const orderPhone = digits(latestOrder.phone);
-    reward = await getActiveReward(baseUrl, serviceRoleKey, orderPhone);
-    let origin = latestOrder;
-    if (reward?.origin_order_id) {
-      const originOrder = await crmStoreRequest(baseUrl, serviceRoleKey, 'orders', {
-        params: { select: 'id,phone_digits,created_at', id: `eq.${reward.origin_order_id}`, limit: 1 },
-      });
-      origin = originOrder.data?.[0] || null;
-    }
-    if (origin?.phone_digits && origin?.created_at) {
-      purchaseCount = await getCompletedPurchaseCountThroughOrigin(baseUrl, serviceRoleKey, origin.phone_digits, origin.created_at);
-    }
-    if (reward?.id) previousSend = await findExistingRewardSend(baseUrl, serviceRoleKey, reward.id);
+  if (latestOrder?.created_at) {
+    purchaseCount = await getCompletedPurchaseCountThroughOrigin(
+      baseUrl, serviceRoleKey, digits(latestOrder.phone) || phone, latestOrder.created_at,
+    );
   }
+  if (reward?.id) previousSend = await findExistingRewardSend(baseUrl, serviceRoleKey, reward.id);
 
   let templateReady = false;
   let templateError = '';
@@ -173,8 +163,6 @@ async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
   const blockers = [];
   if (!contact) blockers.push('Contato não encontrado no CRM.');
   else if (!contact.marketing_opt_in || contact.marketing_opt_out_at) blockers.push('Falta opt-in promocional ativo registrado no CRM.');
-  if (!latestOrder) blockers.push('Não há compra concluída vinculada a este telefone.');
-  else if (purchaseCount < 2) blockers.push('É necessária a primeira recompra: duas compras concluídas no histórico.');
   if (previousSend) blockers.push('Este benefício já tem uma tentativa/envio registrado; o CRM bloqueia duplicidade.');
   if (!templateReady) blockers.push(templateError || 'Template FLUXO Rewards não validado como aprovado.');
 
@@ -325,26 +313,16 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
     return sendJson(req.res, 409, { error: 'Este contato ainda não tem opt-in promocional registrado no CRM.' });
   }
   const latestOrder = await getLatestCompletedOrder(baseUrl, serviceRoleKey, phone);
-  if (!latestOrder) return sendJson(req.res, 409, { error: 'Não encontrei uma compra concluída associada a este telefone.' });
-
-  const rawOrderPhone = digits(latestOrder.phone);
+  const rawOrderPhone = latestOrder ? (digits(latestOrder.phone) || phone) : phone;
   const activeReward = await getActiveReward(baseUrl, serviceRoleKey, rawOrderPhone);
   let reward = activeReward;
-  if (reward) {
-    const originOrder = await crmStoreRequest(baseUrl, serviceRoleKey, 'orders', {
-      params: { select: 'id,phone_digits,created_at', id: `eq.${reward.origin_order_id}`, limit: 1 },
-    });
-    const origin = originOrder.data?.[0];
-    const count = origin
-      ? await getCompletedPurchaseCountThroughOrigin(baseUrl, serviceRoleKey, origin.phone_digits, origin.created_at)
-      : 0;
-    if (count < 2) return sendJson(req.res, 409, { error: 'Há um benefício legado originado antes da primeira recompra. Ele não será enviado; revise-o no FLUXO Rewards.' });
-  } else {
+  if (!reward) {
     try {
-      const issued = await callAuthenticatedRpc(req, 'loyalty_issue_reward', {
+      const issued = await callRewardsAdminRpc('loyalty_issue_reward', {
         p_phone: rawOrderPhone,
-        p_name: safeText(name || latestOrder.name || contact.display_name, 120),
-        p_origin_order_id: latestOrder.id,
+        p_name: safeText(name || latestOrder?.name || contact.display_name, 120),
+        p_origin_order_id: latestOrder?.id ?? null,
+        p_allow_without_purchase: true,
       });
       reward = issued?.reward || issued;
     } catch (error) {
@@ -384,7 +362,7 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
   try {
     const result = await sendWhatsAppRewardsTemplate(connection, template, {
       to: phone,
-      name: safeText(name || reward.customer_name || contact.display_name || latestOrder.name, 120) || 'Cliente',
+      name: safeText(name || reward.customer_name || contact.display_name || latestOrder?.name, 120) || 'Cliente',
       code: reward.code,
     });
     const wamid = metaMessageId(result);

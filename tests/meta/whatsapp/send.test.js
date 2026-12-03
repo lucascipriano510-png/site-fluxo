@@ -11,7 +11,7 @@ function response(payload, status = 200) {
   };
 }
 
-test('Rewards preflight valida consentimento, recompra e template sem escrita nem envio', async () => {
+test('Rewards preflight permite contato com opt-in sem compras e template sem variável no corpo', async () => {
   const oldFetch = globalThis.fetch;
   const env = {
     SUPABASE_URL: process.env.SUPABASE_URL,
@@ -49,19 +49,13 @@ test('Rewards preflight valida consentimento, recompra e template sem escrita ne
       marketing_opt_in: true, marketing_opt_out_at: null,
     }]);
     if (url.pathname.endsWith('/orders')) {
-      if (url.searchParams.get('select') === 'id,phone,phone_digits,name,created_at,order_number') {
-        return response([{ id: 42, phone: '5534999990000', phone_digits: '5534999990000', name: 'Cliente', created_at: '2026-12-01T10:00:00Z' }]);
-      }
-      return response([
-        { id: 41, created_at: '2026-11-01T10:00:00Z' },
-        { id: 42, created_at: '2026-12-01T10:00:00Z' },
-      ]);
+      return response([]);
     }
     if (url.pathname.endsWith('/loyalty_rewards')) return response([]);
     if (url.pathname.endsWith('/message_templates')) return response({ data: [{
       name: 'fluxo_rewards', language: 'pt_BR', status: 'APPROVED', category: 'MARKETING',
       components: [
-        { type: 'BODY', text: 'Olá {{1}}, você tem 15% OFF válido por 30 dias.' },
+        { type: 'BODY', text: 'Você tem 15% OFF válido por 30 dias.' },
         { type: 'BUTTONS', buttons: [{ type: 'COPY_CODE' }] },
       ],
     }] });
@@ -80,7 +74,8 @@ test('Rewards preflight valida consentimento, recompra e template sem escrita ne
     await handler(req, res);
     assert.equal(result.statusCode, 200);
     assert.equal(result.payload.can_send, true);
-    assert.equal(result.payload.checks.completed_purchases, 2);
+    assert.equal(result.payload.checks.completed_order, false);
+    assert.equal(result.payload.checks.completed_purchases, 0);
     assert.equal(result.payload.checks.approved_template, true);
     assert.deepEqual(result.payload.blockers, []);
     assert.ok(calls.every((call) => call.method === 'GET'));
