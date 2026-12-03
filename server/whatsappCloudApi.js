@@ -81,9 +81,27 @@ export async function graphRequest(connection, path, { method = 'GET', body } = 
 
 const NAME_PARAMETER_NAMES = new Set(['name', 'nome', 'firstname', 'first_name', 'customername', 'customer_name', 'nome_cliente', 'cliente']);
 
-function readNameParameterSpecs(text, componentLabel) {
+function readNamedParameterNames(component, exampleField) {
+  const entries = component?.example?.[exampleField];
+  return Array.isArray(entries)
+    ? entries.map((entry) => String(entry?.param_name || '').trim()).filter(Boolean)
+    : [];
+}
+
+function readNameParameterSpecs(text, componentLabel, parameterFormat, exampleNames = []) {
   const matches = [...String(text || '').matchAll(/\{\{\s*([^{}]*?)\s*\}\}|\{\s*\}/g)];
   const keys = matches.map((match) => (match[1] || '').trim());
+  const format = String(parameterFormat || '').toLowerCase();
+  if (format === 'named') {
+    const names = keys.map((key, index) => (key && !/^\d+$/.test(key) ? key : exampleNames[index] || ''));
+    if (names.some((name) => !name)) {
+      throw new WhatsAppCloudError(`A Meta informa parâmetro NAMED no ${componentLabel}, mas o nome aprovado da variável não pôde ser determinado. Envio bloqueado para evitar nova rejeição.`, { status: 409, code: 'rewards_template_named_parameter_missing' });
+    }
+    if (names.some((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !NAME_PARAMETER_NAMES.has(name.toLowerCase()))) {
+      throw new WhatsAppCloudError(`A variável NAMED de ${componentLabel} não corresponde ao nome do cliente.`, { status: 409, code: 'rewards_template_parameter_mismatch' });
+    }
+    return names.map((name) => ({ type: 'text', parameter_name: name }));
+  }
   const hasEmptyParameter = keys.some((key) => !key);
   const namedKeys = keys.filter(Boolean);
   if (hasEmptyParameter && namedKeys.length) {
@@ -129,11 +147,13 @@ export async function loadApprovedRewardsTemplate(connection) {
   const components = Array.isArray(template.components) ? template.components : [];
   const headerComponent = components.find((component) => component.type === 'HEADER');
   const header = components.find((component) => component.type === 'HEADER' && component.format === 'TEXT');
+  const bodyComponent = components.find((component) => component.type === 'BODY');
   const headerText = header?.text || '';
-  const bodyText = components.find((component) => component.type === 'BODY')?.text || '';
+  const bodyText = bodyComponent?.text || '';
   const footerText = components.find((component) => component.type === 'FOOTER')?.text || '';
-  const headerParameters = readNameParameterSpecs(headerText, 'cabeçalho');
-  const bodyParameters = readNameParameterSpecs(bodyText, 'corpo');
+  const parameterFormat = String(template.parameter_format || '').toLowerCase();
+  const headerParameters = readNameParameterSpecs(headerText, 'cabeçalho', parameterFormat, readNamedParameterNames(header, 'header_text_named_params'));
+  const bodyParameters = readNameParameterSpecs(bodyText, 'corpo', parameterFormat, readNamedParameterNames(bodyComponent, 'body_text_named_params'));
   if (!/15\s*%/i.test(bodyText) || !/30\s*dias?/i.test(bodyText)) {
     throw new WhatsAppCloudError('O corpo aprovado do template fluxo_rewards precisa informar 15% OFF e validade de 30 dias.', { status: 409, code: 'rewards_template_terms_mismatch' });
   }
@@ -156,6 +176,7 @@ export async function loadApprovedRewardsTemplate(connection) {
     templateDiagnostics: {
       graph_api_version: GRAPH_VERSION,
       parameter_format: template.parameter_format || null,
+      body_parameter_names: bodyParameters.map((parameter) => parameter.parameter_name || null),
       component_types: components.map((component) => String(component.type || 'unknown')),
       header_format: headerComponent?.format || null,
       header_parameter_count: headerParameters.length,

@@ -10,7 +10,7 @@ function response(payload, status = 200) {
   };
 }
 
-async function sendSyntheticRewardsTemplate(bodyText, code = 'FLX-SYNTHETIC') {
+async function sendSyntheticRewardsTemplate(bodyText, code = 'FLX-SYNTHETIC', { parameterFormat = null, namedParameterNames = [] } = {}) {
   const oldFetch = globalThis.fetch;
   let messagePayload = null;
   globalThis.fetch = async (input, options = {}) => {
@@ -21,8 +21,13 @@ async function sendSyntheticRewardsTemplate(bodyText, code = 'FLX-SYNTHETIC') {
         language: 'pt_BR',
         status: 'APPROVED',
         category: 'MARKETING',
+        parameter_format: parameterFormat,
         components: [
-          { type: 'BODY', text: bodyText },
+          {
+            type: 'BODY',
+            text: bodyText,
+            ...(namedParameterNames.length ? { example: { body_text_named_params: namedParameterNames.map((param_name) => ({ param_name, example: 'Lucas' })) } } : {}),
+          },
           { type: 'BUTTONS', buttons: [{ type: 'COPY_CODE' }] },
         ],
       }] });
@@ -67,6 +72,50 @@ test('template com variável nomeada recebe o nome sem exigir {{1}}', async () =
     type: 'body',
     parameters: [{ type: 'text', parameter_name: 'nome', text: 'Lucas' }],
   });
+});
+
+test('template NAMED usa o param_name aprovado mesmo se o texto vier com marcador posicional', async () => {
+  const { template, messagePayload } = await sendSyntheticRewardsTemplate(
+    'Olá {{1}}, você tem 15% OFF válido por 30 dias.',
+    'FLX-SYNTHETIC',
+    { parameterFormat: 'NAMED', namedParameterNames: ['nome_cliente'] },
+  );
+  assert.deepEqual(template.bodyParameter, { type: 'text', parameter_name: 'nome_cliente' });
+  assert.equal(template.templateDiagnostics.parameter_format, 'NAMED');
+  assert.deepEqual(messagePayload.template.components[0], {
+    type: 'body',
+    parameters: [{ type: 'text', parameter_name: 'nome_cliente', text: 'Lucas' }],
+  });
+});
+
+test('template NAMED sem nome aprovado é bloqueado antes de chamar o endpoint de mensagens', async () => {
+  const oldFetch = globalThis.fetch;
+  let messageEndpointCalled = false;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/message_templates')) return response({ data: [{
+      name: 'fluxo_rewards',
+      language: 'pt_BR',
+      status: 'APPROVED',
+      category: 'MARKETING',
+      parameter_format: 'NAMED',
+      components: [
+        { type: 'BODY', text: 'Olá {{1}}, você tem 15% OFF válido por 30 dias.' },
+        { type: 'BUTTONS', buttons: [{ type: 'COPY_CODE' }] },
+      ],
+    }] });
+    if (url.pathname.endsWith('/messages')) messageEndpointCalled = true;
+    throw new Error('O endpoint de mensagens não deve ser chamado neste teste.');
+  };
+  try {
+    await assert.rejects(
+      loadApprovedRewardsTemplate({ wabaId: 'waba.synthetic', accessToken: 'synthetic-only' }),
+      (error) => error.code === 'rewards_template_named_parameter_missing',
+    );
+    assert.equal(messageEndpointCalled, false);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test('template com variável posicional {{1}} continua recebendo o nome', async () => {
