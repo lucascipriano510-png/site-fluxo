@@ -77,6 +77,25 @@ export async function graphRequest(connection, path, { method = 'GET', body } = 
   return payload;
 }
 
+const NAME_PARAMETER_NAMES = new Set(['name', 'nome', 'firstname', 'first_name', 'customername', 'customer_name', 'nome_cliente', 'cliente']);
+
+function readNameParameterSpecs(text, componentLabel) {
+  const matches = [...String(text || '').matchAll(/\{\{\s*([^{}]*?)\s*\}\}|\{\s*\}/g)];
+  const keys = matches.map((match) => (match[1] || '').trim());
+  const hasEmptyParameter = keys.some((key) => !key);
+  const namedKeys = keys.filter(Boolean);
+  if (hasEmptyParameter && namedKeys.length) {
+    throw new WhatsAppCloudError(`O template fluxo_rewards mistura variáveis vazias e nomeadas em ${componentLabel}.`, { status: 409, code: 'rewards_template_parameter_mismatch' });
+  }
+  if (namedKeys.some((key) => /^\d+$/.test(key) ? key !== '1' : !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || !NAME_PARAMETER_NAMES.has(key.toLowerCase()))) {
+    throw new WhatsAppCloudError(`As variáveis de ${componentLabel} do template fluxo_rewards não correspondem ao nome do cliente.`, { status: 409, code: 'rewards_template_parameter_mismatch' });
+  }
+  return keys.map((key) => ({
+    type: 'text',
+    ...(key && !/^\d+$/.test(key) ? { parameter_name: key } : {}),
+  }));
+}
+
 export async function loadApprovedRewardsTemplate(connection) {
   const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}/${connection.wabaId}/message_templates`);
   url.searchParams.set('name', TEMPLATE_NAME);
@@ -102,28 +121,12 @@ export async function loadApprovedRewardsTemplate(connection) {
     throw new WhatsAppCloudError('O template fluxo_rewards precisa estar aprovado na categoria MARKETING.', { status: 409, code: 'rewards_template_not_approved' });
   }
   const components = Array.isArray(template.components) ? template.components : [];
-  const headerText = components.find((component) => component.type === 'HEADER' && component.format === 'TEXT')?.text || '';
+  const header = components.find((component) => component.type === 'HEADER' && component.format === 'TEXT');
+  const headerText = header?.text || '';
   const bodyText = components.find((component) => component.type === 'BODY')?.text || '';
   const footerText = components.find((component) => component.type === 'FOOTER')?.text || '';
-  const bodyMatches = [...bodyText.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)];
-  const bodyKeys = [...new Set(bodyMatches.map((match) => match[1].trim()).filter(Boolean))];
-  const hasEmptyBodyParameter = bodyMatches.some((match) => !match[1].trim()) || /\{\s*\}/.test(bodyText);
-  const nameParameterNames = new Set(['name', 'nome', 'firstname', 'first_name', 'customername', 'customer_name', 'nome_cliente', 'cliente']);
-  if ((hasEmptyBodyParameter && bodyKeys.length > 0) || bodyKeys.length > 1 || (bodyKeys.length === 1 && /^\d+$/.test(bodyKeys[0]) && bodyKeys[0] !== '1')) {
-    throw new WhatsAppCloudError('O template fluxo_rewards possui variáveis no corpo que não correspondem a um único nome de cliente.', { status: 409, code: 'rewards_template_parameter_mismatch' });
-  }
-  const bodyParameter = hasEmptyBodyParameter
-    ? { type: 'text' }
-    : bodyKeys.length === 0
-    ? null
-    : /^\d+$/.test(bodyKeys[0])
-      ? { type: 'text' }
-      : /^[A-Za-z_][A-Za-z0-9_]*$/.test(bodyKeys[0]) && nameParameterNames.has(bodyKeys[0].toLowerCase())
-        ? { type: 'text', parameter_name: bodyKeys[0] }
-        : null;
-  if (bodyKeys.length === 1 && !bodyParameter) {
-    throw new WhatsAppCloudError('O template fluxo_rewards possui uma variável de corpo com formato não suportado.', { status: 409, code: 'rewards_template_parameter_mismatch' });
-  }
+  const headerParameters = readNameParameterSpecs(headerText, 'cabeçalho');
+  const bodyParameters = readNameParameterSpecs(bodyText, 'corpo');
   if (!/15\s*%/i.test(bodyText) || !/30\s*dias?/i.test(bodyText)) {
     throw new WhatsAppCloudError('O corpo aprovado do template fluxo_rewards precisa informar 15% OFF e validade de 30 dias.', { status: 409, code: 'rewards_template_terms_mismatch' });
   }
@@ -132,7 +135,7 @@ export async function loadApprovedRewardsTemplate(connection) {
   if (copyCodeIndex < 0) {
     throw new WhatsAppCloudError('O template fluxo_rewards precisa conter o botão COPY_CODE da Meta.', { status: 409, code: 'rewards_template_copy_button_missing' });
   }
-  return { name: TEMPLATE_NAME, language: TEMPLATE_LANGUAGE, copyCodeIndex, bodyParameter, headerText, bodyText, footerText };
+  return { name: TEMPLATE_NAME, language: TEMPLATE_LANGUAGE, copyCodeIndex, headerParameters, bodyParameters, bodyParameter: bodyParameters[0] || null, headerText, bodyText, footerText };
 }
 
 export function renderApprovedRewardsTemplate(template, name) {
@@ -164,16 +167,23 @@ export async function sendWhatsAppRewardsTemplate(connection, template, { to, na
     throw new WhatsAppCloudError('O código do cupom deve ter no máximo 20 caracteres para o botão COPY_CODE da Meta.', { status: 409, code: 'rewards_coupon_code_too_long' });
   }
   const components = [];
-  if (template.bodyParameter) {
+  if (template.headerParameters?.length) {
+    components.push({
+      type: 'header',
+      parameters: template.headerParameters.map((parameter) => ({ ...parameter, text: name })),
+    });
+  }
+  const bodyParameters = template.bodyParameters || (template.bodyParameter ? [template.bodyParameter] : []);
+  if (bodyParameters.length) {
     components.push({
       type: 'body',
-      parameters: [{ ...template.bodyParameter, text: name }],
+      parameters: bodyParameters.map((parameter) => ({ ...parameter, text: name })),
     });
   }
   components.push({
     type: 'button',
     sub_type: 'copy_code',
-    index: template.copyCodeIndex,
+    index: String(template.copyCodeIndex),
     parameters: [{ type: 'coupon_code', coupon_code: code }],
   });
   return graphRequest(connection, `/${connection.phoneNumberId}/messages`, {
