@@ -89,8 +89,8 @@ function readNamedParameterNames(component, exampleField) {
 }
 
 function readNameParameterSpecs(text, componentLabel, parameterFormat, exampleNames = []) {
-  const matches = [...String(text || '').matchAll(/\{\{\s*([^{}]*?)\s*\}\}|\{\s*\}/g)];
-  const keys = matches.map((match) => (match[1] || '').trim());
+  const matches = [...String(text || '').matchAll(/\{\{\s*([^{}\s][^{}]*?)\s*\}\}/g)];
+  const keys = matches.map((match) => match[1].trim());
   const format = String(parameterFormat || '').toLowerCase();
   if (format === 'named') {
     const names = keys.map((key, index) => (key && !/^\d+$/.test(key) ? key : exampleNames[index] || ''));
@@ -117,7 +117,7 @@ function readNameParameterSpecs(text, componentLabel, parameterFormat, exampleNa
 }
 
 function countTemplatePlaceholders(text) {
-  return [...String(text || '').matchAll(/\{\{\s*([^{}]*?)\s*\}\}|\{\s*\}/g)].length;
+  return [...String(text || '').matchAll(/\{\{\s*[^{}\s][^{}]*?\s*\}\}/g)].length;
 }
 
 export async function loadApprovedRewardsTemplate(connection) {
@@ -225,7 +225,7 @@ export function renderApprovedRewardsTemplate(template, name) {
   const footerText = typeof template.footerText === 'string' ? template.footerText.trim() : '';
   if (footerText && !visibleText.includes(footerText.replace(/\s+/g, ' ').toLowerCase())) textComponents.push(footerText);
   return textComponents
-    .map((componentText) => componentText.replace(/\{\{\s*[^{}]*?\s*\}\}|\{\s*\}/g, customerName))
+    .map((componentText) => componentText.replace(/\{\{\s*[^{}\s][^{}]*?\s*\}\}/g, customerName))
     .join('\n\n');
 }
 

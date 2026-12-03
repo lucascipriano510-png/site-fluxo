@@ -127,19 +127,32 @@ test('template com variável posicional {{1}} continua recebendo o nome', async 
   });
 });
 
-test('template com placeholder vazio de saudação é enviado como parâmetro posicional', async () => {
+test('template com placeholder duplo vazio não envia parâmetro de corpo', async () => {
   const { template, messagePayload } = await sendSyntheticRewardsTemplate('Olá, {{}}! Você tem 15% OFF válido por 30 dias.');
-  assert.deepEqual(template.bodyParameter, { type: 'text' });
-  assert.deepEqual(messagePayload.template.components[0], {
-    type: 'body',
-    parameters: [{ type: 'text', text: 'Lucas' }],
-  });
+  assert.equal(template.bodyParameter, null);
+  assert.equal(template.templateDiagnostics.body_parameter_count, 0);
+  assert.deepEqual(messagePayload.template.components, [{
+    type: 'button',
+    sub_type: 'copy_code',
+    index: 0,
+    parameters: [{ type: 'coupon_code', coupon_code: 'FLX-SYNTHETIC' }],
+  }]);
 });
 
-test('template cuja saudação chega como `{}` também recebe o nome posicional', async () => {
-  const { template, messagePayload } = await sendSyntheticRewardsTemplate('Olá, {}! Você tem 15% OFF válido por 30 dias.');
-  assert.deepEqual(template.bodyParameter, { type: 'text' });
-  assert.deepEqual(messagePayload.template.components[0].parameters, [{ type: 'text', text: 'Lucas' }]);
+test('template NAMED com `{}` literal envia somente o botão COPY_CODE', async () => {
+  const { template, messagePayload } = await sendSyntheticRewardsTemplate(
+    'Olá, {}! Você tem 15% OFF válido por 30 dias.',
+    'FLX-SYNTHETIC',
+    { parameterFormat: 'NAMED' },
+  );
+  assert.equal(template.bodyParameter, null);
+  assert.equal(template.templateDiagnostics.body_parameter_count, 0);
+  assert.deepEqual(messagePayload.template.components, [{
+    type: 'button',
+    sub_type: 'copy_code',
+    index: 0,
+    parameters: [{ type: 'coupon_code', coupon_code: 'FLX-SYNTHETIC' }],
+  }]);
 });
 
 test('prévia salva no histórico reproduz os componentes de texto aprovados e substitui a variável', () => {
@@ -151,12 +164,12 @@ test('prévia salva no histórico reproduz os componentes de texto aprovados e s
   assert.equal(content, 'FLUXO REWARDS\n\nOlá, Lucas! Sua compra tem 15% OFF e validade de 30 dias.\n\nUso único e intransferível.');
 });
 
-test('prévia substitui {{}} e não repete rodapé já incluído no corpo', () => {
+test('prévia preserva braces vazias e não repete rodapé já incluído no corpo', () => {
   const content = renderApprovedRewardsTemplate({
     bodyText: 'Olá, {}! Sua próxima compra conta com 15% OFF. Uso único, pessoal e intransferível. Não cumulativo.',
     footerText: 'Uso único, pessoal e intransferível. Não cumulativo.',
   }, 'Lucas');
-  assert.equal(content, 'Olá, Lucas! Sua próxima compra conta com 15% OFF. Uso único, pessoal e intransferível. Não cumulativo.');
+  assert.equal(content, 'Olá, {}! Sua próxima compra conta com 15% OFF. Uso único, pessoal e intransferível. Não cumulativo.');
 });
 
 test('código amostra FLUXO15TESTE respeita o limite e vai no botão COPY_CODE', async () => {
