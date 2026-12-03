@@ -55,6 +55,7 @@ export default function AdminWhatsAppOnboarding() {
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
+  const [systemUserToken, setSystemUserToken] = useState("");
   const [metaAppId, setMetaAppId] = useState("");
   const [sdkReady, setSdkReady] = useState(false);
   const [status, setStatus] = useState("idle");
@@ -195,6 +196,50 @@ export default function AdminWhatsAppOnboarding() {
       sendingRef.current = false;
     }
   }, []);
+
+  const connectWithSystemUserToken = async (event) => {
+    event.preventDefault();
+    if (!systemUserToken || sendingRef.current) return;
+    sendingRef.current = true;
+    setStatus("waiting");
+    setMessage("Validando a conta e confirmando a inscrição do webhook na Meta…");
+    try {
+      const {
+        data: { session: activeSession },
+      } = await supabase.auth.getSession();
+      if (!activeSession?.access_token)
+        throw new Error("Sua sessão administrativa expirou. Entre novamente.");
+      const response = await fetch("/api/meta/whatsapp/onboarding", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${activeSession.access_token}`,
+        },
+        body: JSON.stringify({
+          system_user_access_token: systemUserToken,
+          waba_id: "469734826223192",
+          phone_number_id: "483242694878385",
+        }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.ok)
+        throw new Error(body.error || "Não foi possível validar e salvar a conexão.");
+      setStatus("connected");
+      const metaStatus = [body.platform_type, body.phone_status].filter(Boolean).join(" / ");
+      const businessAppStatus = body.is_on_biz_app
+        ? "Business App ativo"
+        : "Business App não confirmado";
+      setMessage(
+        `Conexão salva e inscrição no WABA confirmada. ${businessAppStatus}. Nenhuma mensagem real foi enviada.${metaStatus ? ` Estado informado pela Meta: ${metaStatus}.` : ""}`,
+      );
+    } catch (error) {
+      setStatus("error");
+      setMessage(error instanceof Error ? error.message : "Ocorreu um erro ao conectar.");
+    } finally {
+      setSystemUserToken("");
+      sendingRef.current = false;
+    }
+  };
 
   useEffect(() => {
     const onMessage = (event) => {
@@ -380,8 +425,8 @@ export default function AdminWhatsAppOnboarding() {
           </div>
           <h1 className="mt-4 text-3xl font-black tracking-tight">Conectar WhatsApp da Fluxo</h1>
           <p className="mt-3 max-w-xl text-base leading-7 text-zinc-300">
-            Conecte o WhatsApp Business App pelo fluxo oficial de coexistência da Meta. O número
-            permanece no app.
+            Faça a conexão direta da Cloud API com o ativo autorizado da Fluxo. Este fluxo não
+            registra nem migra o número e não envia mensagens reais.
           </p>
         </div>
 
@@ -407,6 +452,39 @@ export default function AdminWhatsAppOnboarding() {
             Conectar WhatsApp da Fluxo
           </button>
         </div>
+
+        <form
+          className="mt-8 rounded-2xl border border-white/10 bg-zinc-900/70 p-5"
+          onSubmit={connectWithSystemUserToken}
+        >
+          <h2 className="text-lg font-bold">Conexão direta da Fluxo</h2>
+          <p className="mt-2 text-sm leading-6 text-zinc-300">
+            Cole o token do System User neste campo protegido. Ele será enviado somente ao servidor,
+            validado com a Meta, cifrado e salvo na conexão existente do Supabase.
+          </p>
+          <label className="mt-4 block text-sm font-semibold" htmlFor="system-user-access-token">
+            Token System User
+          </label>
+          <input
+            id="system-user-access-token"
+            name="system-user-access-token"
+            type="password"
+            autoComplete="off"
+            spellCheck="false"
+            value={systemUserToken}
+            onChange={(event) => setSystemUserToken(event.target.value)}
+            className="mt-2 w-full rounded-xl bg-zinc-950 px-4 py-3 font-mono text-sm outline-none ring-1 ring-white/10 focus:ring-2 focus:ring-emerald-400"
+            placeholder="Cole o token copiado da Meta"
+            required
+          />
+          <button
+            type="submit"
+            disabled={!systemUserToken || status === "waiting"}
+            className="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 font-black text-zinc-950 transition-colors hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            Validar, inscrever e salvar conexão
+          </button>
+        </form>
 
         {!isConfigured && (
           <p className="mt-6 rounded-xl bg-amber-400/10 px-4 py-3 text-sm leading-6 text-amber-100">
