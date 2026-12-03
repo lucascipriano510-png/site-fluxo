@@ -183,7 +183,7 @@ export async function sendWhatsAppRewardsTemplate(connection, template, { to, na
   components.push({
     type: 'button',
     sub_type: 'copy_code',
-    index: String(template.copyCodeIndex),
+    index: template.copyCodeIndex,
     parameters: [{ type: 'coupon_code', coupon_code: code }],
   });
   return graphRequest(connection, `/${connection.phoneNumberId}/messages`, {
