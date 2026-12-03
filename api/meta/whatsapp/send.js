@@ -163,6 +163,7 @@ async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
   const blockers = [];
   if (!contact) blockers.push('Contato não encontrado no CRM.');
   else if (!contact.marketing_opt_in || contact.marketing_opt_out_at) blockers.push('Falta opt-in promocional ativo registrado no CRM.');
+  if (reward?.code && [...reward.code].length > 20) blockers.push('O cupom ativo excede o limite de 20 caracteres do botão COPY_CODE; cancele-o e gere outro antes de enviar.');
   if (previousSend) blockers.push('Este benefício já tem uma tentativa/envio registrado; o CRM bloqueia duplicidade.');
   if (!templateReady) blockers.push(templateError || 'Template FLUXO Rewards não validado como aprovado.');
 

@@ -26,6 +26,7 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
   const ciphertext = Buffer.concat([cipher.update('synthetic-token-only'), cipher.final()]);
   const tag = cipher.getAuthTag();
   const calls = [];
+  let activeRewards = [];
   Object.assign(process.env, {
     SUPABASE_URL: 'https://supabase.test',
     SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-key',
@@ -51,7 +52,8 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     if (url.pathname.endsWith('/orders')) {
       return response([]);
     }
-    if (url.pathname.endsWith('/loyalty_rewards')) return response([]);
+    if (url.pathname.endsWith('/loyalty_rewards')) return response(activeRewards);
+    if (url.pathname.endsWith('/whatsapp_crm_messages')) return response([]);
     if (url.pathname.endsWith('/message_templates')) return response({ data: [{
       name: 'fluxo_rewards', language: 'pt_BR', status: 'APPROVED', category: 'MARKETING',
       components: [
@@ -80,6 +82,19 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     assert.deepEqual(result.payload.blockers, []);
     assert.ok(calls.every((call) => call.method === 'GET'));
     assert.equal(calls.some((call) => call.url.pathname.endsWith('/messages')), false);
+    assert.equal(calls.some((call) => call.url.pathname.endsWith('/loyalty_issue_reward')), false);
+
+    activeRewards = [{ id: 'reward-synthetic', code: 'FLX-B8950726BB1941ACAF0551DC', status: 'ACTIVE' }];
+    const retryResult = { statusCode: null, payload: null };
+    const retryRes = {
+      setHeader() { return this; },
+      status(code) { retryResult.statusCode = code; return this; },
+      send(body) { retryResult.payload = body; return this; },
+    };
+    await handler(req, retryRes);
+    assert.equal(retryResult.statusCode, 200);
+    assert.equal(retryResult.payload.can_send, false);
+    assert.ok(retryResult.payload.blockers.some((blocker) => blocker.includes('20 caracteres')));
     assert.equal(calls.some((call) => call.url.pathname.endsWith('/loyalty_issue_reward')), false);
   } finally {
     globalThis.fetch = oldFetch;

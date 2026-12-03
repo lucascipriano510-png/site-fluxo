@@ -142,6 +142,9 @@ export async function sendWhatsAppText(connection, { to, text }) {
 }
 
 export async function sendWhatsAppRewardsTemplate(connection, template, { to, name, code }) {
+  if (typeof code !== 'string' || [...code].length > 20) {
+    throw new WhatsAppCloudError('O código do cupom deve ter no máximo 20 caracteres para o botão COPY_CODE da Meta.', { status: 409, code: 'rewards_coupon_code_too_long' });
+  }
   const components = [];
   if (template.bodyParameter) {
     components.push({

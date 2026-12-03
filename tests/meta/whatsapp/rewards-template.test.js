@@ -76,3 +76,25 @@ test('template com variável posicional {{1}} continua recebendo o nome', async 
     parameters: [{ type: 'text', text: 'Lucas' }],
   });
 });
+
+test('código acima do limite do COPY_CODE é bloqueado localmente antes da chamada à Meta', async () => {
+  const oldFetch = globalThis.fetch;
+  let calledMeta = false;
+  globalThis.fetch = async () => {
+    calledMeta = true;
+    throw new Error('A Meta não deve ser chamada neste teste sintético.');
+  };
+  try {
+    await assert.rejects(
+      sendWhatsAppRewardsTemplate(
+        { wabaId: 'waba.synthetic', phoneNumberId: 'phone.synthetic', accessToken: 'synthetic-only' },
+        { name: 'fluxo_rewards', language: 'pt_BR', copyCodeIndex: 0, bodyParameter: null },
+        { to: '5534999990000', name: 'Lucas', code: 'FLX-B8950726BB1941ACAF0551DC' },
+      ),
+      (error) => error.code === 'rewards_coupon_code_too_long' && error.status === 409,
+    );
+    assert.equal(calledMeta, false);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
