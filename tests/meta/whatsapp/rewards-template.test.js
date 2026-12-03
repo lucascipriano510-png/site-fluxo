@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApprovedRewardsTemplate, renderApprovedRewardsTemplate, sendWhatsAppRewardsTemplate } from '../../../server/whatsappCloudApi.js';
+import { graphRequest, loadApprovedRewardsTemplate, renderApprovedRewardsTemplate, sendWhatsAppRewardsTemplate } from '../../../server/whatsappCloudApi.js';
 
 function response(payload, status = 200) {
   return {
@@ -132,6 +132,25 @@ test('código acima do limite do COPY_CODE é bloqueado localmente antes da cham
       (error) => error.code === 'rewards_coupon_code_too_long' && error.status === 409,
     );
     assert.equal(calledMeta, false);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('erro Meta 132000 preserva o detalhe que identifica o componente divergente', async () => {
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => response({
+    error: {
+      message: '(#132000) Number of parameters does not match the expected number of params',
+      code: 132000,
+      error_data: { details: 'body: number of localizable_params (1) does not match expected number of params (2)' },
+    },
+  }, 400);
+  try {
+    await assert.rejects(
+      graphRequest({ accessToken: 'synthetic-only' }, '/phone.synthetic/messages', { method: 'POST', body: {} }),
+      (error) => error.code === '132000' && error.message.includes('body: number of localizable_params (1)') && error.message.includes('expected number of params (2)'),
+    );
   } finally {
     globalThis.fetch = oldFetch;
   }

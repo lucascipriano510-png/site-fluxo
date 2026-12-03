@@ -68,7 +68,9 @@ export async function graphRequest(connection, path, { method = 'GET', body } = 
   if (!response.ok) {
     const error = payload?.error || {};
     const message = String(error.message || 'A API da Meta recusou o envio.').slice(0, 500);
-    throw new WhatsAppCloudError(message, {
+    const details = typeof error.error_data?.details === 'string' ? error.error_data.details.trim().slice(0, 500) : '';
+    const diagnosticMessage = details && !message.includes(details) ? `${message} [Meta: ${details}]`.slice(0, 950) : message;
+    throw new WhatsAppCloudError(diagnosticMessage, {
       status: 502,
       code: error.code == null ? null : String(error.code),
       graphStatus: response.status,
@@ -103,7 +105,7 @@ function countTemplatePlaceholders(text) {
 export async function loadApprovedRewardsTemplate(connection) {
   const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}/${connection.wabaId}/message_templates`);
   url.searchParams.set('name', TEMPLATE_NAME);
-  url.searchParams.set('fields', 'name,status,language,category,components');
+  url.searchParams.set('fields', 'name,status,language,category,parameter_format,components');
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${connection.accessToken}`, Accept: 'application/json' },
     cache: 'no-store',
@@ -143,6 +145,7 @@ export async function loadApprovedRewardsTemplate(connection) {
   return {
     name: TEMPLATE_NAME,
     language: TEMPLATE_LANGUAGE,
+    parameterFormat: template.parameter_format || null,
     copyCodeIndex,
     headerParameters,
     bodyParameters,
@@ -151,6 +154,8 @@ export async function loadApprovedRewardsTemplate(connection) {
     bodyText,
     footerText,
     templateDiagnostics: {
+      graph_api_version: GRAPH_VERSION,
+      parameter_format: template.parameter_format || null,
       component_types: components.map((component) => String(component.type || 'unknown')),
       header_format: headerComponent?.format || null,
       header_parameter_count: headerParameters.length,

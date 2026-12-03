@@ -19,6 +19,7 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
     META_ADMIN_USER_ID: process.env.META_ADMIN_USER_ID,
     META_TOKEN_ENCRYPTION_KEY: process.env.META_TOKEN_ENCRYPTION_KEY,
+    META_GRAPH_VERSION: process.env.META_GRAPH_VERSION,
     VERCEL_GIT_COMMIT_SHA: process.env.VERCEL_GIT_COMMIT_SHA,
   };
   const key = Buffer.alloc(32, 9);
@@ -34,6 +35,7 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     SUPABASE_ANON_KEY: 'synthetic-anon-key',
     META_ADMIN_USER_ID: 'admin-test-user',
     META_TOKEN_ENCRYPTION_KEY: key.toString('base64'),
+    META_GRAPH_VERSION: 'v25.0',
     VERCEL_GIT_COMMIT_SHA: '0123456789abcdef0123456789abcdef01234567',
   });
 
@@ -58,6 +60,7 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     if (url.pathname.endsWith('/whatsapp_crm_messages')) return response([]);
     if (url.pathname.endsWith('/message_templates')) return response({ data: [{
       name: 'fluxo_rewards', language: 'pt_BR', status: 'APPROVED', category: 'MARKETING',
+      parameter_format: 'positional',
       components: [
         { type: 'BODY', text: 'Você tem 15% OFF válido por 30 dias.' },
         { type: 'BUTTONS', buttons: [{ type: 'COPY_CODE' }] },
@@ -83,7 +86,11 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     assert.equal(result.payload.checks.approved_template, true);
     assert.deepEqual(result.payload.blockers, []);
     assert.equal(result.payload.template_diagnostics.build_commit, '0123456789ab');
+    assert.equal(result.payload.template_diagnostics.graph_api_version, 'v25.0');
+    assert.equal(result.payload.template_diagnostics.parameter_format, 'positional');
     assert.equal(result.payload.template_diagnostics.body_parameter_count, 0);
+    const templateRequest = calls.find((call) => call.url.pathname.endsWith('/message_templates'));
+    assert.ok(templateRequest.url.searchParams.get('fields').split(',').includes('parameter_format'));
     assert.deepEqual(result.payload.template_diagnostics.outgoing_components, [{
       type: 'button',
       sub_type: 'copy_code',
