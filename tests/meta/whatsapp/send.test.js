@@ -69,7 +69,7 @@ test('Rewards preflight valida consentimento, recompra e template sem escrita ne
   };
 
   try {
-    const { default: handler } = await import('./send.js');
+    const { default: handler } = await import('../../../api/meta/whatsapp/send.js');
     const req = { method: 'GET', headers: { authorization: 'Bearer admin-test-session' }, query: { mode: 'reward-preflight', phone: '5534999990000' } };
     const result = { statusCode: null, payload: null };
     const res = {
