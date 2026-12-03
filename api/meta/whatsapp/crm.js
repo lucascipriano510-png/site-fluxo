@@ -104,7 +104,7 @@ export default async function handler(req, res) {
       if (!contact) return sendJson(res, 404, { error: 'Contato não encontrado.' });
 
       const messages = contact.contact_id ? await readRest(restUrl(base, 'whatsapp_crm_messages', {
-        select: 'id,meta_message_id,direction,message_type,content,message_at,referral,phone_number_id,delivery_status,delivery_status_at,error_code,error_detail,template_name,reward_id',
+        select: 'id,meta_message_id,idempotency_key,direction,message_type,content,message_at,referral,phone_number_id,delivery_status,delivery_status_at,error_code,error_detail,template_name,reward_id',
         contact_id: `eq.${contact.contact_id}`, order: 'message_at.asc', limit: 500,
       }), serviceRoleKey) : [];
       const rewardIds = [...new Set(messages.map((message) => message.reward_id).filter(Boolean))];

@@ -10,8 +10,10 @@ import {
   crmStoreRequest,
   digits,
   ensureContact,
+  getContactByPhone,
   getCrmStoreConfig,
   linkMetaMessageId,
+  normalizedPhone,
   safeText,
   updateMessage,
 } from '../../../server/whatsappCrmStore.js';
@@ -132,6 +134,65 @@ async function getCompletedPurchaseCountThroughOrigin(baseUrl, serviceRoleKey, p
     },
   });
   return Array.isArray(data) ? data.length : 0;
+}
+
+async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
+  const contact = await getContactByPhone(baseUrl, serviceRoleKey, phone);
+  const latestOrder = await getLatestCompletedOrder(baseUrl, serviceRoleKey, phone);
+  let reward = null;
+  let purchaseCount = 0;
+  let previousSend = null;
+
+  if (latestOrder) {
+    const orderPhone = digits(latestOrder.phone);
+    reward = await getActiveReward(baseUrl, serviceRoleKey, orderPhone);
+    let origin = latestOrder;
+    if (reward?.origin_order_id) {
+      const originOrder = await crmStoreRequest(baseUrl, serviceRoleKey, 'orders', {
+        params: { select: 'id,phone_digits,created_at', id: `eq.${reward.origin_order_id}`, limit: 1 },
+      });
+      origin = originOrder.data?.[0] || null;
+    }
+    if (origin?.phone_digits && origin?.created_at) {
+      purchaseCount = await getCompletedPurchaseCountThroughOrigin(baseUrl, serviceRoleKey, origin.phone_digits, origin.created_at);
+    }
+    if (reward?.id) previousSend = await findExistingRewardSend(baseUrl, serviceRoleKey, reward.id);
+  }
+
+  let templateReady = false;
+  let templateError = '';
+  try {
+    await loadApprovedRewardsTemplate(connection);
+    templateReady = true;
+  } catch (error) {
+    templateError = error instanceof WhatsAppCloudError
+      ? `${error.code || 'meta_template'}: ${error.message}`
+      : error?.message || 'Não foi possível validar o template aprovado.';
+  }
+
+  const blockers = [];
+  if (!contact) blockers.push('Contato não encontrado no CRM.');
+  else if (!contact.marketing_opt_in || contact.marketing_opt_out_at) blockers.push('Falta opt-in promocional ativo registrado no CRM.');
+  if (!latestOrder) blockers.push('Não há compra concluída vinculada a este telefone.');
+  else if (purchaseCount < 2) blockers.push('É necessária a primeira recompra: duas compras concluídas no histórico.');
+  if (previousSend) blockers.push('Este benefício já tem uma tentativa/envio registrado; o CRM bloqueia duplicidade.');
+  if (!templateReady) blockers.push(templateError || 'Template FLUXO Rewards não validado como aprovado.');
+
+  return {
+    ok: true,
+    mode: 'reward-preflight',
+    can_send: blockers.length === 0,
+    checks: {
+      contact: Boolean(contact),
+      marketing_opt_in: Boolean(contact?.marketing_opt_in && !contact?.marketing_opt_out_at),
+      completed_order: Boolean(latestOrder),
+      completed_purchases: purchaseCount,
+      active_reward: Boolean(reward),
+      previous_send: Boolean(previousSend),
+      approved_template: templateReady,
+    },
+    blockers,
+  };
 }
 
 function discountSummary(reward) {
@@ -363,9 +424,25 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
-  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
+  if (!['GET', 'POST'].includes(req.method)) return sendJson(res, 405, { error: 'Method not allowed.' });
   const admin = await requireMetaAdmin(req);
   if (!admin.ok) return sendJson(res, admin.status, { error: admin.error });
+
+  if (req.method === 'GET') {
+    const query = req.query || Object.fromEntries(new URL(req.url || '/', 'https://localhost').searchParams.entries());
+    if (query.mode !== 'reward-preflight') return sendJson(res, 400, { error: 'Modo de consulta inválido.' });
+    const phone = normalizedPhone(digits(query.phone));
+    if (phone.length < 10 || phone.length > 15) return sendJson(res, 400, { error: 'Telefone inválido.' });
+    try {
+      const { baseUrl, serviceRoleKey } = getCrmStoreConfig();
+      const connection = await loadConnectedWhatsApp();
+      const result = await rewardPreflight({ baseUrl, serviceRoleKey, connection, phone });
+      return sendJson(res, 200, result);
+    } catch (error) {
+      const mapped = publicError(error);
+      return sendJson(res, mapped.status, { error: mapped.message, code: mapped.code });
+    }
+  }
 
   const phone = digits(req.body?.phone);
   const type = String(req.body?.type || '');

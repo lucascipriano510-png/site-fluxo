@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, CheckCheck, ChevronLeft, Clock, Gift, MessageCircle, Phone, Plus, RefreshCcw, Search, Send, ShoppingBag, Tag, UserRound } from 'lucide-react';
-import { createWhatsAppCrmTask, fetchWhatsAppCrmContacts, fetchWhatsAppCrmHistory, fetchWhatsAppCrmMetrics, fetchWhatsAppCrmTasks, sendWhatsAppCrmRewards, sendWhatsAppCrmText, setWhatsAppCrmMarketingConsent, updateWhatsAppCrmTask } from '../lib/whatsappCrm';
+import { checkWhatsAppCrmRewards, createWhatsAppCrmTask, fetchWhatsAppCrmContacts, fetchWhatsAppCrmHistory, fetchWhatsAppCrmMetrics, fetchWhatsAppCrmTasks, sendWhatsAppCrmRewards, sendWhatsAppCrmText, setWhatsAppCrmMarketingConsent, updateWhatsAppCrmTask } from '../lib/whatsappCrm';
 import ManualSale from './ManualSale';
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -65,6 +65,10 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
   const [sendingReward, setSendingReward] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
   const [consentConfirmed, setConsentConfirmed] = useState(false);
+  const [checkingReward, setCheckingReward] = useState(false);
+  const [rewardPreflight, setRewardPreflight] = useState(null);
+  const conversationScrollRef = useRef(null);
+  const followConversationRef = useRef(true);
 
   const load = useCallback(async ({ reset = false } = {}) => {
     setLoading(true);
@@ -109,9 +113,14 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
     return () => { active = false; window.clearInterval(timer); };
   }, [selected?.phone_digits, selected?.contact_id]);
   useEffect(() => { setConsentConfirmed(false); setMessageDraft(''); }, [selected?.phone_digits]);
+  useEffect(() => {
+    const panel = conversationScrollRef.current;
+    if (panel && followConversationRef.current) panel.scrollTop = panel.scrollHeight;
+  }, [selected?.phone_digits, history?.messages?.length, historyLoading]);
 
   const openContact = async (contact) => {
-    setSelected(contact); setHistory(null); setHistoryLoading(true);
+    followConversationRef.current = true;
+    setSelected(contact); setHistory(null); setHistoryLoading(true); setRewardPreflight(null);
     try { setHistory(await fetchWhatsAppCrmHistory(contact)); }
     catch (error) { showToast(error?.message || 'Erro ao carregar histórico.', 'error'); }
     finally { setHistoryLoading(false); }
@@ -185,6 +194,18 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
     finally { setSendingReward(false); }
   };
 
+  const checkRewards = async () => {
+    if (!selected || checkingReward) return;
+    setCheckingReward(true);
+    try {
+      const result = await checkWhatsAppCrmRewards(selected.phone_digits);
+      setRewardPreflight(result);
+      showToast(result.can_send ? 'Pré-checagem aprovada; nenhuma mensagem foi enviada.' : `Pré-checagem concluída: ${result.blockers?.[0] || 'há requisitos pendentes.'}`, result.can_send ? 'success' : 'error');
+    } catch (error) {
+      showToast(error?.message || 'Não foi possível verificar o FLUXO Rewards.', 'error');
+    } finally { setCheckingReward(false); }
+  };
+
   const saveMarketingConsent = async (enable) => {
     if (!selected || savingConsent || (enable && !consentConfirmed)) return;
     setSavingConsent(true);
@@ -237,7 +258,7 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
         </div>
       ) : selected ? (
         <div className="space-y-4">
-          <button type="button" onClick={() => { setSelected(null); setHistory(null); }} className="flex items-center gap-1 text-[10px] font-black uppercase text-zinc-400"><ChevronLeft size={15} /> Clientes</button>
+          <button type="button" onClick={() => { followConversationRef.current = true; setSelected(null); setHistory(null); setRewardPreflight(null); }} className="flex items-center gap-1 text-[10px] font-black uppercase text-zinc-400"><ChevronLeft size={15} /> Clientes</button>
           <div className="rounded-3xl border border-white/10 bg-zinc-900 p-5">
             <div className="flex flex-wrap items-start justify-between gap-3"><div>
               <h3 className="font-black uppercase text-white">{selected.display_name || 'Cliente sem nome'}</h3>
@@ -248,19 +269,20 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
             </div><button type="button" onClick={() => { setSaleContact(selected); setSaleModalOpen(true); }} className="rounded-xl bg-emerald-500 px-4 py-3 text-[9px] font-black uppercase text-zinc-950">Registrar venda WhatsApp</button></div>
           </div>
 
-          <section className="overflow-hidden rounded-3xl border border-white/10 bg-zinc-900">
-            <header className="flex items-center justify-between gap-3 border-b border-white/5 px-4 py-3">
-              <div><h4 className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-white"><MessageCircle size={14} className="text-zinc-300" /> Conversa WhatsApp</h4><p className="mt-1 text-[9px] text-zinc-500">Mensagens atualizadas automaticamente a cada 5 segundos</p></div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/15 bg-emerald-500/5 px-2 py-1 text-[8px] font-bold uppercase text-emerald-300"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> Ao vivo</span>
+          <section className="overflow-hidden rounded-3xl border border-white/10 bg-[#0b141a] shadow-xl shadow-black/20">
+            <header className="flex items-center gap-3 border-b border-white/5 bg-[#202c33] px-4 py-3">
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#00a884]/20 text-sm font-black uppercase text-[#6de1c0]">{String(selected.display_name || selected.phone_digits || '?').trim().slice(0, 1)}</div>
+              <div className="min-w-0 flex-1"><h4 className="truncate text-sm font-bold text-white">{selected.display_name || selected.phone_digits || 'Conversa'}</h4><p className="mt-0.5 truncate text-[10px] text-[#aebac1]">{selected.phone_digits} · mensagens sincronizadas a cada 5 s</p></div>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#00a884]/10 px-2 py-1 text-[8px] font-bold uppercase text-[#6de1c0]"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#00a884]" /> Ao vivo</span>
             </header>
-            <div className="max-h-[62vh] min-h-[240px] space-y-3 overflow-y-auto bg-zinc-950/75 px-3 py-4 sm:px-5">
+            <div ref={conversationScrollRef} onScroll={(event) => { const panel = event.currentTarget; followConversationRef.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 96; }} className="max-h-[62vh] min-h-[240px] space-y-3 overflow-y-auto px-3 py-4 sm:px-5" style={{ backgroundColor: '#0b141a', backgroundImage: 'radial-gradient(rgba(255,255,255,.025) 1px, transparent 1px)', backgroundSize: '18px 18px' }}>
               {historyLoading ? <p className="py-12 text-center text-xs text-zinc-500">Carregando conversa…</p> : messages.length === 0 ? <div className="py-12 text-center"><MessageCircle className="mx-auto mb-2 text-zinc-700" size={22} /><p className="text-xs text-zinc-500">Ainda não há mensagens nesta conversa.</p><p className="mt-1 text-[10px] text-zinc-600">Mensagens recebidas e respostas oficiais aparecerão aqui.</p></div> : messages.map((message) => {
                 const outbound = message.direction === 'outbound';
                 const reward = message.reward;
                 const state = message.delivery_status;
                 return <div key={`chat-${message.id}`} className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}>
-                  <article className={`max-w-[88%] rounded-2xl border px-3 py-2.5 sm:max-w-[78%] ${outbound ? 'rounded-br-md border-amber-300/10 bg-[#29251c] text-zinc-100' : 'rounded-bl-md border-white/5 bg-zinc-800 text-zinc-100'}`}>
-                    <div className="mb-1.5 flex items-center justify-between gap-4 text-[9px] text-zinc-400"><span className="font-bold uppercase tracking-wide">{outbound ? 'Fluxo Outlet' : selected.display_name || 'Cliente'}{outbound && message.message_type === 'template' ? ' · template' : ''}</span><time className="shrink-0">{dateTime(message.message_at)}</time></div>
+                  <article className={`max-w-[88%] rounded-2xl px-3 py-2 sm:max-w-[78%] ${outbound ? 'rounded-tr-sm bg-[#005c4b] text-white' : 'rounded-tl-sm bg-[#202c33] text-[#e9edef]'}`}>
+                    <div className="mb-1 flex items-center justify-between gap-4 text-[9px] text-white/65"><span className="font-semibold">{outbound ? (message.idempotency_key ? 'Fluxo Outlet' : 'WhatsApp Business App') : selected.display_name || 'Cliente'}{outbound && message.message_type === 'template' ? ' · template' : ''}</span><time className="shrink-0" title={dateTime(message.message_at)}>{message.message_at ? new Date(message.message_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—'}</time></div>
                     <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{message.content || `[Conteúdo ${message.message_type || 'não textual'}]`}</p>
                     {message.referral?.source_type && <p className="mt-2 text-[9px] text-emerald-300">Origem: {message.referral.source_type}{message.referral.ctwa_clid ? ' · anúncio Click-to-WhatsApp' : ''}</p>}
                     {reward && <div className="mt-3 rounded-xl border border-amber-300/15 bg-black/25 p-3">
@@ -269,15 +291,15 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
                       <p className="mt-1 text-[10px] text-zinc-300">{Number(reward.discount_percent)}% OFF{reward.max_discount == null ? ' · sem teto' : ` · até ${BRL.format(Number(reward.max_discount))}`}</p>
                       <p className="mt-2 text-[9px] leading-relaxed text-zinc-500">Emitido: {dateTime(reward.issued_at)} · Válido até: {dateTime(reward.expires_at)}<br />Pedido de origem: #{reward.origin_order_id}{reward.redeemed_at ? ` · Usado em ${dateTime(reward.redeemed_at)}${reward.redeemed_order_id ? ` · pedido #${reward.redeemed_order_id}` : ''}` : ''}</p>
                     </div>}
-                    {outbound && <div className="mt-2 flex items-center justify-end gap-1 text-[9px] text-zinc-500"><DeliveryIndicator status={state} /><span>{state === 'read' ? 'Lida' : state === 'delivered' ? 'Entregue' : state === 'sent' ? 'Aceita pela Meta' : state === 'pending' ? 'Aguardando' : state === 'failed' ? 'Falhou' : state === 'unknown' ? 'Status incerto' : 'Registrada'}</span></div>}
+                    {outbound && <div className="mt-1 flex items-center justify-end gap-1 text-[9px] text-white/55"><DeliveryIndicator status={state} /><span>{state === 'read' ? 'Lida' : state === 'delivered' ? 'Entregue' : state === 'sent' ? 'Enviada' : state === 'pending' ? 'Aguardando' : state === 'failed' ? 'Falhou' : state === 'unknown' ? 'Status incerto' : 'Registrada'}</span></div>}
                     {outbound && state === 'failed' && message.error_detail && <p className="mt-1 break-words text-[9px] text-rose-300">{message.error_detail}</p>}
                   </article>
                 </div>;
               })}
             </div>
-            <form onSubmit={submitMessage} className="border-t border-white/5 bg-zinc-900 p-3">
+            <form onSubmit={submitMessage} className="border-t border-white/5 bg-[#202c33] p-3">
               <div className="mb-2 flex items-center justify-between gap-2 text-[9px] text-zinc-500"><span>{canReplyWithin24h ? 'Janela de resposta aberta' : 'Janela de resposta de 24h fechada'}</span>{canReplyWithin24h && <span>até {new Date(replyWindowUntil).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}</div>
-              <div className="flex items-end gap-2"><textarea value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} disabled={!canReplyWithin24h || sendingText} maxLength={4096} rows={2} placeholder={canReplyWithin24h ? 'Escreva uma resposta…' : 'Respostas livres disponíveis por 24h após a última mensagem do cliente'} className="min-h-11 flex-1 resize-y rounded-xl border border-white/10 bg-zinc-950 p-3 text-xs text-white outline-none placeholder:text-zinc-600 focus:border-white/20 disabled:opacity-50" /><button type="submit" disabled={!canReplyWithin24h || !messageDraft.trim() || sendingText} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-zinc-100 text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-40" aria-label="Enviar mensagem">{sendingText ? <RefreshCcw size={15} className="animate-spin" /> : <Send size={15} />}</button></div>
+              <div className="flex items-end gap-2"><textarea value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} disabled={!canReplyWithin24h || sendingText} maxLength={4096} rows={2} placeholder={canReplyWithin24h ? 'Escreva uma resposta…' : 'Respostas livres disponíveis por 24h após a última mensagem do cliente'} className="min-h-11 flex-1 resize-y rounded-2xl border border-white/10 bg-[#2a3942] p-3 text-xs text-white outline-none placeholder:text-[#8696a0] focus:border-[#00a884]/60 disabled:opacity-50" /><button type="submit" disabled={!canReplyWithin24h || !messageDraft.trim() || sendingText} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#00a884] text-white transition hover:bg-[#06cf9a] disabled:cursor-not-allowed disabled:opacity-40" aria-label="Enviar mensagem">{sendingText ? <RefreshCcw size={15} className="animate-spin" /> : <Send size={15} />}</button></div>
               {!canReplyWithin24h && <p className="mt-2 text-[9px] text-zinc-600">A Meta só permite mensagem de texto livre dentro de 24 horas da mensagem recebida. Use um template aprovado para iniciar fora desse prazo.</p>}
             </form>
           </section>
@@ -286,7 +308,13 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
             <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-white"><Gift size={14} className="text-amber-300" /> FLUXO Rewards · envio manual</h4>{selected.marketing_opt_in && <span className="rounded-full border border-emerald-500/20 px-2 py-1 text-[8px] font-bold uppercase text-emerald-300">Opt-in registrado</span>}</div>
             {!selected.marketing_opt_in ? <div className="space-y-2 rounded-2xl border border-white/5 bg-zinc-950 p-3"><p className="text-[10px] leading-relaxed text-zinc-400">Para enviar uma mensagem promocional, registre primeiro o consentimento explícito do cliente.</p><label className="flex items-start gap-2 text-[10px] leading-relaxed text-zinc-300"><input type="checkbox" checked={consentConfirmed} onChange={(event) => setConsentConfirmed(event.target.checked)} className="mt-0.5 accent-amber-300" />Confirmo que este cliente aceitou receber mensagens promocionais da Fluxo Outlet.</label><button type="button" onClick={() => saveMarketingConsent(true)} disabled={!consentConfirmed || savingConsent} className="rounded-xl border border-white/10 px-3 py-2 text-[9px] font-black uppercase text-zinc-200 disabled:opacity-40">{savingConsent ? 'Salvando…' : 'Registrar consentimento'}</button></div> : <button type="button" onClick={() => saveMarketingConsent(false)} disabled={savingConsent} className="text-[9px] text-zinc-500 underline decoration-zinc-700 underline-offset-2 disabled:opacity-40">Desativar consentimento promocional</button>}
             <button type="button" onClick={sendRewards} disabled={!selected.marketing_opt_in || Boolean(selected.marketing_opt_out_at) || sendingReward} className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-[10px] font-black uppercase tracking-wider text-zinc-950 transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-40">{sendingReward ? <RefreshCcw size={14} className="animate-spin" /> : <Gift size={14} />}{sendingReward ? 'Enviando…' : 'ENVIAR FLUXO REWARDS'}</button>
-            <p className="text-[9px] leading-relaxed text-zinc-600">O servidor valida elegibilidade e template aprovado antes de emitir o cupom; o mesmo código do ledger será enviado e associado ao histórico.</p>
+            <button type="button" onClick={checkRewards} disabled={checkingReward} className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300/25 px-4 py-2.5 text-[9px] font-black uppercase tracking-wider text-amber-100 transition hover:bg-amber-300/5 disabled:opacity-50">{checkingReward ? <RefreshCcw size={13} className="animate-spin" /> : <Check size={13} />}{checkingReward ? 'Verificando…' : 'Verificar por que não envia (não dispara mensagem)'}</button>
+            {rewardPreflight && <div className={`rounded-xl border p-3 ${rewardPreflight.can_send ? 'border-emerald-500/20 bg-emerald-950/20' : 'border-amber-500/20 bg-amber-950/15'}`}>
+              <p className={`text-[10px] font-bold ${rewardPreflight.can_send ? 'text-emerald-300' : 'text-amber-200'}`}>{rewardPreflight.can_send ? 'Pré-checagem aprovada; nenhum cupom foi enviado.' : 'Pré-checagem encontrou bloqueios:'}</p>
+              {rewardPreflight.blockers?.length > 0 ? <ul className="mt-2 list-disc space-y-1 pl-4 text-[9px] leading-relaxed text-zinc-300">{rewardPreflight.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul> : <p className="mt-1 text-[9px] text-zinc-400">Contato, consentimento, recompra e template aprovados para tentativa de envio.</p>}
+              <p className="mt-2 text-[8px] text-zinc-500">Compras concluídas consideradas: {rewardPreflight.checks?.completed_purchases ?? 0} · Template aprovado: {rewardPreflight.checks?.approved_template ? 'sim' : 'não'}</p>
+            </div>}
+            <p className="text-[9px] leading-relaxed text-zinc-600">O servidor valida consentimento, primeira recompra e template aprovado antes de emitir o cupom. A pré-checagem consulta esses requisitos e não altera o ledger nem envia mensagem.</p>
           </section>
 
           <form onSubmit={submitTask} className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900 p-4">

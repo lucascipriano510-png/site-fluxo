@@ -84,6 +84,60 @@ export function extractInboundMessages(payload) {
   return result;
 }
 
+export function extractOutboundEchoes(payload) {
+  const result = [];
+  if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload.entry)) return result;
+
+  for (const entry of payload.entry) {
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      if (change?.field !== 'smb_message_echoes') continue;
+      const value = change?.value || {};
+      const contactsByPhone = new Map();
+      const contactsByUserId = new Map();
+      for (const contact of Array.isArray(value.contacts) ? value.contacts : []) {
+        const phone = String(contact?.wa_id || '').replace(/\D/g, '');
+        if (phone) contactsByPhone.set(phone, contact);
+        if (contact?.user_id) contactsByUserId.set(String(contact.user_id), contact);
+      }
+
+      for (const echo of Array.isArray(value.message_echoes) ? value.message_echoes : []) {
+        const messageId = String(echo?.id || '').trim();
+        const type = String(echo?.type || 'unknown').slice(0, 40);
+        if (!messageId || type === 'edit' || type === 'revoke') continue;
+
+        const phoneDigits = String(echo?.to || '').replace(/\D/g, '') ||
+          String(contactsByUserId.get(String(echo?.to_user_id || ''))?.wa_id || '').replace(/\D/g, '');
+        if (phoneDigits.length < 10 || phoneDigits.length > 15) continue;
+
+        const contact = contactsByPhone.get(phoneDigits) || contactsByUserId.get(String(echo?.to_user_id || ''));
+        const profileName = String(contact?.profile?.name || contact?.profile?.username || '').trim().slice(0, 200);
+        const typedContent = echo?.[type] || {};
+        const rawContent = type === 'text' ? typedContent?.body : typedContent?.caption;
+        const labels = { image: 'Imagem', video: 'Vídeo', document: 'Documento', audio: 'Áudio', sticker: 'Figurinha', location: 'Localização', contacts: 'Contato' };
+        const content = typeof rawContent === 'string' && rawContent.trim()
+          ? rawContent.slice(0, 10000)
+          : `[${labels[type] || 'Mensagem'} enviada pelo WhatsApp Business App]`;
+        const rawTimestamp = Number(echo?.timestamp);
+        const messageAt = Number.isFinite(rawTimestamp) && rawTimestamp > 0
+          ? new Date(rawTimestamp * 1000).toISOString()
+          : new Date().toISOString();
+
+        result.push({
+          phone_digits: phoneDigits,
+          profile_name: profileName || null,
+          meta_message_id: messageId,
+          message_type: type,
+          content,
+          message_at: messageAt,
+          referral: null,
+          phone_number_id: String(value?.metadata?.phone_number_id || '').slice(0, 40) || null,
+        });
+      }
+    }
+  }
+  return result;
+}
+
 export function extractMessageStatuses(payload) {
   const result = [];
   if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload.entry)) return result;
@@ -153,7 +207,7 @@ async function postgrest(path, options = {}) {
   return response;
 }
 
-async function persistInboundMessages(messages) {
+async function persistConversationMessages(messages, direction) {
   if (!messages.length) return { received: 0, stored: 0 };
   const uniqueMessages = [...new Map(messages.map((message) => [message.meta_message_id, message])).values()];
   const phones = [...new Set(uniqueMessages.map((message) => message.phone_digits))];
@@ -194,12 +248,13 @@ async function persistInboundMessages(messages) {
       .map((message) => ({
         contact_id: contactByPhone.get(message.phone_digits),
         meta_message_id: message.meta_message_id,
-        direction: 'inbound',
+        direction,
         message_type: message.message_type,
         content: message.content,
         message_at: message.message_at,
         referral: message.referral,
         phone_number_id: message.phone_number_id,
+        ...(direction === 'outbound' ? { delivery_status: 'sent', delivery_status_at: message.message_at } : {}),
       }));
     if (rows.length) {
       await postgrest('whatsapp_crm_messages?on_conflict=meta_message_id', {
@@ -266,11 +321,18 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, ignored: true });
 
   const messages = extractInboundMessages(payload);
+  const echoes = extractOutboundEchoes(payload);
   const statuses = extractMessageStatuses(payload);
   try {
-    const result = await persistInboundMessages(messages);
+    const inboundResult = await persistConversationMessages(messages, 'inbound');
+    const echoResult = await persistConversationMessages(echoes, 'outbound');
     await persistMessageStatuses(statuses);
-    return res.status(200).json({ ok: true, ...result, statuses: statuses.length });
+    return res.status(200).json({
+      ok: true,
+      received: inboundResult.received + echoResult.received,
+      stored: inboundResult.stored + echoResult.stored,
+      statuses: statuses.length,
+    });
   } catch {
     return res.status(500).json({ error: 'Could not persist WhatsApp event; Meta may retry.' });
   }

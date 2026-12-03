@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 
 process.env.SUPABASE_URL ||= 'https://supabase.test';
 process.env.SUPABASE_SERVICE_ROLE_KEY ||= 'service-role-test-only';
-const { default: webhookHandler, extractInboundMessages, extractMessageStatuses, verifyChallenge, verifyMetaSignature } = await import('./webhook.js');
+const { default: webhookHandler, extractInboundMessages, extractMessageStatuses, extractOutboundEchoes, verifyChallenge, verifyMetaSignature } = await import('./webhook.js');
 
 const APP_SECRET = 'local-test-only';
 
@@ -68,6 +68,30 @@ test('não interpreta status de entrega nem mensagem sem número como venda', ()
   assert.deepEqual(extractInboundMessages(payload), []);
 });
 
+test('extrai echo de saída do WhatsApp Business App pelo telefone do destinatário', () => {
+  const payload = {
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'smb_message_echoes', value: {
+      metadata: { phone_number_id: '1234567890' },
+      contacts: [{ wa_id: '5534999990000', profile: { username: 'cliente_teste' } }],
+      message_echoes: [{
+        from: '5534000000000', to: '5534999990000', id: 'wamid.echo.local.1',
+        timestamp: '1795636800', type: 'text', text: { body: 'Mensagem enviada no aplicativo.' },
+      }],
+    } }] }],
+  };
+
+  const echoes = extractOutboundEchoes(payload);
+  assert.equal(echoes.length, 1);
+  assert.equal(echoes[0].phone_digits, '5534999990000');
+  assert.equal(echoes[0].profile_name, 'cliente_teste');
+  assert.equal(echoes[0].meta_message_id, 'wamid.echo.local.1');
+  assert.equal(echoes[0].message_type, 'text');
+  assert.equal(echoes[0].content, 'Mensagem enviada no aplicativo.');
+  assert.equal(echoes[0].phone_number_id, '1234567890');
+  assert.deepEqual(extractInboundMessages(payload), []);
+});
+
 test('persiste mensagem inbound e envia callbacks de status ao RPC sem tratá-los como conversa', async () => {
   const raw = Buffer.from(JSON.stringify({
     object: 'whatsapp_business_account',
@@ -119,6 +143,60 @@ test('persiste mensagem inbound e envia callbacks de status ao RPC sem tratá-lo
     assert.equal(statusRpc.body.p_meta_message_id, 'wamid.status.test');
     assert.equal(statusRpc.body.p_status, 'delivered');
     assert.equal(calls.some((call) => call.url.includes('orders')), false);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('persiste echo como outbound sent e deduplica pelo WAMID usando apenas fixture local', async () => {
+  const raw = Buffer.from(JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'smb_message_echoes', value: {
+      metadata: { phone_number_id: '1234567890' },
+      contacts: [{ wa_id: '5534999990000', profile: { name: 'Cliente eco sintético' } }],
+      message_echoes: [{
+        from: '5534000000000', to: '5534999990000', id: 'wamid.echo.persist.test',
+        timestamp: '1795636800', type: 'text', text: { body: 'Enviado pelo Business App; fixture de teste.' },
+      }],
+    } }] }],
+  }));
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  process.env.META_APP_SECRET = APP_SECRET;
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null, prefer: options.headers?.Prefer });
+    const isContactLookup = String(url).includes('whatsapp_crm_contacts?select=id');
+    return {
+      ok: true,
+      status: 200,
+      json: async () => isContactLookup ? [{ id: '00000000-0000-4000-8000-000000000001', phone_digits: '5534999990000' }] : [],
+    };
+  };
+
+  try {
+    const req = Readable.from([raw]);
+    req.method = 'POST';
+    req.headers = { 'x-hub-signature-256': signature(raw) };
+    req.url = '/api/meta/whatsapp/webhook';
+    const result = { statusCode: null, payload: null };
+    const res = {
+      setHeader() { return this; },
+      status(code) { result.statusCode = code; return this; },
+      json(body) { result.payload = body; return this; },
+      send(body) { result.payload = body; return this; },
+    };
+
+    await webhookHandler(req, res);
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, statuses: 0 });
+    const messageInsert = calls.find((call) => call.method === 'POST' && call.url.includes('whatsapp_crm_messages?'));
+    assert.equal(messageInsert.body[0].meta_message_id, 'wamid.echo.persist.test');
+    assert.equal(messageInsert.body[0].direction, 'outbound');
+    assert.equal(messageInsert.body[0].delivery_status, 'sent');
+    assert.equal(messageInsert.body[0].content, 'Enviado pelo Business App; fixture de teste.');
+    assert.equal(messageInsert.prefer, 'resolution=ignore-duplicates,return=minimal');
+    assert.equal(calls.some((call) => call.url.includes('/rpc/whatsapp_crm_record_message_status')), false);
+    assert.equal(calls.some((call) => call.url.includes('/orders')), false);
   } finally {
     globalThis.fetch = oldFetch;
   }

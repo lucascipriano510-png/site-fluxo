@@ -45,6 +45,9 @@ export function sendWhatsAppCrmText({ phone, text, request_id }) {
 export function sendWhatsAppCrmRewards({ phone, name, request_id }) {
   return crmRequest(sendPath, { method: 'POST', body: { type: 'reward', phone, name, request_id } });
 }
+export function checkWhatsAppCrmRewards(phone) {
+  return crmRequest(sendPath, { params: { mode: 'reward-preflight', phone } });
+}
 export function setWhatsAppCrmMarketingConsent({ phone, name, marketing_opt_in, consent_confirmed = false }) {
   return crmRequest(consentPath, {
     method: 'POST',
