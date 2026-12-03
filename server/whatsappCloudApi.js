@@ -96,6 +96,10 @@ function readNameParameterSpecs(text, componentLabel) {
   }));
 }
 
+function countTemplatePlaceholders(text) {
+  return [...String(text || '').matchAll(/\{\{\s*([^{}]*?)\s*\}\}|\{\s*\}/g)].length;
+}
+
 export async function loadApprovedRewardsTemplate(connection) {
   const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}/${connection.wabaId}/message_templates`);
   url.searchParams.set('name', TEMPLATE_NAME);
@@ -121,6 +125,7 @@ export async function loadApprovedRewardsTemplate(connection) {
     throw new WhatsAppCloudError('O template fluxo_rewards precisa estar aprovado na categoria MARKETING.', { status: 409, code: 'rewards_template_not_approved' });
   }
   const components = Array.isArray(template.components) ? template.components : [];
+  const headerComponent = components.find((component) => component.type === 'HEADER');
   const header = components.find((component) => component.type === 'HEADER' && component.format === 'TEXT');
   const headerText = header?.text || '';
   const bodyText = components.find((component) => component.type === 'BODY')?.text || '';
@@ -135,7 +140,55 @@ export async function loadApprovedRewardsTemplate(connection) {
   if (copyCodeIndex < 0) {
     throw new WhatsAppCloudError('O template fluxo_rewards precisa conter o botão COPY_CODE da Meta.', { status: 409, code: 'rewards_template_copy_button_missing' });
   }
-  return { name: TEMPLATE_NAME, language: TEMPLATE_LANGUAGE, copyCodeIndex, headerParameters, bodyParameters, bodyParameter: bodyParameters[0] || null, headerText, bodyText, footerText };
+  return {
+    name: TEMPLATE_NAME,
+    language: TEMPLATE_LANGUAGE,
+    copyCodeIndex,
+    headerParameters,
+    bodyParameters,
+    bodyParameter: bodyParameters[0] || null,
+    headerText,
+    bodyText,
+    footerText,
+    templateDiagnostics: {
+      component_types: components.map((component) => String(component.type || 'unknown')),
+      header_format: headerComponent?.format || null,
+      header_parameter_count: headerParameters.length,
+      body_parameter_count: bodyParameters.length,
+      footer_placeholder_count: countTemplatePlaceholders(footerText),
+      button_types: buttons.map((button) => String(button.type || 'unknown')),
+      copy_code_count: buttons.filter((button) => button.type === 'COPY_CODE').length,
+      copy_code_index: copyCodeIndex,
+    },
+  };
+}
+
+export function describeRewardsTemplatePayload(template) {
+  const components = [];
+  const headerParameters = template.headerParameters || [];
+  const bodyParameters = template.bodyParameters || (template.bodyParameter ? [template.bodyParameter] : []);
+  if (headerParameters.length) {
+    components.push({
+      type: 'header',
+      parameter_count: headerParameters.length,
+      parameter_modes: headerParameters.map((parameter) => parameter.parameter_name ? 'named' : 'positional'),
+    });
+  }
+  if (bodyParameters.length) {
+    components.push({
+      type: 'body',
+      parameter_count: bodyParameters.length,
+      parameter_modes: bodyParameters.map((parameter) => parameter.parameter_name ? 'named' : 'positional'),
+    });
+  }
+  components.push({
+    type: 'button',
+    sub_type: 'copy_code',
+    index: template.copyCodeIndex,
+    parameter_count: 1,
+    parameter_types: ['coupon_code'],
+  });
+  return components;
 }
 
 export function renderApprovedRewardsTemplate(template, name) {

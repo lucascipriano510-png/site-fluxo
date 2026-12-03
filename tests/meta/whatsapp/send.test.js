@@ -19,6 +19,7 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
     META_ADMIN_USER_ID: process.env.META_ADMIN_USER_ID,
     META_TOKEN_ENCRYPTION_KEY: process.env.META_TOKEN_ENCRYPTION_KEY,
+    VERCEL_GIT_COMMIT_SHA: process.env.VERCEL_GIT_COMMIT_SHA,
   };
   const key = Buffer.alloc(32, 9);
   const iv = Buffer.alloc(12, 7);
@@ -33,6 +34,7 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     SUPABASE_ANON_KEY: 'synthetic-anon-key',
     META_ADMIN_USER_ID: 'admin-test-user',
     META_TOKEN_ENCRYPTION_KEY: key.toString('base64'),
+    VERCEL_GIT_COMMIT_SHA: '0123456789abcdef0123456789abcdef01234567',
   });
 
   globalThis.fetch = async (input, options = {}) => {
@@ -80,6 +82,15 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     assert.equal(result.payload.checks.completed_purchases, 0);
     assert.equal(result.payload.checks.approved_template, true);
     assert.deepEqual(result.payload.blockers, []);
+    assert.equal(result.payload.template_diagnostics.build_commit, '0123456789ab');
+    assert.equal(result.payload.template_diagnostics.body_parameter_count, 0);
+    assert.deepEqual(result.payload.template_diagnostics.outgoing_components, [{
+      type: 'button',
+      sub_type: 'copy_code',
+      index: 0,
+      parameter_count: 1,
+      parameter_types: ['coupon_code'],
+    }]);
     assert.ok(calls.every((call) => call.method === 'GET'));
     assert.equal(calls.some((call) => call.url.pathname.endsWith('/messages')), false);
     assert.equal(calls.some((call) => call.url.pathname.endsWith('/loyalty_issue_reward')), false);

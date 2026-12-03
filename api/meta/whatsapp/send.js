@@ -1,6 +1,7 @@
 import { requireMetaAdmin, getServerSupabaseConfig, sendJson } from '../../../server/whatsappAdmin.js';
 import {
   WhatsAppCloudError,
+  describeRewardsTemplatePayload,
   loadApprovedRewardsTemplate,
   loadConnectedWhatsApp,
   renderApprovedRewardsTemplate,
@@ -152,9 +153,15 @@ async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
 
   let templateReady = false;
   let templateError = '';
+  let templateDiagnostics = null;
   try {
-    await loadApprovedRewardsTemplate(connection);
+    const template = await loadApprovedRewardsTemplate(connection);
     templateReady = true;
+    templateDiagnostics = {
+      build_commit: String(process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 12) || null,
+      ...template.templateDiagnostics,
+      outgoing_components: describeRewardsTemplatePayload(template),
+    };
   } catch (error) {
     templateError = error instanceof WhatsAppCloudError
       ? `${error.code || 'meta_template'}: ${error.message}`
@@ -182,6 +189,7 @@ async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
       approved_template: templateReady,
     },
     blockers,
+    template_diagnostics: templateDiagnostics,
   };
 }
 

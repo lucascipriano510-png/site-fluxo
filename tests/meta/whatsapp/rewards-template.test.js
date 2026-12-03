@@ -62,6 +62,7 @@ test('template estático aprovado é enviado sem parâmetros de corpo', async ()
 test('template com variável nomeada recebe o nome sem exigir {{1}}', async () => {
   const { template, messagePayload } = await sendSyntheticRewardsTemplate('Olá {{nome}}, você tem 15% OFF válido por 30 dias.');
   assert.deepEqual(template.bodyParameter, { type: 'text', parameter_name: 'nome' });
+  assert.equal(template.templateDiagnostics.body_parameter_count, 1);
   assert.deepEqual(messagePayload.template.components[0], {
     type: 'body',
     parameters: [{ type: 'text', parameter_name: 'nome', text: 'Lucas' }],

@@ -329,6 +329,10 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
               <p className={`text-[10px] font-bold ${rewardPreflight.can_send ? 'text-emerald-300' : 'text-amber-200'}`}>{rewardPreflight.can_send ? 'Pré-checagem aprovada; nenhum cupom foi enviado.' : 'Pré-checagem encontrou bloqueios:'}</p>
               {rewardPreflight.blockers?.length > 0 ? <ul className="mt-2 list-disc space-y-1 pl-4 text-[9px] leading-relaxed text-zinc-300">{rewardPreflight.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul> : <p className="mt-1 text-[9px] text-zinc-400">Opt-in promocional, deduplicação e template aprovados para tentativa de envio.</p>}
               <p className="mt-2 text-[8px] text-zinc-500">Compras concluídas (informativo): {rewardPreflight.checks?.completed_purchases ?? 0} · Template aprovado: {rewardPreflight.checks?.approved_template ? 'sim' : 'não'}</p>
+              {rewardPreflight.template_diagnostics && <details className="mt-2 rounded-lg border border-white/5 bg-black/20 p-2">
+                <summary className="cursor-pointer text-[8px] font-bold text-zinc-400">Diagnóstico técnico (somente leitura)</summary>
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-[8px] leading-relaxed text-zinc-500">{JSON.stringify(rewardPreflight.template_diagnostics, null, 2)}</pre>
+              </details>}
             </div>}
             <p className="text-[9px] leading-relaxed text-zinc-600">O envio não exige compras anteriores. O servidor ainda exige opt-in promocional ativo, impede duplicidade e valida o template aprovado. A pré-checagem é somente leitura e não cria cupom nem envia mensagem.</p>
           </section>
