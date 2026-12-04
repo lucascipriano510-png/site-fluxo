@@ -518,6 +518,11 @@ function App() {
     const p = selectedProduct;
     if (!p) { document.title = BASE_TITLE; return; }
     document.title = `${p.name} | ${BASE_TITLE}`;
+    if (p.is_kit) {
+      const el = document.getElementById('ldjson-product');
+      if (el) el.textContent = '';
+      return () => { document.title = BASE_TITLE; };
+    }
     try {
       let el = document.getElementById('ldjson-product');
       if (!el) {
@@ -569,6 +574,26 @@ function App() {
         content_type: 'product',
       });
     } catch (e) { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedProduct?.id]);
+  // 🟣 PageView por página de produto: a fonte Pixel da Meta exige um PageView
+  // em cada produto. A SPA mantém uma única URL base; portanto, quando a peça
+  // abre, enviamos o ID igual ao feed depois que URL e JSON-LD foram atualizados.
+  // Links diretos adiam o PageView inicial até este ponto; kits recebem PageView
+  // genérico, sem ID nem Product schema, pois não são itens próprios do catálogo.
+  useEffect(() => {
+    if (!selectedProduct) return;
+    const p = selectedProduct;
+    const timer = window.setTimeout(() => {
+      const data = { event_id: createMetaEventId() };
+      if (!p.is_kit) {
+        data.content_name = p.name;
+        data.content_ids = [getMetaCatalogId(p, products)];
+        data.content_type = 'product';
+      }
+      trackEvent('PageView', data);
+    }, 0);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProduct?.id]);
   const [zoomImage, setZoomImage] = useState(null);
@@ -1539,7 +1564,7 @@ function App() {
   // Abre produto automaticamente via deeplink (?produto=SKU).
   // Usa ref capturado no mount para não depender da URL atual (que o efeito de sync pode ter alterado).
   useEffect(() => {
-    if (!productsLoaded || !(products || []).length) return;
+    if (!productsLoaded) return;
     const sku = initialUrlProduto.current;
     const productId = initialUrlProdutoId.current;
     if ((!sku && !productId) || selectedProduct) return;
@@ -1551,7 +1576,7 @@ function App() {
     if (found && (found.is_kit || (found.stock || 0) > 0)) {
       setSelectedProduct(found);
       setSelectedSizes({});
-    }
+    } else trackEvent('PageView');
   }, [productsLoaded, products]);
 
   // Monta a sacola via deeplink (?sacola=SKU:TAM:QTD,...) — o vendedor fecha o

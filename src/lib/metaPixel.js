@@ -64,8 +64,11 @@ export function initMetaPixel() {
     ensureFbc(); // reconstrói _fbc do fbclid antes de qualquer evento
     captureUtmParams(); // guarda de qual anúncio o cliente veio (last-touch)
     window.fbq('init', META_PIXEL_ID);
-    // PageView inicial (com event_id pra permitir dedup com a CAPI)
-    trackEvent('PageView');
+    // Em deep link de produto, o PageView completo sai quando o produto e seus
+    // microdados estiverem disponíveis. Isso evita um PageView genérico duplicado.
+    const params = new URLSearchParams(window.location.search);
+    const isProductDeepLink = Boolean(params.get('produto') || params.get('produto_id'));
+    if (!isProductDeepLink) trackEvent('PageView');
   } catch (e) {
     console.warn('[pixel] init falhou:', e);
   }
