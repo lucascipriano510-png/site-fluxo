@@ -26,6 +26,30 @@ const productSizes = (product) =>
   Array.isArray(product?.sizes)
     ? [...new Set(product.sizes.map(getSizeLabel).filter(Boolean))]
     : [];
+const normalizeSearchText = (value) =>
+  String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR");
+const searchableProductText = (product) =>
+  [
+    product?.id,
+    product?.name,
+    product?.sku,
+    product?.category,
+    product?.subcategory,
+    product?.color,
+    ...(Array.isArray(product?.secondary_colors) ? product.secondary_colors : []),
+    ...productSizes(product),
+    ...(Array.isArray(product?.search_tags) ? product.search_tags : []),
+    product?.product_type,
+    product?.material,
+    product?.description,
+    product?.bot_description,
+  ]
+    .map(normalizeSearchText)
+    .filter(Boolean)
+    .join(" ");
 const stockForSize = (product, size) => {
   const entry = (Array.isArray(product?.sizes) ? product.sizes : []).find(
     (item) => getSizeLabel(item) === size,
@@ -181,7 +205,7 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
     message: "",
   });
   const isSearching = Boolean(searchTerm.trim());
-  const query = searchTerm.trim().toLocaleLowerCase("pt-BR");
+  const query = normalizeSearchText(searchTerm).trim();
 
   const categories = useMemo(() => {
     const labels = new Set(
@@ -202,35 +226,9 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
     return [...labels].sort(sortSizeLabels);
   }, [categoryProducts]);
 
-  const sizeSummary = useMemo(() => {
-    const groups = sizeLabels.map((size) => {
-      const items = categoryProducts.filter((product) => productSizes(product).includes(size));
-      return {
-        size,
-        items,
-        count: items.length,
-        stock: items.reduce((sum, product) => sum + stockForSize(product, size), 0),
-        cover: items.find((product) => product.image)?.image || "",
-      };
-    });
-    const itemsWithoutSize = categoryProducts.filter(
-      (product) => productSizes(product).length === 0,
-    );
-    if (itemsWithoutSize.length) {
-      groups.push({
-        size: "__none__",
-        items: itemsWithoutSize,
-        count: itemsWithoutSize.length,
-        stock: itemsWithoutSize.reduce((sum, product) => sum + productStock(product), 0),
-        cover: itemsWithoutSize.find((product) => product.image)?.image || "",
-      });
-    }
-    return groups;
-  }, [sizeLabels, categoryProducts]);
-
   const sizeProducts = useMemo(() => {
-    if (!selectedCategory || selectedSize === null) return [];
-    if (selectedSize === "__all__") return categoryProducts;
+    if (!selectedCategory) return [];
+    if (!selectedSize || selectedSize === "__all__") return categoryProducts;
     if (selectedSize === "__none__") {
       return categoryProducts.filter((product) => productSizes(product).length === 0);
     }
@@ -238,19 +236,17 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
   }, [selectedCategory, selectedSize, categoryProducts]);
 
   const subcategories = useMemo(() => {
-    const labels = new Set(sizeProducts.map((p) => normalizeLabel(p.subcategory)).filter(Boolean));
+    const labels = new Set(categoryProducts.map((p) => normalizeLabel(p.subcategory)).filter(Boolean));
     return [...labels].sort(sortLabels);
-  }, [sizeProducts]);
+  }, [categoryProducts]);
 
   const searchResults = useMemo(() => {
     if (!isSearching) return [];
-    return (products || []).filter((p) =>
-      [p.name, p.sku, p.category, p.subcategory, ...productSizes(p)].some((value) =>
-        String(value || "")
-          .toLocaleLowerCase("pt-BR")
-          .includes(query),
-      ),
-    );
+    const terms = query.split(/\s+/).filter(Boolean);
+    return (products || []).filter((product) => {
+      const searchableText = searchableProductText(product);
+      return terms.every((term) => searchableText.includes(term));
+    });
   }, [products, isSearching, query]);
 
   const categorySummary = useMemo(
@@ -269,46 +265,23 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
     [categories, products],
   );
 
-  const subcategorySummary = useMemo(
-    () =>
-      subcategories.map((subcategory) => {
-        const items = sizeProducts.filter((p) => normalizeLabel(p.subcategory) === subcategory);
-        return {
-          subcategory,
-          items,
-          count: items.length,
-          cover: items.find((p) => p.image)?.image || "",
-        };
-      }),
-    [subcategories, sizeProducts],
-  );
-
-  const productsWithoutSubcategory = sizeProducts.filter((p) => !normalizeLabel(p.subcategory));
+  const productsWithoutSubcategory = categoryProducts.filter((p) => !normalizeLabel(p.subcategory));
+  const productsWithoutSize = categoryProducts.filter((p) => productSizes(p).length === 0);
   const visibleProducts = isSearching
-    ? searchResults
-    : !selectedCategory || selectedSize === null
-      ? []
-      : selectedSubcategory === "__all__"
-        ? sizeProducts
-        : selectedSubcategory === "__none__"
-          ? productsWithoutSubcategory
-          : selectedSubcategory
-            ? sizeProducts.filter((p) => normalizeLabel(p.subcategory) === selectedSubcategory)
-            : subcategories.length === 0
-              ? sizeProducts
-              : [];
-
-  const shareProducts = isSearching
     ? searchResults
     : !selectedCategory
       ? []
-      : selectedSize === null
-        ? categoryProducts
-        : selectedSubcategory === "__none__"
-          ? productsWithoutSubcategory
-          : selectedSubcategory && selectedSubcategory !== "__all__"
-            ? visibleProducts
-            : sizeProducts;
+      : sizeProducts.filter((product) => {
+          if (!selectedSubcategory || selectedSubcategory === "__all__") return true;
+          if (selectedSubcategory === "__none__") return !normalizeLabel(product.subcategory);
+          return normalizeLabel(product.subcategory) === selectedSubcategory;
+        });
+
+  const shareProducts = isSearching
+    ? searchResults
+    : selectedCategory
+      ? visibleProducts
+      : [];
   const sharePhotoSources = useMemo(() => getProductPhotoSources(shareProducts), [shareProducts]);
   const currentAlbumKey = JSON.stringify([
     searchTerm.trim(),
@@ -349,11 +322,6 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
     setSelectedSize(null);
     setSelectedSubcategory(null);
   };
-  const goToSize = (size) => {
-    setSelectedSize(size);
-    setSelectedSubcategory(null);
-  };
-
   const findLargestShareableBatch = (files) => {
     if (typeof navigator.share !== "function" || typeof navigator.canShare !== "function") return 0;
     for (let count = files.length; count > 0; count -= 1) {
@@ -510,40 +478,26 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
     }));
   };
 
-  const sizeTitle =
-    selectedSize === "__all__"
-      ? "Todos os tamanhos"
-      : selectedSize === "__none__"
-        ? "Sem tamanho"
-        : selectedSize
-          ? `Tamanho ${selectedSize}`
-          : "";
   const heading = isSearching
     ? `Resultados da busca (${searchResults.length})`
     : !selectedCategory
       ? "Categorias do estoque"
-      : selectedSize === null
-        ? `Tamanhos de ${selectedCategory}`
-        : selectedSubcategory === "__all__"
-          ? `${sizeTitle} · Produtos`
-          : selectedSubcategory === "__none__"
-            ? `${sizeTitle} · Sem subcategoria`
-            : selectedSubcategory
-              ? `${sizeTitle} · ${selectedSubcategory}`
-              : sizeTitle;
-  const seeAllLabel = selectedSize === null ? "Ver todos da categoria" : "Ver todos deste tamanho";
-  const canSeeAll =
-    !isSearching &&
-    selectedCategory &&
-    (selectedSize === null || (selectedSubcategory === null && subcategories.length > 0));
-  const seeAll = () => {
-    if (selectedSize === null) {
-      setSelectedSize("__all__");
-      setSelectedSubcategory("__all__");
-    } else {
-      setSelectedSubcategory("__all__");
-    }
-  };
+      : [
+          selectedCategory,
+          selectedSubcategory && selectedSubcategory !== "__all__"
+            ? selectedSubcategory === "__none__"
+              ? "Sem subcategoria"
+              : selectedSubcategory
+            : null,
+          selectedSize && selectedSize !== "__all__"
+            ? selectedSize === "__none__"
+              ? "Sem tamanho"
+              : `Tamanho ${selectedSize}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+  const countSize = selectedSize && !["__all__", "__none__"].includes(selectedSize) ? selectedSize : null;
 
   return (
     <section
@@ -574,23 +528,12 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
           <p className="mt-1 text-[10px] font-bold uppercase tracking-wide text-zinc-300">
             {isSearching
               ? `${searchResults.length} encontrados`
-              : selectedSize !== null
-                ? `${sizeProducts.length} produtos · ${totalStock(sizeProducts, selectedSize)} unidades`
-                : selectedCategory
-                  ? `${categoryProducts.length} produtos · ${totalStock(categoryProducts)} unidades`
-                  : `${products.length} produtos em ${categories.length} categorias`}
+              : selectedCategory
+                ? `${visibleProducts.length} produtos · ${totalStock(visibleProducts, countSize)} unidades`
+                : `${products.length} produtos em ${categories.length} categorias`}
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {canSeeAll && (
-            <button
-              type="button"
-              onClick={seeAll}
-              className="rounded-xl border border-emerald-400/25 bg-emerald-400/10 px-3 py-2 text-[9px] font-black uppercase tracking-wide text-emerald-300 transition hover:bg-emerald-400/15"
-            >
-              {seeAllLabel}
-            </button>
-          )}
           {sharePhotoSources.length > 0 && (
             <button
               type="button"
@@ -619,6 +562,51 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
           )}
         </div>
       </div>
+
+      {!isSearching && selectedCategory && (
+        <div className="grid grid-cols-2 gap-2" aria-label="Filtros da categoria">
+          <label className="min-w-0">
+            <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-zinc-400">
+              Subcategoria
+            </span>
+            <select
+              value={selectedSubcategory || "__all__"}
+              onChange={(event) =>
+                setSelectedSubcategory(event.target.value === "__all__" ? null : event.target.value)
+              }
+              className="w-full rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2.5 text-xs font-semibold text-zinc-100 outline-none focus:border-emerald-400/50"
+            >
+              <option value="__all__">Todas</option>
+              {subcategories.map((subcategory) => (
+                <option key={subcategory} value={subcategory}>
+                  {subcategory}
+                </option>
+              ))}
+              {productsWithoutSubcategory.length > 0 && (
+                <option value="__none__">Sem subcategoria</option>
+              )}
+            </select>
+          </label>
+          <label className="min-w-0">
+            <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-zinc-400">
+              Tamanho
+            </span>
+            <select
+              value={selectedSize || "__all__"}
+              onChange={(event) => setSelectedSize(event.target.value === "__all__" ? null : event.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2.5 text-xs font-semibold text-zinc-100 outline-none focus:border-emerald-400/50"
+            >
+              <option value="__all__">Todos</option>
+              {sizeLabels.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+              {productsWithoutSize.length > 0 && <option value="__none__">Sem tamanho</option>}
+            </select>
+          </label>
+        </div>
+      )}
 
       {sharePhotoSources.length > 0 && (
         <div className="-mt-3 space-y-2 text-right">
@@ -662,36 +650,7 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
             <ArrowLeft size={12} /> Categorias
           </button>
           <ChevronRight size={12} className="shrink-0 text-zinc-600" />
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedSize(null);
-              setSelectedSubcategory(null);
-            }}
-            className={`shrink-0 ${selectedSize !== null ? "text-zinc-400 hover:text-white" : "text-emerald-300"}`}
-          >
-            {selectedCategory}
-          </button>
-          {selectedSize !== null && (
-            <>
-              <ChevronRight size={12} className="shrink-0 text-zinc-600" />
-              <button
-                type="button"
-                onClick={() => setSelectedSubcategory(null)}
-                className={`shrink-0 ${selectedSubcategory ? "text-zinc-400 hover:text-white" : "text-emerald-300"}`}
-              >
-                {sizeTitle}
-              </button>
-            </>
-          )}
-          {selectedSubcategory && selectedSubcategory !== "__all__" && (
-            <>
-              <ChevronRight size={12} className="shrink-0 text-zinc-600" />
-              <span className="shrink-0 text-emerald-300">
-                {selectedSubcategory === "__none__" ? "Sem subcategoria" : selectedSubcategory}
-              </span>
-            </>
-          )}
+          <span className="shrink-0 text-emerald-300">{selectedCategory}</span>
         </nav>
       )}
 
@@ -713,65 +672,6 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
         </>
       )}
 
-      {!isSearching && selectedCategory && selectedSize === null && (
-        <>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {sizeSummary.map(({ size, items, count, stock, cover }) => (
-              <AlbumCard
-                key={size}
-                title={size === "__none__" ? "Sem tamanho" : `Tamanho ${size}`}
-                count={count}
-                cover={cover}
-                detail={`${count} ${count === 1 ? "produto" : "produtos"} · ${stock} un.`}
-                isSubfolder
-                onClick={() => goToSize(size)}
-              />
-            ))}
-          </div>
-          {sizeSummary.length === 0 && (
-            <EmptyState message="Esta categoria ainda não tem produtos." />
-          )}
-        </>
-      )}
-
-      {!isSearching &&
-        selectedCategory &&
-        selectedSize !== null &&
-        !selectedSubcategory &&
-        subcategories.length > 0 && (
-          <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-              {subcategorySummary.map(({ subcategory, items, count, cover }) => (
-                <AlbumCard
-                  key={subcategory}
-                  title={subcategory}
-                  count={count}
-                  cover={cover}
-                  detail={`${count} ${count === 1 ? "produto" : "produtos"} · ${totalStock(items, selectedSize)} un.`}
-                  isSubfolder
-                  onClick={() => setSelectedSubcategory(subcategory)}
-                />
-              ))}
-              {productsWithoutSubcategory.length > 0 && (
-                <AlbumCard
-                  title="Sem subcategoria"
-                  count={productsWithoutSubcategory.length}
-                  cover={productsWithoutSubcategory.find((p) => p.image)?.image || ""}
-                  detail={`${productsWithoutSubcategory.length} produtos · ${totalStock(productsWithoutSubcategory, selectedSize)} un.`}
-                  isSubfolder
-                  onClick={() => setSelectedSubcategory("__none__")}
-                />
-              )}
-            </div>
-            <div className="rounded-2xl border border-white/5 bg-zinc-900/60 px-4 py-3 text-[9px] font-bold uppercase tracking-wide text-zinc-500">
-              Organização: categoria <span className="text-zinc-300">Calça</span> → tamanho{" "}
-              <span className="text-zinc-300">M</span> → subcategoria{" "}
-              <span className="text-zinc-300">Jogador</span>. A vitrine continua usando a
-              classificação já cadastrada.
-            </div>
-          </>
-        )}
-
       {visibleProducts.length > 0 && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {visibleProducts.map((product) => (
@@ -780,29 +680,25 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
               product={product}
               onEdit={onEdit}
               onDelete={onDelete}
-              selectedSize={isSearching ? null : selectedSize}
+              selectedSize={isSearching || !countSize ? null : countSize}
             />
           ))}
         </div>
       )}
 
-      {(isSearching ||
-        (selectedCategory &&
-          selectedSize !== null &&
-          (selectedSubcategory || subcategories.length === 0))) &&
-        visibleProducts.length === 0 && (
+      {(isSearching || selectedCategory) && visibleProducts.length === 0 && (
           <EmptyState
             message={
               isSearching
-                ? "Nenhum produto encontrado. Tente outro nome, SKU, tamanho ou categoria."
-                : "Esta pasta ainda não tem produtos."
+                ? "Nenhuma peça encontrada. Tente nome, SKU, cor, tamanho ou outra palavra."
+                : "Esta categoria ainda não tem produtos com esses filtros."
             }
           />
         )}
 
       {isSearching && searchResults.length > 0 && (
         <div className="flex items-center gap-2 text-[9px] font-bold uppercase tracking-wide text-zinc-600">
-          <Search size={12} /> Busca inclui nome, SKU, categoria, tamanho e subcategoria
+          <Search size={12} /> Busca por vários termos, sem diferenciar acentos: nome, SKU, cor, tamanho, categoria, material e tags
         </div>
       )}
     </section>

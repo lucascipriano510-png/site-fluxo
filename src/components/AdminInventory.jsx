@@ -943,7 +943,7 @@ const AdminInventory = ({ products, setProducts, showToast, availableCollections
           )}
           <div className="relative group mb-6">
             <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-zinc-600" size={18} />
-            <input placeholder="Buscar produto..." className="w-full bg-zinc-900 border border-white/5 py-4 pl-14 pr-6 rounded-3xl text-sm font-bold text-white outline-none focus:border-emerald-500/50" value={invSearch} onChange={(e) => setInvSearch(e.target.value)} />
+            <input placeholder="Buscar nome, SKU, cor, tamanho ou tag..." className="w-full bg-zinc-900 border border-white/5 py-4 pl-14 pr-6 rounded-3xl text-sm font-bold text-white outline-none focus:border-emerald-500/50" value={invSearch} onChange={(e) => setInvSearch(e.target.value)} />
           </div>
           <InventoryAlbums
             products={products || []}
