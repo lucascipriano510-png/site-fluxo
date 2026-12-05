@@ -603,7 +603,7 @@ const CatalogMain = ({
                 className="bg-gunmetal border border-white/10 rounded-lg text-[10px] font-black uppercase tracking-wider text-zinc-200 px-2.5 py-1.5 outline-none focus:border-flux/60 cursor-pointer appearance-none"
                 style={{ backgroundImage: 'none' }}
               >
-                <option value="relevancia">Ordenar: Relevância</option>
+                <option value="relevancia">Ordenar: Padrão da loja</option>
                 <option value="novidades">Novidades</option>
               </select>}
             </div>

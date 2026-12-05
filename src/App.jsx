@@ -694,6 +694,7 @@ function App() {
 
   // ── Avaliações ──
   const [ratingsMap, setRatingsMap] = useState({});
+  const [viewCountsMap, setViewCountsMap] = useState({});
 
   const [toast, setToast] = useState(null);
   const [checkoutSuccess, setCheckoutSuccess] = useState(false);
@@ -1656,14 +1657,15 @@ function App() {
         .sort((a, b) => b.s - a.s || (b.p.sales || 0) - (a.p.sales || 0))
         .map(x => x.p);
     }
-    // Ordem padrão: régua nova em lib/intentEngine (seu número > vendas >
-    // avaliação como desempate > sorteio diário estável; resto-de-grade desce)
-    // e o MOTOR DE INTENÇÃO roda por cima (retorno "na mira" + categoria da
-    // sessão). selectedProduct na dependência = a grade se reorganiza no
-    // momento que o produto fecha, nunca embaixo do dedo durante o scroll.
-    return aplicarMotor(ordenarGradePadrao(filteredProducts, ratingsMap));
+    // O modo escolhido no admin só vale para o padrão da vitrine. A busca mantém
+    // relevância e a opção manual "Novidades" continua acima desta configuração.
+    const allowedModes = ['inteligente', 'recentes', 'mais_vendidos', 'mais_avaliados', 'mais_vistos'];
+    const siteSortMode = allowedModes.includes(config.catalogSortMode) ? config.catalogSortMode : 'inteligente';
+    const ranked = ordenarGradePadrao(filteredProducts, ratingsMap, siteSortMode, viewCountsMap);
+    // Personalização por intenção permanece somente no modo inteligente atual.
+    return siteSortMode === 'inteligente' ? aplicarMotor(ranked) : ranked;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredProducts, ratingsMap, searchActive, searchIntent, sortMode, selectedProduct]);
+  }, [filteredProducts, ratingsMap, searchActive, searchIntent, sortMode, selectedProduct, config.catalogSortMode, viewCountsMap]);
 
   // Produtos do histórico (ids -> objetos atuais), só os que ainda existem/têm estoque
   // e excluindo o que está aberto agora.
@@ -1930,6 +1932,23 @@ function App() {
       .then(map => setRatingsMap(map))
       .catch(() => {});
   }, [products]);
+
+  // A contagem agregada só é consultada quando o admin escolhe Mais vistos.
+  useEffect(() => {
+    if (config.catalogSortMode !== 'mais_vistos') {
+      setViewCountsMap({});
+      return;
+    }
+    if (!productsLoaded) return;
+    let active = true;
+    supabase.rpc('get_catalog_product_view_counts', { p_days: 30 })
+      .then(({ data, error }) => {
+        if (error) throw error;
+        if (active) setViewCountsMap(Object.fromEntries((data || []).map(row => [row.product_id, Number(row.view_count) || 0])));
+      })
+      .catch(error => { if (active) console.warn('[catalog views] fetch falhou:', error?.message); });
+    return () => { active = false; };
+  }, [config.catalogSortMode, productsLoaded]);
 
   // Avisos de estoque pendentes (badge na aba admin "Avisos").
   useEffect(() => {

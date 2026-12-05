@@ -21,8 +21,12 @@ create table if not exists public.site_config (
   logo_url         text not null default '',
   logo_zoom        numeric not null default 1.5,
   marquee_phrases  jsonb  not null default '["ALTO PADRÃO EM CADA DETALHE","ENVIO PRIORITÁRIO","COLEÇÕES LIMITADAS","DESIGN AUTÊNTICO E EXCLUSIVO"]'::jsonb,
+  catalog_sort_mode text not null default 'inteligente',
   updated_at       timestamptz not null default now()
 );
+
+alter table public.site_config
+  add column if not exists catalog_sort_mode text not null default 'inteligente';
 
 -- Garante que existe a linha 'main'
 insert into public.site_config (id) values ('main')

@@ -18,6 +18,7 @@ export const DEFAULT_CONFIG = {
   category_images: {},
   // Ordem dos carrosséis de oferta na home (quais aparecem primeiro)
   offerCampaignOrder: ['dia', 'semana', 'mes'],
+  catalogSortMode: 'inteligente',
 };
 
 // row supabase -> shape usado no app (camelCase)
@@ -34,6 +35,9 @@ const rowToConfig = (row) => ({
   offerCampaignOrder: Array.isArray(row.offer_campaign_order) && row.offer_campaign_order.length > 0
     ? row.offer_campaign_order
     : DEFAULT_CONFIG.offerCampaignOrder,
+  catalogSortMode: ['inteligente', 'recentes', 'mais_vendidos', 'mais_avaliados', 'mais_vistos'].includes(row.catalog_sort_mode)
+    ? row.catalog_sort_mode
+    : DEFAULT_CONFIG.catalogSortMode,
 });
 
 // Busca a config global (id='main')
@@ -64,6 +68,9 @@ export async function upsertSiteConfig(config) {
     offer_campaign_order: Array.isArray(config.offerCampaignOrder) && config.offerCampaignOrder.length > 0
       ? config.offerCampaignOrder
       : DEFAULT_CONFIG.offerCampaignOrder,
+    catalog_sort_mode: ['inteligente', 'recentes', 'mais_vendidos', 'mais_avaliados', 'mais_vistos'].includes(config.catalogSortMode)
+      ? config.catalogSortMode
+      : DEFAULT_CONFIG.catalogSortMode,
   };
   const { data, error } = await supabase
     .from('site_config')

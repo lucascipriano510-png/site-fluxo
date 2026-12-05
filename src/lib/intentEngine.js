@@ -179,18 +179,31 @@ function jitterDiario(id) {
   return h;
 }
 
-/** Ordena a grade padrão (o motor de intenção roda POR CIMA do resultado). */
-export function ordenarGradePadrao(list, ratingsMap) {
+/** Ordena a grade padrão usando a estratégia escolhida no painel. */
+export function ordenarGradePadrao(list, ratingsMap, mode = 'inteligente', viewsMap = {}) {
   try {
     return [...list].sort((a, b) => {
       const ba = bandaTamanho(a); const bb = bandaTamanho(b);
       if (ba !== bb) return ba - bb;
       const sa = a.sales || 0; const sb = b.sales || 0;
-      if (sb !== sa) return sb - sa;
       const ra = ratingsMap?.[a.id]?.mode || 0; const rb = ratingsMap?.[b.id]?.mode || 0;
-      if (rb !== ra) return rb - ra;
       const ca = ratingsMap?.[a.id]?.count || 0; const cb = ratingsMap?.[b.id]?.count || 0;
-      if (cb !== ca) return cb - ca;
+      let criterio = 0;
+      if (mode === 'recentes') {
+        criterio = new Date(b.created_at || 0) - new Date(a.created_at || 0);
+      } else if (mode === 'mais_vendidos') {
+        criterio = sb - sa;
+      } else if (mode === 'mais_avaliados') {
+        criterio = cb - ca || rb - ra;
+      } else if (mode === 'mais_vistos') {
+        criterio = (Number(viewsMap?.[b.id]) || 0) - (Number(viewsMap?.[a.id]) || 0);
+      } else {
+        criterio = sb - sa || rb - ra || cb - ca;
+      }
+      if (criterio) return criterio;
+      if (mode !== 'mais_vendidos' && mode !== 'inteligente' && sb !== sa) return sb - sa;
+      if (mode === 'mais_vendidos' && rb !== ra) return rb - ra;
+      if (mode === 'recentes' && ca !== cb) return cb - ca;
       return jitterDiario(a.id) - jitterDiario(b.id);
     });
   } catch { return list; }

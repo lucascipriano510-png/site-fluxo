@@ -190,6 +190,7 @@ const AdminConfig = ({ config, setConfig, showToast, products, setProducts, uplo
       marqueePhrases: phrases.filter(p => p.trim() !== ''),
       category_images: categoryImages,
       offerCampaignOrder: campaignOrder,
+      catalogSortMode: fd.get('catalogSortMode') || 'inteligente',
     };
     setConfig(newConfig);
     showToast('Sistema Atualizado!', 'success');
@@ -250,6 +251,18 @@ const AdminConfig = ({ config, setConfig, showToast, products, setProducts, uplo
              <input name="minOrder" type="number" step="0.01" defaultValue={config.minOrder} className="w-full p-4 bg-zinc-950 border border-white/5 rounded-2xl font-bold text-sm text-white outline-none" required />
           </div>
           <input name="pixelId" defaultValue={config.pixelId} placeholder="Facebook Pixel ID" className="w-full p-4 bg-zinc-950 border border-white/5 rounded-2xl font-bold text-sm text-white outline-none" />
+        </div>
+
+        <div className="bg-zinc-900 p-6 rounded-[32px] border border-white/5 space-y-3">
+          <h4 className="text-[10px] font-black uppercase tracking-widest text-emerald-500">Ordem padrão da vitrine</h4>
+          <select name="catalogSortMode" defaultValue={config.catalogSortMode || 'inteligente'} className="w-full p-4 bg-zinc-950 border border-white/5 rounded-2xl font-bold text-sm text-white outline-none focus:border-emerald-500/30">
+            <option value="inteligente">Inteligente (atual)</option>
+            <option value="recentes">Mais recentes</option>
+            <option value="mais_vendidos">Mais vendidos</option>
+            <option value="mais_avaliados">Mais avaliados</option>
+            <option value="mais_vistos">Mais vistos (30 dias)</option>
+          </select>
+          <p className="text-[10px] text-zinc-500">A escolha manual do cliente continua valendo. Curtidas ainda não são registradas.</p>
         </div>
 
         <div className="bg-zinc-900 p-6 rounded-[32px] border border-white/5 space-y-4">

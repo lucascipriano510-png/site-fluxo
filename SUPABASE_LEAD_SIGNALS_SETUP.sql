@@ -34,6 +34,9 @@ create index if not exists idx_lead_signals_phone   on public.site_lead_signals 
 create index if not exists idx_lead_signals_visitor on public.site_lead_signals (visitor_id);
 create index if not exists idx_lead_signals_created  on public.site_lead_signals (created_at);
 create index if not exists idx_lead_signals_event    on public.site_lead_signals (event);
+create index if not exists idx_lead_signals_product_views_recent
+  on public.site_lead_signals (created_at desc, product_id)
+  where event = 'produto_visto' and product_id is not null;
 
 -- RLS: o site insere com a anon key (igual aos pedidos). Liberar só INSERT + SELECT.
 alter table public.site_lead_signals enable row level security;
@@ -47,3 +50,20 @@ begin
     create policy lead_signals_select on public.site_lead_signals for select to anon, authenticated using (true);
   end if;
 end $$;
+
+-- Contagem agregada usada apenas quando "Mais vistos" está ativo no catálogo.
+create or replace function public.get_catalog_product_view_counts(p_days integer default 30)
+returns table(product_id text, view_count bigint)
+language sql stable security invoker
+set search_path = public
+as $$
+  select s.product_id, count(*)::bigint as view_count
+  from public.site_lead_signals as s
+  where s.event = 'produto_visto'
+    and s.product_id is not null
+    and s.created_at >= now() - make_interval(days => greatest(1, least(coalesce(p_days, 30), 90)))
+  group by s.product_id;
+$$;
+
+revoke all on function public.get_catalog_product_view_counts(integer) from public;
+grant execute on function public.get_catalog_product_view_counts(integer) to anon, authenticated;
