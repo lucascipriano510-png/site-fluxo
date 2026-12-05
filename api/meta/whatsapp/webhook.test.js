@@ -98,7 +98,13 @@ test('persiste mensagem inbound e envia callbacks de status ao RPC sem tratá-lo
     entry: [{ changes: [{ field: 'messages', value: {
       contacts: [{ wa_id: '5534999990000', profile: { name: 'Cliente sintético' } }],
       messages: [{ from: '5534999990000', id: 'wamid.persist.test', timestamp: '1795636800', type: 'text', text: { body: 'Teste local; não é uma venda.' } }],
-      statuses: [{ id: 'wamid.status.test', status: 'delivered' }],
+      statuses: [
+        { id: 'wamid.status.test', status: 'delivered' },
+        {
+          id: 'wamid.failure.test', status: 'failed', timestamp: '1795636810',
+          errors: [{ code: 131049, title: 'Message not delivered', error_data: { details: 'Synthetic Meta delivery failure.' } }],
+        },
+      ],
     } }] }],
   }));
   const oldFetch = globalThis.fetch;
@@ -129,7 +135,7 @@ test('persiste mensagem inbound e envia callbacks de status ao RPC sem tratá-lo
 
     await webhookHandler(req, res);
     assert.equal(result.statusCode, 200);
-    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, statuses: 1 });
+    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, statuses: 2 });
     const contactUpserts = calls.filter((call) => call.method === 'POST' && call.url.includes('whatsapp_crm_contacts?'));
     assert.equal(contactUpserts.length, 2);
     assert.equal(contactUpserts[0].body[0].phone_digits, '5534999990000');
@@ -138,10 +144,14 @@ test('persiste mensagem inbound e envia callbacks de status ao RPC sem tratá-lo
     assert.equal(messageInsert.body[0].meta_message_id, 'wamid.persist.test');
     assert.equal(messageInsert.body[0].direction, 'inbound');
     assert.equal(messageInsert.body[0].content, 'Teste local; não é uma venda.');
-    const statusRpc = calls.find((call) => call.url.includes('/rpc/whatsapp_crm_record_message_status'));
+    const statusRpc = calls.find((call) => call.url.includes('/rpc/whatsapp_crm_record_message_status') && call.body?.p_status === 'delivered');
     assert.equal(statusRpc.method, 'POST');
     assert.equal(statusRpc.body.p_meta_message_id, 'wamid.status.test');
     assert.equal(statusRpc.body.p_status, 'delivered');
+    const failedStatusRpc = calls.find((call) => call.url.includes('/rpc/whatsapp_crm_record_message_status') && call.body?.p_status === 'failed');
+    assert.equal(failedStatusRpc.body.p_meta_message_id, 'wamid.failure.test');
+    assert.equal(failedStatusRpc.body.p_error_code, '131049');
+    assert.equal(failedStatusRpc.body.p_error_detail, 'Synthetic Meta delivery failure.');
     assert.equal(calls.some((call) => call.url.includes('orders')), false);
   } finally {
     globalThis.fetch = oldFetch;
