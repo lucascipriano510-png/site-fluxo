@@ -179,6 +179,20 @@ function jitterDiario(id) {
   return h;
 }
 
+/** Usa created_at quando houver; os IDs atuais também carregam Date.now() em ms. */
+export function getProductRecencyTimestamp(product) {
+  const createdAt = Date.parse(product?.created_at || '');
+  if (Number.isFinite(createdAt)) return createdAt;
+
+  const idTimestamp = Number(product?.id);
+  if (Number.isSafeInteger(idTimestamp) && idTimestamp >= 1_000_000_000_000 && idTimestamp < 4_102_444_800_000) {
+    return idTimestamp;
+  }
+
+  const updatedAt = Date.parse(product?.updated_at || product?.atualizado_em || '');
+  return Number.isFinite(updatedAt) ? updatedAt : 0;
+}
+
 /** Ordena a grade padrão usando a estratégia escolhida no painel. */
 export function ordenarGradePadrao(list, ratingsMap, mode = 'inteligente', viewsMap = {}) {
   try {
@@ -192,7 +206,7 @@ export function ordenarGradePadrao(list, ratingsMap, mode = 'inteligente', views
       const ca = ratingsMap?.[a.id]?.count || 0; const cb = ratingsMap?.[b.id]?.count || 0;
       let criterio = 0;
       if (mode === 'recentes') {
-        criterio = new Date(b.created_at || 0) - new Date(a.created_at || 0);
+        criterio = getProductRecencyTimestamp(b) - getProductRecencyTimestamp(a);
       } else if (mode === 'mais_vendidos') {
         criterio = sb - sa;
       } else if (mode === 'mais_avaliados') {

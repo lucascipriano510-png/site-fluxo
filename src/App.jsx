@@ -24,7 +24,7 @@ import { emitSignal, setKnownLead, cartSnapshot } from './lib/leadSignals';
 import { iniciarAtencao, exposicaoElemento, interacaoElemento } from './lib/attention';
 import { hapticTick } from './lib/haptics';
 import { rememberMySize, tocouCardComMeuNumero } from './lib/mySize';
-import { aplicarMotor, limparRetorno, notarProdutoVisto, ordenarGradePadrao, tocouPecaImpulsionada } from './lib/intentEngine';
+import { aplicarMotor, getProductRecencyTimestamp, limparRetorno, notarProdutoVisto, ordenarGradePadrao, tocouPecaImpulsionada } from './lib/intentEngine';
 import { isLowEndDevice } from './lib/deviceTier';
 import { fetchOrders } from './lib/orders';
 import { requestStockAlert, fetchStockAlerts } from './lib/stockAlerts';
@@ -1444,10 +1444,10 @@ function App() {
       return matchesCat && matchesSub && matchesSearch && matchesSize && matchesCollection && matchesSelection && matchesColor && matchesPrice;
     });
     if (!noveltyMode) return base;
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const recent = base.filter(p => p.created_at && new Date(p.created_at) > thirtyDaysAgo);
+    const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const recent = base.filter(p => getProductRecencyTimestamp(p) > thirtyDaysAgo);
     if (recent.length > 0) return recent;
-    return [...base].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)).slice(0, 8);
+    return [...base].sort((a, b) => getProductRecencyTimestamp(b) - getProductRecencyTimestamp(a)).slice(0, 8);
   }, [noveltyMode, kitsOnly, selectedCategory, selectedSubcategory, searchIntent, selectedSize, selectedColor, priceRange, products, activeCollectionFilter, selectionSkus]);
 
   // Subcategorias disponíveis dentro da categoria atual (ignora produtos sem estoque)
@@ -1648,7 +1648,7 @@ function App() {
   const sortedProducts = useMemo(() => {
     // Ordenação EXPLÍCITA do cliente tem prioridade (inclusive sobre a busca).
     if (sortMode === 'novidades') {
-      return [...filteredProducts].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+      return [...filteredProducts].sort((a, b) => getProductRecencyTimestamp(b) - getProductRecencyTimestamp(a));
     }
     // Com busca ativa: ordena por RELEVÂNCIA (nome exato > começa com > contém...).
     if (searchActive) {
