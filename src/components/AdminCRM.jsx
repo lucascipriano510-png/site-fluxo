@@ -334,7 +334,7 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
                 <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-[8px] leading-relaxed text-zinc-500">{JSON.stringify(rewardPreflight.template_diagnostics, null, 2)}</pre>
               </details>}
             </div>}
-            <p className="text-[9px] leading-relaxed text-zinc-600">O envio não exige compras anteriores. O servidor ainda exige opt-in promocional ativo, impede duplicidade e valida o template aprovado. A pré-checagem é somente leitura e não cria cupom nem envia mensagem.</p>
+            <p className="text-[9px] leading-relaxed text-zinc-600">O servidor exige opt-in promocional ativo e template aprovado. Um envio confirmado pode ser repetido; só tentativas pendentes ou sem confirmação ficam bloqueadas até conferir o histórico. A pré-checagem não cria cupom nem envia mensagem.</p>
           </section>
 
           <form onSubmit={submitTask} className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900 p-4">

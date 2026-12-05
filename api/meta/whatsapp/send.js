@@ -66,13 +66,13 @@ async function findExistingRequest(baseUrl, serviceRoleKey, requestId) {
   return data?.[0] || null;
 }
 
-async function findExistingRewardSend(baseUrl, serviceRoleKey, rewardId) {
+async function findUnresolvedRewardSend(baseUrl, serviceRoleKey, rewardId) {
   const { data } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
     params: {
       select: 'id,meta_message_id,delivery_status,delivery_status_at,content,reward_id',
       reward_id: `eq.${rewardId}`,
       direction: 'eq.outbound',
-      delivery_status: 'in.(pending,sent,delivered,read,unknown)',
+      delivery_status: 'in.(pending,unknown)',
       order: 'message_at.desc',
       limit: 1,
     },
@@ -142,14 +142,14 @@ async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
   const latestOrder = await getLatestCompletedOrder(baseUrl, serviceRoleKey, phone);
   const reward = await getActiveReward(baseUrl, serviceRoleKey, phone);
   let purchaseCount = 0;
-  let previousSend = null;
+  let unresolvedSend = null;
 
   if (latestOrder?.created_at) {
     purchaseCount = await getCompletedPurchaseCountThroughOrigin(
       baseUrl, serviceRoleKey, digits(latestOrder.phone) || phone, latestOrder.created_at,
     );
   }
-  if (reward?.id) previousSend = await findExistingRewardSend(baseUrl, serviceRoleKey, reward.id);
+  if (reward?.id) unresolvedSend = await findUnresolvedRewardSend(baseUrl, serviceRoleKey, reward.id);
 
   let templateReady = false;
   let templateError = '';
@@ -172,7 +172,7 @@ async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
   if (!contact) blockers.push('Contato não encontrado no CRM.');
   else if (!contact.marketing_opt_in || contact.marketing_opt_out_at) blockers.push('Falta opt-in promocional ativo registrado no CRM.');
   if (reward?.code && [...reward.code].length > 20) blockers.push('O cupom ativo excede o limite de 20 caracteres do botão COPY_CODE; cancele-o e gere outro antes de enviar.');
-  if (previousSend) blockers.push('Este benefício já tem uma tentativa/envio registrado; o CRM bloqueia duplicidade.');
+  if (unresolvedSend) blockers.push('Este benefício tem um envio pendente ou sem confirmação; confira o histórico antes de tentar novamente.');
   if (!templateReady) blockers.push(templateError || 'Template FLUXO Rewards não validado como aprovado.');
 
   return {
@@ -185,7 +185,7 @@ async function rewardPreflight({ baseUrl, serviceRoleKey, connection, phone }) {
       completed_order: Boolean(latestOrder),
       completed_purchases: purchaseCount,
       active_reward: Boolean(reward),
-      previous_send: Boolean(previousSend),
+      previous_send: Boolean(unresolvedSend),
       approved_template: templateReady,
     },
     blockers,
@@ -342,8 +342,8 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
 
   const existing = await findExistingRequest(baseUrl, serviceRoleKey, requestId);
   if (existing) return sendJson(req.res, 200, { ok: true, duplicate: true, message: existing, reward });
-  const previousSend = await findExistingRewardSend(baseUrl, serviceRoleKey, reward.id);
-  if (previousSend) return sendJson(req.res, 409, { error: 'Este benefício já tem um envio registrado; nenhum duplicado foi enviado.', message: previousSend, reward });
+  const unresolvedSend = await findUnresolvedRewardSend(baseUrl, serviceRoleKey, reward.id);
+  if (unresolvedSend) return sendJson(req.res, 409, { error: 'Este benefício tem um envio pendente ou sem confirmação; confira o histórico antes de tentar novamente.', message: unresolvedSend, reward });
   const customerName = safeText(name || reward.customer_name || contact.display_name || latestOrder?.name, 120) || 'Cliente';
 
   const pending = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {

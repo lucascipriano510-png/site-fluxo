@@ -29,6 +29,7 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
   const tag = cipher.getAuthTag();
   const calls = [];
   let activeRewards = [];
+  let previousRewardSendStatus = null;
   Object.assign(process.env, {
     SUPABASE_URL: 'https://supabase.test',
     SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-key',
@@ -57,7 +58,12 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
       return response([]);
     }
     if (url.pathname.endsWith('/loyalty_rewards')) return response(activeRewards);
-    if (url.pathname.endsWith('/whatsapp_crm_messages')) return response([]);
+    if (url.pathname.endsWith('/whatsapp_crm_messages')) {
+      const statusFilter = url.searchParams.get('delivery_status') || '';
+      return response(previousRewardSendStatus && statusFilter.includes(previousRewardSendStatus)
+        ? [{ id: 'message-previous', reward_id: 'reward-synthetic', delivery_status: previousRewardSendStatus }]
+        : []);
+    }
     if (url.pathname.endsWith('/message_templates')) return response({ data: [{
       name: 'fluxo_rewards', language: 'pt_BR', status: 'APPROVED', category: 'MARKETING',
       parameter_format: 'positional',
@@ -114,6 +120,37 @@ test('Rewards preflight permite contato com opt-in sem compras e template sem va
     assert.equal(retryResult.payload.can_send, false);
     assert.ok(retryResult.payload.blockers.some((blocker) => blocker.includes('20 caracteres')));
     assert.equal(calls.some((call) => call.url.pathname.endsWith('/loyalty_issue_reward')), false);
+
+    activeRewards = [{
+      id: 'reward-synthetic', code: 'FLUXO15TESTE', status: 'ACTIVE',
+      expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    }];
+    previousRewardSendStatus = 'sent';
+    const resendResult = { statusCode: null, payload: null };
+    const resendRes = {
+      setHeader() { return this; },
+      status(code) { resendResult.statusCode = code; return this; },
+      send(body) { resendResult.payload = body; return this; },
+    };
+    await handler(req, resendRes);
+    assert.equal(resendResult.statusCode, 200);
+    assert.equal(resendResult.payload.can_send, true);
+    assert.equal(resendResult.payload.checks.previous_send, false);
+    assert.ok(calls.some((call) => call.url.pathname.endsWith('/whatsapp_crm_messages')
+      && call.url.searchParams.get('delivery_status') === 'in.(pending,unknown)'));
+
+    previousRewardSendStatus = 'unknown';
+    const uncertainResult = { statusCode: null, payload: null };
+    const uncertainRes = {
+      setHeader() { return this; },
+      status(code) { uncertainResult.statusCode = code; return this; },
+      send(body) { uncertainResult.payload = body; return this; },
+    };
+    await handler(req, uncertainRes);
+    assert.equal(uncertainResult.statusCode, 200);
+    assert.equal(uncertainResult.payload.can_send, false);
+    assert.equal(uncertainResult.payload.checks.previous_send, true);
+    assert.ok(uncertainResult.payload.blockers.some((blocker) => blocker.includes('sem confirmação')));
   } finally {
     globalThis.fetch = oldFetch;
     for (const [name, value] of Object.entries(env)) {
