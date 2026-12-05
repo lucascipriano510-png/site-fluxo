@@ -184,7 +184,9 @@ export function ordenarGradePadrao(list, ratingsMap, mode = 'inteligente', views
   try {
     return [...list].sort((a, b) => {
       const ba = bandaTamanho(a); const bb = bandaTamanho(b);
-      if (ba !== bb) return ba - bb;
+      // No modo atual, tamanho continua sendo a prioridade. Nos modos escolhidos
+      // no admin, o critério pedido vem primeiro e tamanho só desempata.
+      if (mode === 'inteligente' && ba !== bb) return ba - bb;
       const sa = a.sales || 0; const sb = b.sales || 0;
       const ra = ratingsMap?.[a.id]?.mode || 0; const rb = ratingsMap?.[b.id]?.mode || 0;
       const ca = ratingsMap?.[a.id]?.count || 0; const cb = ratingsMap?.[b.id]?.count || 0;
@@ -201,6 +203,7 @@ export function ordenarGradePadrao(list, ratingsMap, mode = 'inteligente', views
         criterio = sb - sa || rb - ra || cb - ca;
       }
       if (criterio) return criterio;
+      if (mode !== 'inteligente' && ba !== bb) return ba - bb;
       if (mode !== 'mais_vendidos' && mode !== 'inteligente' && sb !== sa) return sb - sa;
       if (mode === 'mais_vendidos' && rb !== ra) return rb - ra;
       if (mode === 'recentes' && ca !== cb) return cb - ca;
