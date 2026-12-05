@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Search, X, Plus, Minus, Trash2, Check, MessageCircle } from 'lucide-react';
 import { dispatchCAPIPurchase } from '../lib/capi';
-import { getMetaCatalogId } from '../lib/metaCatalogId';
+import { getMetaCatalogId, getMetaCatalogVariantId } from '../lib/metaCatalogId';
 import { createWhatsAppSale, getOrderPurchaseEventId, markOrderPurchaseSent } from '../lib/orders';
 import { formatBRL } from '../lib/format';
 import { optimizeImage } from '../lib/images';
@@ -71,7 +71,16 @@ export default function ManualSale({ products, setProducts, setLeads, mapOrderRo
     setSaving(true);
     try {
       // 1) Registra venda e baixa opcional do estoque numa única transação.
-      const items = picked.map((i) => ({ id: i.id, name: i.name, sku: i.sku, meta_content_id: getMetaCatalogId(i, products), price: i.price, size: i.size, qty: i.qty, image: i.image }));
+      const items = picked.map((i) => {
+        const product = (products || []).find((candidate) => String(candidate.id) === String(i.id)) || i;
+        const groupId = getMetaCatalogId(product, products);
+        return {
+          id: i.id, name: i.name, sku: i.sku,
+          meta_content_id: getMetaCatalogVariantId(product, i.size, products) || groupId,
+          meta_group_id: groupId,
+          price: i.price, size: i.size, qty: i.qty, image: i.image,
+        };
+      });
       const fingerprint = JSON.stringify({ name: name.trim(), phone: phoneClean, items, total, decrementStock });
       if (saleRequestRef.current?.fingerprint !== fingerprint) {
         const requestId = globalThis.crypto?.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -106,7 +115,7 @@ export default function ManualSale({ products, setProducts, setLeads, mapOrderRo
         else {
           const res = await dispatchCAPIPurchase({
             phone: phoneClean, value: total, name: name.trim(), event_id: saleRequestRef.current.requestId,
-            content_ids: items.map(i => i.meta_content_id),
+            content_ids: [...new Set(items.flatMap(i => [i.meta_group_id, i.meta_content_id]).filter(Boolean))],
             contents: items.map(i => ({ id: i.meta_content_id, quantity: Number(i.qty || 1), item_price: Number(i.price || 0) })),
           });
           metaOk = Boolean(res?.ok);

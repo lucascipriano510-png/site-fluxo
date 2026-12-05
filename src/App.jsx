@@ -34,7 +34,7 @@ import { getSessionToken, saveSession, clearSession, registerAccount, loginAccou
 import { fetchSiteConfig, upsertSiteConfig, DEFAULT_CONFIG as SITE_DEFAULT_CONFIG } from './lib/siteConfig';
 import { createMetaEventId } from './lib/capi';
 import { initMetaPixel, trackEvent, getMetaBrowserParams, getStoredUtm, markOwnerDevice } from './lib/metaPixel';
-import { getMetaCatalogId, hasDuplicateMetaSku } from './lib/metaCatalogId';
+import { getMetaCatalogEventData, getMetaCatalogId, getMetaCatalogVariantId } from './lib/metaCatalogId';
 import { fetchRatingsBatch } from './lib/reviews';
 // Admin + recharts: code-split. Só baixam quando o painel abre — fora do bundle do cliente.
 const AdminInventory = React.lazy(() => import('./components/AdminInventory'));
@@ -571,7 +571,6 @@ function App() {
         currency: 'BRL',
         content_name: p.name,
         content_ids: [getMetaCatalogId(p, products)],
-        content_type: 'product',
       });
     } catch (e) { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -589,7 +588,6 @@ function App() {
       if (!p.is_kit) {
         data.content_name = p.name;
         data.content_ids = [getMetaCatalogId(p, products)];
-        data.content_type = 'product';
       }
       trackEvent('PageView', data);
     }, 0);
@@ -1244,16 +1242,19 @@ function App() {
       // o preço com desconto) — antes ia o preço cheio e inflava o funil vs Purchase.
       const unitPrice = isOfferLive(selectedProduct) ? offerPrice(selectedProduct) : Number(selectedProduct.price || 0);
       const addedValue = entries.reduce((acc, [, qty]) => acc + (unitPrice * Number(qty || 0)), 0);
-      const addedQty   = entries.reduce((acc, [, qty]) => acc + Number(qty || 0), 0);
       const event_id = createMetaEventId();
+      const catalogData = getMetaCatalogEventData(entries.map(([sizeName, qty]) => ({
+        ...selectedProduct,
+        size: sizeName || 'U',
+        quantity: Number(qty || 0),
+        price: unitPrice,
+      })), products);
       trackPixel('AddToCart', {
         event_id,
         value: addedValue,
         currency: 'BRL',
         content_name: selectedProduct.name,
-        content_ids: [getMetaCatalogId(selectedProduct, products)],
-        content_type: 'product',
-        contents: [{ id: getMetaCatalogId(selectedProduct, products), quantity: addedQty, item_price: unitPrice }],
+        ...catalogData,
       });
     } catch (e) { /* ignore */ }
     setSelectedProduct(null);
@@ -1280,7 +1281,8 @@ function App() {
         id: Number(item?.id) || 0,
         name: String(item?.name ?? ''),
         sku: String(item?.sku ?? ''),
-        meta_content_id: getMetaCatalogId(item, products),
+        meta_content_id: getMetaCatalogVariantId(item, item?.size, products),
+        meta_group_id: getMetaCatalogId(item, products),
         size: String(item?.size ?? ''),
         price: Number(item?.price) || 0,
         qty: Number(item?.quantity) || 0,
@@ -1355,9 +1357,7 @@ function App() {
         value: totalPedido,
         currency: 'BRL',
         phone: customerPhone,
-        content_ids: itensNormalizados.map(i => i.meta_content_id),
-        content_type: 'product',
-        contents: itensNormalizados.map(i => ({ id: i.meta_content_id, quantity: i.qty, item_price: i.price })),
+        ...getMetaCatalogEventData(itensNormalizados, products),
       });
 
       // ⚠️ P17: Purchase NÃO é mais disparado aqui (checkout do cliente).

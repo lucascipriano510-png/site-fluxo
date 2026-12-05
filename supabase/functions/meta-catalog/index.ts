@@ -13,9 +13,9 @@
 // aqui). Os dados são os mesmos públicos do site — o token só evita scraping
 // preguiçoso do CSV pronto.
 //
-// IMPORTANTE (dedup com Pixel/CAPI): o `id` de cada item é o MESMO valor que
-// o site manda em content_ids: SKU quando único; ID próprio do produto quando
-// há SKU duplicado. Isso liga ViewContent/AddToCart/Purchase ao item do catálogo.
+// Formato legado (padrão): `id` mantém SKU único ou ID próprio em colisões.
+// Formato `?format=variants`: cada tamanho vira um item com `item_group_id` igual
+// ao ID legado e `id` variante estável; eventos enviam ambos para correspondência.
 // =====================================================================
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
@@ -24,7 +24,30 @@ const FEED_TOKEN = 'flx-feed-x7K2m9Qw4Zr8pT3v';
 const SITE_URL = 'https://www.fluxooutlet.com.br';
 const BRAND = 'Fluxo Outlet';
 
-const FN_VERSION = '2026-11-18.1';
+const FN_VERSION = '2026-12-05.1';
+
+function isVideoUrl(value: unknown): boolean {
+  try {
+    const pathname = new URL(String(value || ''), SITE_URL).pathname;
+    return /\.(mp4|mov|webm|m4v|avi|mkv)$/i.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+function normaliseSizes(product: any): Array<{ size: string; stock: number }> {
+  const bySize = new Map<string, { size: string; stock: number }>();
+  for (const entry of Array.isArray(product?.sizes) ? product.sizes : []) {
+    const size = String(typeof entry === 'string' ? entry : entry?.size ?? '').trim();
+    if (!size) continue;
+    const stock = Math.max(0, Number(typeof entry === 'string' ? product.stock : entry?.stock) || 0);
+    const key = size.toLocaleLowerCase();
+    const existing = bySize.get(key);
+    if (existing) existing.stock += stock;
+    else bySize.set(key, { size, stock });
+  }
+  return [...bySize.values()];
+}
 
 // Escapa um campo CSV (aspas, vírgulas, quebras de linha).
 function csv(v: unknown): string {
@@ -38,6 +61,7 @@ function moneyBRL(n: number): string {
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
+  const variantFeed = url.searchParams.get('format') === 'variants';
   if (url.searchParams.get('token') !== FEED_TOKEN) {
     return new Response('Unauthorized', { status: 401 });
   }
@@ -50,7 +74,7 @@ Deno.serve(async (req) => {
 
   const { data, error } = await admin
     .from('products')
-    .select('id, sku, name, description, bot_description, price, promotional_price, offer_active, offer_discount_percent, offer_ends_at, stock, image, gallery, category, subcategory, color, material, is_kit, is_active')
+    .select('id, sku, name, description, bot_description, price, promotional_price, offer_active, offer_discount_percent, offer_ends_at, stock, sizes, image, gallery, category, subcategory, color, material, is_kit, is_active')
     .order('id', { ascending: true });
 
   if (error) {
@@ -66,7 +90,11 @@ Deno.serve(async (req) => {
     const sku = String(p.sku || '').trim();
     if (sku) skuCounts.set(sku, (skuCounts.get(sku) || 0) + 1);
   }
-  const header = [
+  const header = variantFeed ? [
+    'id', 'title', 'description', 'availability', 'condition',
+    'price', 'sale_price', 'link', 'image_link', 'additional_image_link',
+    'brand', 'color', 'material', 'product_type', 'item_group_id', 'size',
+  ].join(',') : [
     'id', 'title', 'description', 'availability', 'condition',
     'price', 'sale_price', 'link', 'image_link', 'additional_image_link',
     'brand', 'color', 'material', 'product_type',
@@ -104,32 +132,48 @@ Deno.serve(async (req) => {
     const description = String(p.description || p.bot_description || '').trim()
       || `${p.name} — peça premium selecionada, Fluxo Outlet.`;
 
-    const gallery = (Array.isArray(p.gallery) ? p.gallery : []).filter(Boolean).slice(0, 10);
+    const gallery = [...new Set((Array.isArray(p.gallery) ? p.gallery : [])
+      .filter(Boolean)
+      .filter((src) => !isVideoUrl(src) && String(src) !== String(p.image)))
+    ].slice(0, 10);
+    const productType = [p.category, p.subcategory].filter(Boolean).join(' > ');
+
+    if (variantFeed) {
+      const sizes = normaliseSizes(p);
+      if (sizes.length === 0) {
+        console.warn(`[meta-catalog] produto sem tamanho omitido no feed de variantes: ${contentId}`);
+        continue;
+      }
+      for (const variant of sizes) {
+        const variantId = `${contentId}__${encodeURIComponent(variant.size)}`;
+        lines.push([
+          csv(variantId), csv(p.name), csv(description),
+          csv(variant.stock > 0 ? 'in stock' : 'out of stock'), csv('new'),
+          csv(moneyBRL(price)), csv(sale != null ? moneyBRL(sale) : ''),
+          csv(productLink), csv(p.image), csv(gallery.join(',')),
+          csv(BRAND), csv(p.color || ''), csv(p.material || ''), csv(productType),
+          csv(contentId), csv(variant.size),
+        ].join(','));
+      }
+      continue;
+    }
 
     lines.push([
-      csv(contentId),
-      csv(p.name),
-      csv(description),
-      csv(Number(p.stock || 0) > 0 ? 'in stock' : 'out of stock'),
-      csv('new'),
-      csv(moneyBRL(price)),
-      csv(sale != null ? moneyBRL(sale) : ''),
-      csv(productLink),
-      csv(p.image),
-      csv(gallery.join(',')),
-      csv(BRAND),
-      csv(p.color || ''),
-      csv(p.material || ''),
-      csv([p.category, p.subcategory].filter(Boolean).join(' > ')),
+      csv(contentId), csv(p.name), csv(description),
+      csv(Number(p.stock || 0) > 0 ? 'in stock' : 'out of stock'), csv('new'),
+      csv(moneyBRL(price)), csv(sale != null ? moneyBRL(sale) : ''),
+      csv(productLink), csv(p.image), csv(gallery.join(',')),
+      csv(BRAND), csv(p.color || ''), csv(p.material || ''), csv(productType),
     ].join(','));
   }
 
-  console.log(`[meta-catalog] v${FN_VERSION} feed servido: ${lines.length - 1} itens`);
+  console.log(`[meta-catalog] v${FN_VERSION} feed ${variantFeed ? 'variants' : 'legacy'} servido: ${lines.length - 1} itens`);
 
   return new Response(lines.join('\n'), {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
       'Cache-Control': 'public, max-age=300',
+      ...(variantFeed ? { 'X-Meta-Feed-Format': 'variants' } : {}),
     },
   });
 });

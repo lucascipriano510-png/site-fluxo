@@ -3,28 +3,27 @@
 // Chama a Edge Function `webhook-meta` no Supabase com o segredo compartilhado.
 // Fire-and-forget: nunca lança / nunca bloqueia o fluxo de venda.
 // =====================================================================
-import { supabase } from './supabaseClient';
+import { supabase } from "./supabaseClient";
 
 // Gera um event_id para dedup Pixel↔CAPI (UUID quando disponível).
 export const createMetaEventId = () => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
   return `evt_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 };
 
 // Senha compartilhada com a Edge Function (header x-webhook-secret).
-const WEBHOOK_SECRET =
-  import.meta.env.VITE_META_WEBHOOK_SECRET || 'METODOFLUXO';
+const WEBHOOK_SECRET = import.meta.env.VITE_META_WEBHOOK_SECRET || "METODOFLUXO";
 
 // Normaliza telefone BR para formato E.164 sem o "+": garante prefixo 55.
 function normalizePhoneBR(raw) {
-  const digits = String(raw || '').replace(/\D/g, '');
-  if (!digits) return '';
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return "";
   // Se já começa com 55 e tem 12-13 dígitos, mantém.
-  if (digits.startsWith('55') && digits.length >= 12) return digits;
+  if (digits.startsWith("55") && digits.length >= 12) return digits;
   // 10 ou 11 dígitos (DDD + número) → prefixa 55.
-  if (digits.length === 10 || digits.length === 11) return '55' + digits;
+  if (digits.length === 10 || digits.length === 11) return "55" + digits;
   return digits;
 }
 
@@ -32,12 +31,28 @@ function normalizePhoneBR(raw) {
  * Dispara um evento para a Meta via Edge Function.
  * Não lança erros — apenas loga no console.
  */
-async function dispatchCAPI(eventName, { phone, value, name, currency = 'BRL', event_id, fbp, fbc, event_source_url, user_agent, content_ids, contents } = {}) {
+async function dispatchCAPI(
+  eventName,
+  {
+    phone,
+    value,
+    name,
+    currency = "BRL",
+    event_id,
+    fbp,
+    fbc,
+    event_source_url,
+    user_agent,
+    content_ids,
+    contents,
+    content_type,
+  } = {},
+) {
   try {
     const payload = {
       event_name: eventName,
       phone: normalizePhoneBR(phone),
-      name: String(name || '').trim(),
+      name: String(name || "").trim(),
       value: Number(value || 0),
       currency,
     };
@@ -48,23 +63,23 @@ async function dispatchCAPI(eventName, { phone, value, name, currency = 'BRL', e
     if (fbc) payload.fbc = fbc;
     if (event_source_url) payload.event_source_url = event_source_url;
     if (user_agent) payload.user_agent = user_agent;
-    // CATÁLOGO: content_ids/contents ligam o Purchase ao item do catálogo da Meta
-    // (id = String(sku || id), mesmo do feed meta-catalog). Sem isso a campanha
-    // de catálogo otimiza às cegas na compra. webhook-meta repassa custom_data.
+    // CATÁLOGO: content_ids inclui grupo/SKU e variante; contents aponta para o
+    // item/tamanho vendido. Quando os IDs misturam grupos e itens, omite-se
+    // content_type para a Meta corresponder ambos os tipos. webhook-meta repassa.
     const custom_data = {};
     if (Array.isArray(content_ids) && content_ids.length > 0) custom_data.content_ids = content_ids;
     if (Array.isArray(contents) && contents.length > 0) custom_data.contents = contents;
+    if (content_type) custom_data.content_type = content_type;
     if (Object.keys(custom_data).length > 0) {
-      custom_data.content_type = 'product';
       payload.custom_data = custom_data;
     }
 
     const headers = {
-      'x-webhook-secret': WEBHOOK_SECRET,
-      'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+      "x-webhook-secret": WEBHOOK_SECRET,
+      Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
     };
 
-    const { error } = await supabase.functions.invoke('webhook-meta', {
+    const { error } = await supabase.functions.invoke("webhook-meta", {
       body: payload,
       headers,
     });
@@ -84,17 +99,41 @@ async function dispatchCAPI(eventName, { phone, value, name, currency = 'BRL', e
  * Dispara o evento Purchase para a Meta via Edge Function.
  * event_id é OBRIGATÓRIO (dedup Pixel↔CAPI + idempotência). Sem ele, NÃO envia.
  */
-export async function dispatchCAPIPurchase({ phone, value, name, event_id, fbp, fbc, event_source_url, user_agent, content_ids, contents } = {}) {
+export async function dispatchCAPIPurchase({
+  phone,
+  value,
+  name,
+  event_id,
+  fbp,
+  fbc,
+  event_source_url,
+  user_agent,
+  content_ids,
+  contents,
+  content_type,
+} = {}) {
   if (!event_id) {
-    console.warn('[capi] Purchase sem event_id — NÃO enviado (dedup obrigatório).');
-    return { ok: false, error: 'event_id is required for Purchase' };
+    console.warn("[capi] Purchase sem event_id — NÃO enviado (dedup obrigatório).");
+    return { ok: false, error: "event_id is required for Purchase" };
   }
-  return dispatchCAPI('Purchase', { phone, value, name, event_id, fbp, fbc, event_source_url, user_agent, content_ids, contents });
+  return dispatchCAPI("Purchase", {
+    phone,
+    value,
+    name,
+    event_id,
+    fbp,
+    fbc,
+    event_source_url,
+    user_agent,
+    content_ids,
+    contents,
+    content_type,
+  });
 }
 
 /**
  * Dispara o evento Refund para a Meta via Edge Function.
  */
 export async function dispatchCAPIRefund({ phone, value, name, event_id } = {}) {
-  return dispatchCAPI('Refund', { phone, value, name, event_id });
+  return dispatchCAPI("Refund", { phone, value, name, event_id });
 }
