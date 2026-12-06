@@ -24,7 +24,22 @@ const FEED_TOKEN = 'flx-feed-x7K2m9Qw4Zr8pT3v';
 const SITE_URL = 'https://www.fluxooutlet.com.br';
 const BRAND = 'Fluxo Outlet';
 
-const FN_VERSION = '2026-12-05.1';
+const FN_VERSION = '2026-12-06.1';
+
+// Categoria padronizada para descoberta na Meta. Mantemos product_type abaixo
+// com a hierarquia própria da Fluxo para conjuntos e filtros personalizados.
+const GOOGLE_CATEGORY: Record<string, string> = {
+  'BAG/BOLSA': 'Apparel & Accessories > Handbags, Wallets & Cases > Handbags',
+  'BERMUDA': 'Apparel & Accessories > Clothing > Shorts',
+  'BONÉ': 'Apparel & Accessories > Clothing Accessories > Hats',
+  'CALÇA': 'Apparel & Accessories > Clothing > Pants',
+  'CAMISA': 'Apparel & Accessories > Clothing > Shirts & Tops',
+  'CHINELO': 'Apparel & Accessories > Shoes',
+  'CINTO': 'Apparel & Accessories > Clothing Accessories > Belts',
+  'CONJUNTO': 'Apparel & Accessories > Clothing > Outfit Sets',
+  'TÊNIS': 'Apparel & Accessories > Shoes',
+  'ÓCULOS': 'Apparel & Accessories > Clothing Accessories > Sunglasses',
+};
 
 function isVideoUrl(value: unknown): boolean {
   try {
@@ -93,11 +108,11 @@ Deno.serve(async (req) => {
   const header = variantFeed ? [
     'id', 'title', 'description', 'availability', 'condition',
     'price', 'sale_price', 'link', 'image_link', 'additional_image_link',
-    'brand', 'color', 'material', 'product_type', 'item_group_id', 'size',
+    'brand', 'color', 'material', 'product_type', 'google_product_category', 'item_group_id', 'size',
   ].join(',') : [
     'id', 'title', 'description', 'availability', 'condition',
     'price', 'sale_price', 'link', 'image_link', 'additional_image_link',
-    'brand', 'color', 'material', 'product_type',
+    'brand', 'color', 'material', 'product_type', 'google_product_category',
   ].join(',');
 
   const lines: string[] = [header];
@@ -137,6 +152,8 @@ Deno.serve(async (req) => {
       .filter((src) => !isVideoUrl(src) && String(src) !== String(p.image)))
     ].slice(0, 10);
     const productType = [p.category, p.subcategory].filter(Boolean).join(' > ');
+    const categoryKey = String(p.category || '').trim().toLocaleUpperCase('pt-BR');
+    const googleProductCategory = GOOGLE_CATEGORY[categoryKey] || '';
 
     if (variantFeed) {
       const sizes = normaliseSizes(p);
@@ -152,6 +169,7 @@ Deno.serve(async (req) => {
           csv(moneyBRL(price)), csv(sale != null ? moneyBRL(sale) : ''),
           csv(productLink), csv(p.image), csv(gallery.join(',')),
           csv(BRAND), csv(p.color || ''), csv(p.material || ''), csv(productType),
+          csv(googleProductCategory),
           csv(contentId), csv(variant.size),
         ].join(','));
       }
@@ -164,6 +182,7 @@ Deno.serve(async (req) => {
       csv(moneyBRL(price)), csv(sale != null ? moneyBRL(sale) : ''),
       csv(productLink), csv(p.image), csv(gallery.join(',')),
       csv(BRAND), csv(p.color || ''), csv(p.material || ''), csv(productType),
+      csv(googleProductCategory),
     ].join(','));
   }
 
