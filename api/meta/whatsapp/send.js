@@ -123,6 +123,20 @@ async function getActiveReward(baseUrl, serviceRoleKey, phone) {
   return data?.[0] || null;
 }
 
+async function getRewardById(baseUrl, serviceRoleKey, rewardId, phone) {
+  if (!UUID_RE.test(String(rewardId || ''))) return null;
+  const { data } = await crmStoreRequest(baseUrl, serviceRoleKey, 'loyalty_rewards', {
+    params: {
+      select: 'id,code,customer_phone,customer_name,origin_order_id,cycle_number,discount_percent,max_discount,issued_at,expires_at,status',
+      id: `eq.${rewardId}`,
+      limit: 1,
+    },
+  });
+  const reward = data?.[0] || null;
+  return reward && normalizedPhone(reward.customer_phone) === normalizedPhone(phone)
+    && reward.status === 'ACTIVE' && Date.parse(reward.expires_at) > Date.now() ? reward : null;
+}
+
 async function getCompletedPurchaseCountThroughOrigin(baseUrl, serviceRoleKey, phoneDigits, originAt) {
   const { data } = await crmStoreRequest(baseUrl, serviceRoleKey, 'orders', {
     params: {
@@ -221,7 +235,7 @@ function publicError(error) {
   return { status: error?.status || 500, code: null, message: error?.message || 'Não foi possível concluir o envio.' };
 }
 
-async function sendTextMessage({ req, baseUrl, serviceRoleKey, connection, phone, contact, text, requestId }) {
+async function sendTextMessage({ req, baseUrl, serviceRoleKey, connection, phone, contact, text, requestId, rewardId = null }) {
   const { data: inboundRows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
     params: {
       select: 'message_at',
@@ -234,6 +248,12 @@ async function sendTextMessage({ req, baseUrl, serviceRoleKey, connection, phone
   const lastInbound = inboundRows?.[0]?.message_at ? Date.parse(inboundRows[0].message_at) : NaN;
   if (!Number.isFinite(lastInbound) || lastInbound > Date.now() || Date.now() - lastInbound > WINDOW_MS) {
     return sendJson(req.res, 409, { error: 'A janela de atendimento de 24 horas está fechada. Use um template aprovado pela Meta.' });
+  }
+  if (rewardId) {
+    const reward = await getRewardById(baseUrl, serviceRoleKey, rewardId, phone);
+    if (!reward) return sendJson(req.res, 409, { error: 'O benefício selecionado não está ativo, expirou ou não pertence a este cliente.' });
+    if (!text.toUpperCase().includes(reward.code.toUpperCase())) text = `${text.trim()}\n\nCódigo do benefício: ${reward.code}`;
+    if (text.length > 4096) return sendJson(req.res, 400, { error: 'O texto revisado com o código do cupom excede o limite de 4.096 caracteres.' });
   }
 
   const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
@@ -266,6 +286,7 @@ async function sendTextMessage({ req, baseUrl, serviceRoleKey, connection, phone
       direction: 'outbound',
       message_type: 'text',
       content: text,
+      ...(rewardId ? { reward_id: rewardId } : {}),
       message_at: new Date().toISOString(),
       phone_number_id: connection.phoneNumberId,
       delivery_status: 'pending',
@@ -313,13 +334,16 @@ async function sendTextMessage({ req, baseUrl, serviceRoleKey, connection, phone
   }
 }
 
-async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, phone, contact, name, requestId, template }) {
+async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, phone, contact, name, requestId, template, rewardId = null }) {
   if (!contact.marketing_opt_in || contact.marketing_opt_out_at) {
     return sendJson(req.res, 409, { error: 'Este contato ainda não tem opt-in promocional registrado no CRM.' });
   }
   const latestOrder = await getLatestCompletedOrder(baseUrl, serviceRoleKey, phone);
   const rawOrderPhone = latestOrder ? (digits(latestOrder.phone) || phone) : phone;
-  const activeReward = await getActiveReward(baseUrl, serviceRoleKey, rawOrderPhone);
+  const activeReward = rewardId
+    ? await getRewardById(baseUrl, serviceRoleKey, rewardId, rawOrderPhone)
+    : await getActiveReward(baseUrl, serviceRoleKey, rawOrderPhone);
+  if (rewardId && !activeReward) return sendJson(req.res, 409, { error: 'O benefício selecionado não está ativo, expirou ou não pertence a este cliente.' });
   let reward = activeReward;
   if (!reward) {
     try {
@@ -434,7 +458,7 @@ export default async function handler(req, res) {
   const requestId = requestIdFrom(req.body);
   if (phone.length < 10 || phone.length > 15) return sendJson(res, 400, { error: 'Telefone inválido.' });
   if (!requestId) return sendJson(res, 400, { error: 'Identificador de solicitação inválido; atualize o CRM e tente novamente.' });
-  if (!['text', 'reward'].includes(type)) return sendJson(res, 400, { error: 'Tipo de mensagem inválido.' });
+  if (!['text', 'reward', 'reward-draft'].includes(type)) return sendJson(res, 400, { error: 'Tipo de mensagem inválido.' });
 
   let text = '';
   if (type === 'text') {
@@ -451,6 +475,33 @@ export default async function handler(req, res) {
     const contact = await ensureContact(baseUrl, serviceRoleKey, phoneDigits, name);
     if (!contact) return sendJson(res, 503, { error: 'Não foi possível carregar o contato do CRM.' });
 
+    if (type === 'reward-draft') {
+      const template = await loadApprovedRewardsTemplate(connection);
+      const latestOrder = await getLatestCompletedOrder(baseUrl, serviceRoleKey, phoneDigits);
+      const rewardPhone = latestOrder ? (digits(latestOrder.phone) || phoneDigits) : phoneDigits;
+      let reward = await getActiveReward(baseUrl, serviceRoleKey, rewardPhone);
+      if (!reward) {
+        const issued = await callRewardsAdminRpc('loyalty_issue_reward', {
+          p_phone: rewardPhone,
+          p_name: safeText(name || latestOrder?.name || contact.display_name, 120),
+          p_origin_order_id: latestOrder?.id ?? null,
+          p_allow_without_purchase: true,
+        });
+        reward = issued?.reward || issued;
+      }
+      if (!reward || reward.status !== 'ACTIVE' || Date.parse(reward.expires_at) <= Date.now()) {
+        return sendJson(res, 409, { error: 'Não há um benefício ativo e dentro da validade para preparar.' });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        draft: true,
+        reward,
+        template_text: renderApprovedRewardsTemplate(template, safeText(name || reward.customer_name || contact.display_name, 120) || 'Cliente'),
+        template_name: template.name,
+        approved_template: true,
+      });
+    }
+
     const existingRequest = await findExistingRequest(baseUrl, serviceRoleKey, requestId);
     if (existingRequest) {
       if (existingRequest.delivery_status === 'failed') {
@@ -463,11 +514,15 @@ export default async function handler(req, res) {
     }
 
     if (type === 'text') {
-      return await sendTextMessage({ req: { ...req, res }, baseUrl, serviceRoleKey, connection, phone: phoneDigits, contact, text, requestId });
+      const rewardId = String(req.body?.reward_id || '');
+      if (rewardId && (!contact.marketing_opt_in || contact.marketing_opt_out_at)) {
+        return sendJson(res, 409, { error: 'Este contato não tem opt-in promocional ativo registrado no CRM.' });
+      }
+      return await sendTextMessage({ req: { ...req, res }, baseUrl, serviceRoleKey, connection, phone: phoneDigits, contact, text, requestId, rewardId: rewardId || null });
     }
 
     const template = await loadApprovedRewardsTemplate(connection);
-    return await sendRewardsMessage({ req: { ...req, res }, baseUrl, serviceRoleKey, connection, phone: phoneDigits, contact, name, requestId, template });
+    return await sendRewardsMessage({ req: { ...req, res }, baseUrl, serviceRoleKey, connection, phone: phoneDigits, contact, name, requestId, template, rewardId: String(req.body?.reward_id || '') || null });
   } catch (error) {
     console.error('[whatsapp-send] request failed', {
       status: error?.status || null,

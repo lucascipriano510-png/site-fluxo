@@ -39,11 +39,14 @@ export function fetchWhatsAppCrmTasks({ status = 'pending', limit = 100 } = {}) 
 }
 export function createWhatsAppCrmTask(task) { return crmRequest(tasksPath, { method: 'POST', body: task }); }
 export function updateWhatsAppCrmTask(task) { return crmRequest(tasksPath, { method: 'PATCH', body: task }); }
-export function sendWhatsAppCrmText({ phone, text, request_id }) {
-  return crmRequest(sendPath, { method: 'POST', body: { type: 'text', phone, text, request_id } });
+export function sendWhatsAppCrmText({ phone, text, request_id, reward_id }) {
+  return crmRequest(sendPath, { method: 'POST', body: { type: 'text', phone, text, request_id, ...(reward_id ? { reward_id } : {}) } });
 }
-export function sendWhatsAppCrmRewards({ phone, name, request_id }) {
-  return crmRequest(sendPath, { method: 'POST', body: { type: 'reward', phone, name, request_id } });
+export function prepareWhatsAppCrmReward({ phone, name, request_id }) {
+  return crmRequest(sendPath, { method: 'POST', body: { type: 'reward-draft', phone, name, request_id } });
+}
+export function sendWhatsAppCrmRewards({ phone, name, request_id, reward_id }) {
+  return crmRequest(sendPath, { method: 'POST', body: { type: 'reward', phone, name, request_id, ...(reward_id ? { reward_id } : {}) } });
 }
 export function checkWhatsAppCrmRewards(phone) {
   return crmRequest(sendPath, { params: { mode: 'reward-preflight', phone } });

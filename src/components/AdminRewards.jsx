@@ -67,7 +67,7 @@ function StatusPill({ status }) {
 }
 
 export default function AdminRewards({ showToast }) {
-  const [tab, setTab] = useState("issue");
+  const [tab, setTab] = useState("history");
   const [settings, setSettings] = useState({
     discount_percent: 15,
     validity_days: 30,
@@ -360,7 +360,6 @@ export default function AdminRewards({ showToast }) {
 
       <div className="mb-6 flex gap-2 overflow-x-auto pb-1">
         {[
-          ["issue", Gift, "Emitir"],
           ["history", ClipboardList, "Histórico"],
           ["redeem", ShieldCheck, "Validar / resgatar"],
           ["settings", Settings2, "Regras"],
