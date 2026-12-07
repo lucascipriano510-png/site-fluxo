@@ -370,9 +370,6 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
   const unresolvedSend = await findUnresolvedRewardSend(baseUrl, serviceRoleKey, reward.id);
   if (unresolvedSend) return sendJson(req.res, 409, { error: 'Este benefício tem um envio pendente ou sem confirmação; confira o histórico antes de tentar novamente.', message: unresolvedSend, reward });
   const customerName = safeText(name || reward.customer_name || contact.display_name || latestOrder?.name, 120) || 'Cliente';
-  if (renderRewardsTemplatePreview(template, customerName) !== renderApprovedRewardsTemplate(template, customerName)) {
-    return sendJson(req.res, 409, { error: 'O template aprovado contém `}}` solto. Corrija o texto no rascunho do CRM; fora da janela de 24h, será necessário atualizar e aprovar o template na Meta.' });
-  }
 
   const pending = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
     method: 'POST',
@@ -504,8 +501,10 @@ export default async function handler(req, res) {
         draft: true,
         reward,
         template_text: templateText,
+        preview_template_text: renderRewardsTemplatePreview(template, '__CRM_CUSTOMER_NAME__'),
         requires_custom_send: templateText !== rawTemplateText,
         template_name: template.name,
+        template_diagnostics: template.templateDiagnostics,
         approved_template: true,
       });
     }

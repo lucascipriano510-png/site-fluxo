@@ -66,7 +66,7 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
   const [preparingReward, setPreparingReward] = useState(false);
   const [sendingReward, setSendingReward] = useState(false);
   const [rewardDraft, setRewardDraft] = useState(null);
-  const [rewardDraftText, setRewardDraftText] = useState('');
+  const [rewardCustomerName, setRewardCustomerName] = useState('');
   const [savingConsent, setSavingConsent] = useState(false);
   const [consentConfirmed, setConsentConfirmed] = useState(false);
   const [checkingReward, setCheckingReward] = useState(false);
@@ -116,7 +116,7 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
     const timer = window.setInterval(refreshConversation, 5000);
     return () => { active = false; window.clearInterval(timer); };
   }, [selected?.phone_digits, selected?.contact_id]);
-  useEffect(() => { setConsentConfirmed(false); setMessageDraft(''); setRewardDraft(null); setRewardDraftText(''); setRewardPreflight(null); }, [selected?.phone_digits]);
+  useEffect(() => { setConsentConfirmed(false); setMessageDraft(''); setRewardDraft(null); setRewardCustomerName(selected?.display_name || ''); setRewardPreflight(null); }, [selected?.phone_digits]);
   useEffect(() => {
     const panel = conversationScrollRef.current;
     if (panel && followConversationRef.current) panel.scrollTop = panel.scrollHeight;
@@ -203,24 +203,21 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
     try {
       const result = await prepareWhatsAppCrmReward({ phone: selected.phone_digits, name: selected.display_name || '', request_id: newRequestId() });
       setRewardDraft(result);
-      setRewardDraftText(result.template_text || '');
+      setRewardCustomerName(selected.display_name || '');
       showToast(`Cupom ${result.reward?.code || ''} preparado. Nenhuma mensagem foi enviada.`, 'success');
     } catch (error) { showToast(error?.message || 'Não foi possível preparar o FLUXO Rewards.', 'error'); }
     finally { setPreparingReward(false); }
   };
 
   const sendRewardDraft = async () => {
-    if (!selected || !rewardDraft?.reward?.id || !selected.marketing_opt_in || selected.marketing_opt_out_at || sendingReward || !rewardDraftText.trim()) return;
+    if (!selected || !rewardDraft?.reward?.id || !selected.marketing_opt_in || selected.marketing_opt_out_at || sendingReward || !rewardCustomerName.trim()) return;
     setSendingReward(true);
-    const edited = Boolean(rewardDraft.requires_custom_send) || rewardDraftText.trim() !== String(rewardDraft.template_text || '').trim();
     try {
-      const result = edited
-        ? await sendWhatsAppCrmText({ phone: selected.phone_digits, text: rewardDraftText.trim(), request_id: newRequestId(), reward_id: rewardDraft.reward.id })
-        : await sendWhatsAppCrmRewards({ phone: selected.phone_digits, name: selected.display_name || '', request_id: newRequestId(), reward_id: rewardDraft.reward.id });
+      const result = await sendWhatsAppCrmRewards({ phone: selected.phone_digits, name: rewardCustomerName.trim(), request_id: newRequestId(), reward_id: rewardDraft.reward.id });
       setRewardDraft(null);
-      setRewardDraftText('');
+      setRewardCustomerName('');
       await refreshSelectedHistory();
-      showToast(edited ? 'Texto revisado aceito pela Meta; código do benefício incluído. Aguardando entrega.' : `Template aprovado aceito pela Meta; cupom ${result.reward?.code || rewardDraft.reward.code} vinculado ao histórico. Aguardando entrega.`);
+      showToast(`Template aprovado aceito pela Meta; cupom ${result.reward?.code || rewardDraft.reward.code} vinculado ao histórico. O botão Copiar código foi incluído; aguardando entrega.`);
     } catch (error) { showToast(error?.message || 'Não foi possível enviar o FLUXO Rewards.', 'error'); }
     finally { setSendingReward(false); }
   };
@@ -346,11 +343,11 @@ export default function AdminCRM({ showToast, products, setProducts, setLeads, m
             <button type="button" onClick={prepareReward} disabled={preparingReward || sendingReward} className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300/30 px-4 py-3 text-[10px] font-black uppercase tracking-wider text-amber-100 transition hover:bg-amber-300/5 disabled:cursor-not-allowed disabled:opacity-40">{preparingReward ? <RefreshCcw size={14} className="animate-spin" /> : <Gift size={14} />}{preparingReward ? 'Preparando cupom…' : rewardDraft ? 'Gerar / atualizar prévia do cupom' : 'Gerar cupom e preparar mensagem'}</button>
             {rewardDraft?.reward && <div className="space-y-3 rounded-2xl border border-amber-300/15 bg-zinc-950 p-3">
               <div className="flex items-center justify-between gap-2"><div><p className="text-[9px] font-bold uppercase tracking-wider text-zinc-400">Cupom preparado · ainda não enviado</p><p className="mt-1 font-mono text-sm font-black text-amber-200">{rewardDraft.reward.code}</p></div><button type="button" onClick={() => copyRewardCode(rewardDraft.reward.code)} className="rounded-lg border border-white/10 p-2 text-zinc-300" aria-label="Copiar cupom"><Copy size={14} /></button></div>
-              <label className="block text-[9px] font-bold uppercase tracking-wider text-zinc-500">Prévia do template · revise antes de enviar<textarea value={rewardDraftText} onChange={(event) => setRewardDraftText(event.target.value)} rows={8} maxLength={4096} className="mt-2 w-full resize-y rounded-xl border border-white/10 bg-black/40 p-3 text-xs leading-relaxed text-white outline-none focus:border-amber-300/40" /></label>
-              {rewardDraft.requires_custom_send && <p className="text-[9px] leading-relaxed text-amber-200">A prévia removeu `}}` que estava sobrando no template. Para evitar enviar o texto defeituoso da Meta, esta mensagem será enviada como texto livre com o código do cupom incluído; isso só é permitido enquanto a janela de 24h estiver aberta. {canReplyWithin24h ? 'Janela aberta.' : 'Janela fechada: corrija e aprove o template na Meta antes de enviar.'}</p>}
-              {!rewardDraft.requires_custom_send && rewardDraftText.trim() !== String(rewardDraft.template_text || '').trim() ? <p className="text-[9px] leading-relaxed text-amber-200">Texto editado: será enviado como mensagem de texto livre, com o código do cupom incluído. Isso só é permitido pela Meta enquanto a janela de 24h estiver aberta. {canReplyWithin24h ? 'Janela aberta.' : 'Janela fechada; para enviar esta alteração, atualize e aprove um novo template na Meta.'}</p> : !rewardDraft.requires_custom_send ? <p className="text-[9px] leading-relaxed text-zinc-500">Sem alterações: será enviado o template aprovado pela Meta com o cupom no botão “Copiar código”.</p> : null}
+              {(Number(rewardDraft.template_diagnostics?.body_parameter_count || 0) + Number(rewardDraft.template_diagnostics?.header_parameter_count || 0)) > 0 ? <label className="block text-[9px] font-bold uppercase tracking-wider text-zinc-500">Nome no template aprovado · você pode corrigir antes de enviar<input type="text" value={rewardCustomerName} onChange={(event) => setRewardCustomerName(event.target.value)} maxLength={120} className="mt-2 w-full rounded-xl border border-white/10 bg-black/40 p-3 text-xs leading-relaxed text-white outline-none focus:border-amber-300/40" placeholder="Nome do cliente" /></label> : <p className="rounded-xl border border-amber-300/15 bg-amber-300/5 p-3 text-[9px] leading-relaxed text-amber-100">Este template aprovado não tem uma variável de nome. Alterar o nome no CRM não mudaria o texto enviado; para personalizá-lo, a variável precisa ser adicionada e aprovada na Meta.</p>}
+              <div className="rounded-xl border border-white/10 bg-black/30 p-3"><p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">Prévia do corpo aprovado</p><p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-zinc-200">{String(rewardDraft.preview_template_text || rewardDraft.template_text || '').replaceAll('__CRM_CUSTOMER_NAME__', rewardCustomerName.trim() || 'Cliente')}</p></div>
+              {rewardDraft.requires_custom_send ? <p className="text-[9px] leading-relaxed text-amber-200">Na prévia visual, removi o `}}` excedente. O envio mantém exatamente o template aprovado pela Meta e o botão “Copiar código”; se o `}}` fizer parte do texto aprovado, ele também poderá aparecer para o cliente. Para removê-lo da mensagem enviada, corrija e reenvie o template para aprovação na Meta.</p> : <p className="text-[9px] leading-relaxed text-zinc-500">A mensagem será enviada pelo template aprovado da Meta, com o nome acima e o botão “Copiar código”.</p>}
               {!selected.marketing_opt_in || selected.marketing_opt_out_at ? <p className="text-[9px] text-amber-200">Registre o opt-in promocional deste cliente antes de enviar.</p> : null}
-              <button type="button" onClick={sendRewardDraft} disabled={!selected.marketing_opt_in || Boolean(selected.marketing_opt_out_at) || !rewardDraftText.trim() || sendingReward || ((rewardDraft.requires_custom_send || rewardDraftText.trim() !== String(rewardDraft.template_text || '').trim()) && !canReplyWithin24h)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-[10px] font-black uppercase tracking-wider text-zinc-950 transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-40">{sendingReward ? <RefreshCcw size={14} className="animate-spin" /> : <Send size={14} />}{sendingReward ? 'Enviando pela API…' : 'Enviar mensagem pela API'}</button>
+              <button type="button" onClick={sendRewardDraft} disabled={!selected.marketing_opt_in || Boolean(selected.marketing_opt_out_at) || !rewardCustomerName.trim() || sendingReward} className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-[10px] font-black uppercase tracking-wider text-zinc-950 transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-40">{sendingReward ? <RefreshCcw size={14} className="animate-spin" /> : <Send size={14} />}{sendingReward ? 'Enviando pelo template Meta…' : 'Enviar template com botão Copiar código'}</button>
             </div>}
             <button type="button" onClick={checkRewards} disabled={checkingReward} className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300/25 px-4 py-2.5 text-[9px] font-black uppercase tracking-wider text-amber-100 transition hover:bg-amber-300/5 disabled:opacity-50">{checkingReward ? <RefreshCcw size={13} className="animate-spin" /> : <Check size={13} />}{checkingReward ? 'Verificando…' : 'Verificar por que não envia (não dispara mensagem)'}</button>
             {rewardPreflight && <div className={`rounded-xl border p-3 ${rewardPreflight.can_send ? 'border-emerald-500/20 bg-emerald-950/20' : 'border-amber-500/20 bg-amber-950/15'}`}>

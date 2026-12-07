@@ -10,7 +10,7 @@ function response(payload, status = 200) {
   };
 }
 
-async function sendSyntheticRewardsTemplate(bodyText, code = 'FLX-SYNTHETIC', { parameterFormat = null, namedParameterNames = [] } = {}) {
+async function sendSyntheticRewardsTemplate(bodyText, code = 'FLX-SYNTHETIC', { parameterFormat = null, namedParameterNames = [], customerName = 'Lucas' } = {}) {
   const oldFetch = globalThis.fetch;
   let messagePayload = null;
   globalThis.fetch = async (input, options = {}) => {
@@ -44,7 +44,7 @@ async function sendSyntheticRewardsTemplate(bodyText, code = 'FLX-SYNTHETIC', { 
     const template = await loadApprovedRewardsTemplate(connection);
     await sendWhatsAppRewardsTemplate(connection, template, {
       to: '5534999990000',
-      name: 'Lucas',
+      name: customerName,
       code,
     });
     return { template, messagePayload };
@@ -71,6 +71,24 @@ test('template com variável nomeada recebe o nome sem exigir {{1}}', async () =
   assert.deepEqual(messagePayload.template.components[0], {
     type: 'body',
     parameters: [{ type: 'text', parameter_name: 'nome', text: 'Lucas' }],
+  });
+});
+
+test('nome corrigido pelo operador substitui a variável e mantém botão COPY_CODE no template', async () => {
+  const { messagePayload } = await sendSyntheticRewardsTemplate(
+    'Olá {{nome}}, você tem 15% OFF válido por 30 dias.',
+    'FLX-SYNTHETIC',
+    { customerName: 'Priscila' },
+  );
+  assert.deepEqual(messagePayload.template.components[0], {
+    type: 'body',
+    parameters: [{ type: 'text', parameter_name: 'nome', text: 'Priscila' }],
+  });
+  assert.deepEqual(messagePayload.template.components[1], {
+    type: 'button',
+    sub_type: 'copy_code',
+    index: 0,
+    parameters: [{ type: 'coupon_code', coupon_code: 'FLX-SYNTHETIC' }],
   });
 });
 
