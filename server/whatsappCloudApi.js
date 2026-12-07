@@ -229,6 +229,12 @@ export function renderApprovedRewardsTemplate(template, name) {
     .join('\n\n');
 }
 
+export function renderRewardsTemplatePreview(template, name) {
+  return renderApprovedRewardsTemplate(template, name)
+    .replace(/\}\}+[ \t]*$/gm, '')
+    .trim();
+}
+
 export async function sendWhatsAppText(connection, { to, text }) {
   return graphRequest(connection, `/${connection.phoneNumberId}/messages`, {
     method: 'POST',

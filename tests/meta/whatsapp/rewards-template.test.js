@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { graphRequest, loadApprovedRewardsTemplate, renderApprovedRewardsTemplate, sendWhatsAppRewardsTemplate } from '../../../server/whatsappCloudApi.js';
+import { graphRequest, loadApprovedRewardsTemplate, renderApprovedRewardsTemplate, renderRewardsTemplatePreview, sendWhatsAppRewardsTemplate } from '../../../server/whatsappCloudApi.js';
 
 function response(payload, status = 200) {
   return {
@@ -170,6 +170,15 @@ test('prévia preserva braces vazias e não repete rodapé já incluído no corp
     footerText: 'Uso único, pessoal e intransferível. Não cumulativo.',
   }, 'Lucas');
   assert.equal(content, 'Olá, {}! Sua próxima compra conta com 15% OFF. Uso único, pessoal e intransferível. Não cumulativo.');
+});
+
+test('prévia CRM remove `}}` órfão no fim da linha sem alterar o renderer literal', () => {
+  const template = {
+    bodyText: 'Olá {{nome}}, você tem 15% OFF válido por 30 dias.}}',
+    footerText: 'Use em até 30 dias.}}',
+  };
+  assert.equal(renderApprovedRewardsTemplate(template, 'Lucas'), 'Olá Lucas, você tem 15% OFF válido por 30 dias.}}\n\nUse em até 30 dias.}}');
+  assert.equal(renderRewardsTemplatePreview(template, 'Lucas'), 'Olá Lucas, você tem 15% OFF válido por 30 dias.\n\nUse em até 30 dias.');
 });
 
 test('código amostra FLUXO15TESTE respeita o limite e vai no botão COPY_CODE', async () => {
