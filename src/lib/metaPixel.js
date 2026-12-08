@@ -165,7 +165,7 @@ async function sendCAPIEvent(payload) {
  * Dispara um evento na Meta de forma híbrida (Pixel + CAPI) com dedup.
  * Fire-and-forget — nunca bloqueia / nunca lança.
  *
- * @param {string} eventName  - PageView | ViewContent | AddToCart | InitiateCheckout | Purchase
+ * @param {string} eventName  - PageView | ViewContent | AddToCart | InitiateCheckout | Purchase | Lead
  * @param {object} [data]     - { value, currency, phone, custom_data, ... }
  * @returns {string} event_id usado (caso queira logar)
  */

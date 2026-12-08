@@ -3,7 +3,7 @@
 // CAPI híbrida (server-side) — espelha eventos do Pixel do navegador.
 //
 // Recebe POST {
-//   event_name: 'Purchase' | 'AddToCart' | 'InitiateCheckout' | 'PageView' | 'ViewContent',
+//   event_name: 'Purchase' | 'AddToCart' | 'InitiateCheckout' | 'PageView' | 'ViewContent' | 'Lead',
 //   event_id:   string  (UUID gerado no client — DEDUP entre Pixel e CAPI),
 //   value?:     number,
 //   currency?:  'BRL',
@@ -58,6 +58,7 @@ const ALLOWED_EVENTS = new Set([
   'InitiateCheckout',
   'Purchase',
   'Refund',
+  'Lead',
 ]);
 
 // 🔖 Version stamp — atualize a cada deploy para auditar o que está publicado.

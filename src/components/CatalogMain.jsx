@@ -12,6 +12,7 @@ import SearchDropBar from './SearchDropBar';
 import { CAMPAIGN_LABELS, OFFER_CAMPAIGNS, isOfferLive, offerCampaign, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
 import { colorDot, pluralCat } from '../lib/catalogUi';
 import { emitSignal } from '../lib/leadSignals';
+import { trackEvent } from '../lib/metaPixel';
 import { formatBRL } from '../lib/format';
 import { getCatImgData, optimizeImage } from '../lib/images';
 import { hasMyNumber, marcarMeuNumeroExposto } from '../lib/mySize';
@@ -870,7 +871,7 @@ const CatalogMain = ({
                               href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g,'')}?text=${encodeURIComponent(`Olá! Tenho interesse em um produto da Fluxo Outlet 👇\n\n*${product.name}*\nSKU: ${product.sku || 'N/A'}\nCategoria: ${product.category || ''}${product.subcategory ? ' > ' + product.subcategory : ''}\n${isOfferLive(product) ? `🔥 OFERTA DO DIA (-${offerPercent(product)}%): R$ ${offerPrice(product).toFixed(2).replace('.', ',')} (de R$ ${product.price?.toFixed(2).replace('.', ',')})` : `Preço: R$ ${product.price?.toFixed(2).replace('.', ',')}`}\nLink: ${'https://www.fluxooutlet.com.br/?produto=' + product.sku}\n\nPodem me ajudar?`)}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              onClick={e => { e.stopPropagation(); emitSignal('whatsapp_produto', { product, meta: { via: 'card' } }); }}
+                              onClick={e => { e.stopPropagation(); emitSignal('whatsapp_produto', { product, meta: { via: 'card' } }); trackEvent('Lead', { value: isOfferLive(product) ? offerPrice(product) : (product.price || 0), content_name: product.name, content_ids: product.sku ? [String(product.sku)] : undefined, content_type: 'product' }); }}
                               className="flex items-center justify-center gap-1.5 w-full touch-manipulation transition-colors mb-1.5"
                               style={{
                                 minHeight: '36px', borderRadius: '6px',
