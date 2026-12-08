@@ -18,7 +18,7 @@
 //      Se a loja (ou o agente) já respondeu e o cliente não voltou, não
 //      manda outra — sem interromper conversa humana em andamento.
 //   3. Um envio pendente por contato (igual à rota de envio do painel).
-//   4. Limite de envios DO AGENTE por contato por dia (5 de dia, 15 à
+//   4. Limite de envios DO AGENTE por contato por dia (15 de dia, 20 à
 //      noite, quando não há ninguém na loja). Os envios da humana não
 //      consomem o limite do agente.
 //   5. Texto curto (máx. 1000 caracteres) e só texto.
@@ -52,8 +52,8 @@ import {
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const BUSINESS_WAIT_MS = 15 * 60 * 1000;
 const FOLLOW_UP_MS = 10 * 60 * 1000;
-const MAX_AGENT_PER_DAY = 5;
-const MAX_AGENT_PER_DAY_OVERNIGHT = 15;
+const MAX_AGENT_PER_DAY = 15;
+const MAX_AGENT_PER_DAY_OVERNIGHT = 20;
 const TEST_PHONES = new Set(['5534998827471', '5534997944272']); // Números de teste (Vitoria e Lucas): o agente responde na hora, sem esperar 15 min.
 const MAX_TEXT_LEN = 1000;
 const MAX_IMAGE_URL_LEN = 2000;
@@ -225,8 +225,8 @@ export default async function handler(req, res) {
     // Trava 4: limite de envios DO AGENTE por contato no dia. Os envios
     // da humana não consomem o limite do agente — senão, numa conversa
     // que a equipe já atendeu bastante, o agente não consegue assumir.
-    // De dia: máx. 5 envios do agente. À noite (21:30–08:00), quando não
-    // há ninguém na loja, o limite sobe para 15, para o agente conseguir
+    // De dia: máx. 15 envios do agente (para caber as fotos de todas as opções). À noite (21:30–08:00), quando não
+    // há ninguém na loja, o limite sobe para 20, para o agente conseguir
     // fechar a venda sozinho. As outras travas continuam valendo.
     const dayStart = new Date();
     dayStart.setHours(0, 0, 0, 0);
