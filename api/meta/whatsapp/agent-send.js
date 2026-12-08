@@ -18,9 +18,11 @@
 //      Se a loja (ou o agente) já respondeu e o cliente não voltou, não
 //      manda outra — sem interromper conversa humana em andamento.
 //   3. Um envio pendente por contato (igual à rota de envio do painel).
-//   4. Limite de envios DO AGENTE por contato por dia (15 de dia, 20 à
-//      noite, quando não há ninguém na loja). Os envios da humana não
-//      consomem o limite do agente.
+//   4. (Sem limite diário: a Vitoria pediu para tirar a trava em
+//      2026-12-08, porque ela travava o envio das fotos dos produtos.
+//      As outras travas — janela 24h, última inbound, 1 pendente,
+//      máx. 8 por acionamento — continuam valendo, e a Muse monitora
+//      os envios e intervém se o agente fizer rolo.)
 //   5. Texto curto (máx. 1000 caracteres) e só texto.
 //   6. Idempotência por request_id (UUID): repetir a chamada não duplica.
 //
@@ -52,8 +54,6 @@ import {
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const BUSINESS_WAIT_MS = 15 * 60 * 1000;
 const FOLLOW_UP_MS = 10 * 60 * 1000;
-const MAX_AGENT_PER_DAY = 15;
-const MAX_AGENT_PER_DAY_OVERNIGHT = 20;
 const TEST_PHONES = new Set(['5534998827471', '5534997944272']); // Números de teste (Vitoria e Lucas): o agente responde na hora, sem esperar 15 min.
 const MAX_TEXT_LEN = 1000;
 const MAX_IMAGE_URL_LEN = 2000;
@@ -222,34 +222,6 @@ export default async function handler(req, res) {
       return sendJson(res, 409, { error: 'Há um envio recente sem confirmação para este contato. Aguarde alguns minutos.' });
     }
 
-    // Trava 4: limite de envios DO AGENTE por contato no dia. Os envios
-    // da humana não consomem o limite do agente — senão, numa conversa
-    // que a equipe já atendeu bastante, o agente não consegue assumir.
-    // De dia: máx. 15 envios do agente (para caber as fotos de todas as opções). À noite (21:30–08:00), quando não
-    // há ninguém na loja, o limite sobe para 20, para o agente conseguir
-    // fechar a venda sozinho. As outras travas continuam valendo.
-    // Números de teste (Vitoria e Lucas) são isentos do limite diário:
-    // eles testam o agente e o limite só travaria os testes. O limite
-    // continua valendo para clientes reais. As outras travas valem para todos.
-    if (!TEST_PHONES.has(phone)) {
-      const dayStart = new Date();
-      dayStart.setHours(0, 0, 0, 0);
-      const { data: todayRows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
-        params: {
-          select: 'id',
-          contact_id: `eq.${contact.id}`,
-          direction: 'eq.outbound',
-          sender: 'eq.agent',
-          message_at: `gte.${dayStart.toISOString()}`,
-          limit: 100,
-        },
-      });
-      const overnightNow = isOvernight(new Date());
-      const agentLimit = overnightNow ? MAX_AGENT_PER_DAY_OVERNIGHT : MAX_AGENT_PER_DAY;
-      if ((todayRows || []).length >= agentLimit) {
-        return sendJson(res, 409, { error: 'Limite diário de envios do agente para este contato atingido.' });
-      }
-    }
 
     // Idempotência: mesma request_id não envia duas vezes.
     const { data: existing } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
