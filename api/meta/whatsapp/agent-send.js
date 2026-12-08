@@ -54,7 +54,7 @@ const BUSINESS_WAIT_MS = 15 * 60 * 1000;
 const FOLLOW_UP_MS = 10 * 60 * 1000;
 const MAX_AGENT_PER_DAY = 5;
 const MAX_AGENT_PER_DAY_OVERNIGHT = 15;
-const TEST_PHONE = '5534998827471'; // Número da Vitoria: ela testa o agente por ele; responde na hora, sem esperar 15 min.
+const TEST_PHONES = new Set(['5534998827471', '5534997944272']); // Números de teste (Vitoria e Lucas): o agente responde na hora, sem esperar 15 min.
 const MAX_TEXT_LEN = 1000;
 const MAX_IMAGE_URL_LEN = 2000;
 
@@ -111,7 +111,7 @@ async function handlePending(res) {
       if (!Number.isFinite(at)) continue;
       const ageMs = now.getTime() - at;
       if (ageMs < 0 || ageMs > WINDOW_MS) continue;
-      const isTest = phoneByContact.get(row.contact_id) === TEST_PHONE;
+      const isTest = TEST_PHONES.has(phoneByContact.get(row.contact_id));
       const due = overnight || ageMs >= BUSINESS_WAIT_MS || isTest;
       if (!due) continue;
       count += 1;
