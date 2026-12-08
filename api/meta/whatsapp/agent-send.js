@@ -2,6 +2,11 @@
 // FLUXO OUTLET — Rota do agente (Muse) para responder no WhatsApp.
 // POST /api/meta/whatsapp/agent-send
 //
+// GET na mesma rota (sem segredo, sem PII) responde só {pending, count,
+// oldest_wait_minutes}: diz se há conversa precisando de resposta do
+// agente. É o gatilho que acorda o agente — fica aqui e não numa rota
+// nova porque o plano Hobby da Vercel limita a 12 funções serverless.
+//
 // O Muse não tem login de admin da loja, então esta rota autentica com o
 // mesmo segredo compartilhado da webhook-meta (header x-webhook-secret).
 // Ela existe só para o piloto de atendimento do agente, com travas no
@@ -36,7 +41,57 @@ import {
 } from '../../../server/whatsappCrmStore.js';
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
+const BUSINESS_WAIT_MS = 15 * 60 * 1000;
 const MAX_TEXT_LEN = 1000;
+
+function brtMinutes(date) {
+  // America/Sao_Paulo é UTC-3 o ano todo (sem horário de verão desde 2019).
+  return (date.getUTCHours() * 60 + date.getUTCMinutes() - 180 + 1440) % 1440;
+}
+
+function isOvernight(date) {
+  const mins = brtMinutes(date);
+  return mins >= 21 * 60 + 30 || mins < 8 * 60;
+}
+
+async function handlePending(res) {
+  try {
+    const { url, serviceRoleKey } = getServerSupabaseConfig();
+    if (!url || !serviceRoleKey) return sendJson(res, 503, { pending: false, error: 'CRM not configured.' });
+    const since = new Date(Date.now() - WINDOW_MS).toISOString();
+    const { data } = await crmStoreRequest(url, serviceRoleKey, 'whatsapp_crm_messages', {
+      params: {
+        select: 'contact_id,direction,message_at',
+        message_at: `gte.${since}`,
+        order: 'message_at.desc',
+        limit: 500,
+      },
+    });
+    const now = new Date();
+    const overnight = isOvernight(now);
+    const latestByContact = new Map();
+    for (const row of data || []) {
+      if (!latestByContact.has(row.contact_id)) latestByContact.set(row.contact_id, row);
+    }
+    let count = 0;
+    let oldestWaitMin = 0;
+    for (const row of latestByContact.values()) {
+      if (row.direction !== 'inbound') continue;
+      const at = Date.parse(row.message_at);
+      if (!Number.isFinite(at)) continue;
+      const ageMs = now.getTime() - at;
+      if (ageMs < 0 || ageMs > WINDOW_MS) continue;
+      const due = overnight || ageMs >= BUSINESS_WAIT_MS;
+      if (!due) continue;
+      count += 1;
+      oldestWaitMin = Math.max(oldestWaitMin, Math.floor(ageMs / 60000));
+    }
+    return sendJson(res, 200, { pending: count > 0, count, oldest_wait_minutes: oldestWaitMin, overnight });
+  } catch (error) {
+    console.error('[whatsapp-agent-pending] failed', error);
+    return sendJson(res, 500, { pending: false, error: 'Não foi possível verificar conversas pendentes.' });
+  }
+}
 const MAX_AGENT_PER_DAY = 5;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -54,6 +109,7 @@ function metaMessageId(payload) {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
+  if (req.method === 'GET') return handlePending(res);
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
   if ((req.headers['x-webhook-secret'] || '') !== agentSecret()) {
     return sendJson(res, 401, { error: 'Unauthorized.' });
