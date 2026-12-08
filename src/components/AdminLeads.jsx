@@ -154,7 +154,9 @@ const AdminLeads = ({ leads, setLeads, products, setProducts, showToast, config,
       }
     } catch (err) {
       console.log('[CRM_ERROR]', err); // 5. CATCH
-      showToast('Erro ao atualizar status.', 'error');
+      showToast(/estoque insuficiente/i.test(err?.message || '')
+        ? err.message
+        : 'Erro ao atualizar status.', 'error');
     } finally {
       setIsProcessing(false); // 6. FINALLY
       setUpdatingLeadId(null);

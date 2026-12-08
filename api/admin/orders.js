@@ -16,6 +16,12 @@ async function rest(path, key, options = {}) {
   const text = await response.text();
   if (!response.ok) {
     console.error('[admin-orders] Supabase request failed', { status: response.status, path: path.split('?')[0] });
+    let payload = {};
+    try { payload = text ? JSON.parse(text) : {}; } catch { /* resposta não JSON */ }
+    const databaseMessage = [payload.message, payload.details, payload.hint].filter(Boolean).join(' ');
+    if (/estoque insuficiente/i.test(databaseMessage)) {
+      throw new Error('Estoque insuficiente: o pedido não foi confirmado e nenhuma baixa foi feita. Confira a peça e o tamanho antes de falar com o cliente.');
+    }
     throw new Error('Não foi possível concluir a operação de pedidos.');
   }
   return text ? JSON.parse(text) : null;
