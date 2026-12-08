@@ -10,10 +10,20 @@ export function digits(value) {
   return String(value || '').replace(/\D/g, '');
 }
 
-export function normalizedPhone(value) {
-  const phone = digits(value);
-  if (phone.length === 10 || phone.length === 11) return `55${phone}`;
+export function canonicalPhone(value) {
+  let phone = digits(value);
+  if (phone.length === 10 || phone.length === 11) phone = `55${phone}`;
+  // A Meta (wa_id) tira o 9º dígito do celular brasileiro: 55 + DDD + 8 dígitos.
+  // Volta para a forma canônica 55 + DDD + 9 + 8 dígitos, para não duplicar contatos.
+  if (phone.length === 12 && phone.startsWith('55')) {
+    const subscriber = phone.slice(4);
+    if (/^[6789]/.test(subscriber)) phone = `${phone.slice(0, 4)}9${subscriber}`;
+  }
   return phone;
+}
+
+export function normalizedPhone(value) {
+  return canonicalPhone(value);
 }
 
 export function safeText(value, max = 500) {
@@ -57,24 +67,34 @@ export async function crmStoreRequest(baseUrl, serviceRoleKey, table, {
 }
 
 export async function getContactByPhone(baseUrl, serviceRoleKey, phone) {
-  const { data } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_contacts', {
-    params: {
-      select: 'id,phone_digits,display_name,marketing_opt_in,marketing_opt_in_at,marketing_opt_out_at',
-      phone_digits: `eq.${phone}`,
-      limit: 1,
-    },
-  });
-  return data?.[0] || null;
+  const canonical = canonicalPhone(phone);
+  const forms = [canonical];
+  // Compat: contatos antigos gravados sem o 9º dígito (wa_id da Meta).
+  if (canonical.length === 13 && canonical.startsWith('55') && canonical[4] === '9') {
+    forms.push(`${canonical.slice(0, 4)}${canonical.slice(5)}`);
+  }
+  for (const form of forms) {
+    const { data } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_contacts', {
+      params: {
+        select: 'id,phone_digits,display_name,marketing_opt_in,marketing_opt_in_at,marketing_opt_out_at',
+        phone_digits: `eq.${form}`,
+        limit: 1,
+      },
+    });
+    if (data?.[0]) return data[0];
+  }
+  return null;
 }
 
 export async function ensureContact(baseUrl, serviceRoleKey, phone, displayName = '') {
+  const canonical = canonicalPhone(phone);
   await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_contacts', {
     method: 'POST',
     params: { on_conflict: 'phone_digits' },
-    body: [{ phone_digits: phone, ...(displayName ? { display_name: displayName } : {}) }],
+    body: [{ phone_digits: canonical, ...(displayName ? { display_name: displayName } : {}) }],
     prefer: 'resolution=ignore-duplicates,return=minimal',
   });
-  return getContactByPhone(baseUrl, serviceRoleKey, phone);
+  return getContactByPhone(baseUrl, serviceRoleKey, canonical);
 }
 
 export async function updateMessage(baseUrl, serviceRoleKey, idempotencyKey, changes) {

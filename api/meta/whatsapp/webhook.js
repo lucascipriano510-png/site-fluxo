@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { canonicalPhone } from '../../../server/whatsappCrmStore.js';
 
 export const config = { api: { bodyParser: false, sizeLimit: '4mb' } };
 
@@ -35,11 +36,11 @@ export function extractInboundMessages(payload) {
       const value = change?.value || {};
       const contacts = new Map(
         (Array.isArray(value.contacts) ? value.contacts : [])
-          .map((contact) => [String(contact?.wa_id || '').replace(/\D/g, ''), contact])
+          .map((contact) => [canonicalPhone(contact?.wa_id), contact])
           .filter(([phone]) => phone),
       );
       for (const message of Array.isArray(value.messages) ? value.messages : []) {
-        const phoneDigits = String(message?.from || '').replace(/\D/g, '');
+        const phoneDigits = canonicalPhone(message?.from);
         const messageId = String(message?.id || '').trim();
         if (!messageId || phoneDigits.length < 10 || phoneDigits.length > 15) continue;
 
@@ -95,7 +96,7 @@ export function extractOutboundEchoes(payload) {
       const contactsByPhone = new Map();
       const contactsByUserId = new Map();
       for (const contact of Array.isArray(value.contacts) ? value.contacts : []) {
-        const phone = String(contact?.wa_id || '').replace(/\D/g, '');
+        const phone = canonicalPhone(contact?.wa_id);
         if (phone) contactsByPhone.set(phone, contact);
         if (contact?.user_id) contactsByUserId.set(String(contact.user_id), contact);
       }
@@ -105,8 +106,8 @@ export function extractOutboundEchoes(payload) {
         const type = String(echo?.type || 'unknown').slice(0, 40);
         if (!messageId || type === 'edit' || type === 'revoke') continue;
 
-        const phoneDigits = String(echo?.to || '').replace(/\D/g, '') ||
-          String(contactsByUserId.get(String(echo?.to_user_id || ''))?.wa_id || '').replace(/\D/g, '');
+        const phoneDigits = canonicalPhone(echo?.to) ||
+          canonicalPhone(contactsByUserId.get(String(echo?.to_user_id || ''))?.wa_id);
         if (phoneDigits.length < 10 || phoneDigits.length > 15) continue;
 
         const contact = contactsByPhone.get(phoneDigits) || contactsByUserId.get(String(echo?.to_user_id || ''));
