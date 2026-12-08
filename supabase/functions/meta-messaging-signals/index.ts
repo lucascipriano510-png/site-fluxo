@@ -39,7 +39,7 @@ function json(body: unknown, status = 200) {
   });
 }
 
-const FN_VERSION = '2026-12-08.1';
+const FN_VERSION = '2026-12-08.2';
 const FN_NAME = 'meta-messaging-signals';
 const WINDOW_DAYS = 7; // conversas dos ultimos 7 dias
 const ORDER_WINDOW_DAYS = 30; // pedidos dos ultimos 30 dias
@@ -142,10 +142,12 @@ Deno.serve(async (req) => {
     if (ph && !orderByPhone.has(ph)) orderByPhone.set(ph, o);
   }
 
-  // 3) Sinais ja enviados (dedup).
+  // 3) Sinais ja enviados (dedup). So conta o que chegou na Meta — erro
+  // nao bloqueia uma nova tentativa na proxima rodada.
   const { data: sent } = await admin
     .from('meta_messaging_signals')
     .select('contact_id, signal, event_id')
+    .eq('status', 'enviado')
     .in('contact_id', contactIds);
   const sentKeys = new Set((sent || []).map((s: any) => `${s.contact_id}:${s.signal}`));
 
@@ -204,39 +206,46 @@ Deno.serve(async (req) => {
   }
 
   // 6) Envia cada sinal pela webhook-meta (CAPI) e grava o recibo.
+  // Envio espacado + 1 retry em rate limit: 32 envios em rajada batiam
+  // no limite da Meta. Upsert por event_id para a 2a tentativa nao
+  // quebrar na chave unica.
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function sendSignal(s: any): Promise<{ status: string; received: number; error: string | null }> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = await fetch(`${SUPABASE_URL}/functions/v1/webhook-meta`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-webhook-secret': WEBHOOK_SECRET },
+          body: JSON.stringify({
+            event_name: s.event_name, event_id: s.event_id,
+            phone: s.phone_digits, value: s.value, currency: 'BRL',
+          }),
+        });
+        const body = await r.json().catch(() => ({}));
+        if (r.ok && body?.ok) return { status: 'enviado', received: Number(body.events_received || 0), error: null };
+        const errText = JSON.stringify(body).slice(0, 500);
+        if (/rate limit/i.test(errText) && attempt === 0) { await sleep(20000); continue; }
+        return { status: 'erro', received: 0, error: errText };
+      } catch (e) {
+        return { status: 'erro', received: 0, error: String((e as Error)?.message || e).slice(0, 500) };
+      }
+    }
+    return { status: 'erro', received: 0, error: 'tentativas esgotadas' };
+  }
+
   const results: any[] = [];
   for (const s of signals) {
-    let status = 'erro';
-    let received = 0;
-    let error: string | null = null;
-    try {
-      const r = await fetch(`${SUPABASE_URL}/functions/v1/webhook-meta`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-webhook-secret': WEBHOOK_SECRET },
-        body: JSON.stringify({
-          event_name: s.event_name, event_id: s.event_id,
-          phone: s.phone_digits, value: s.value, currency: 'BRL',
-        }),
-      });
-      const body = await r.json().catch(() => ({}));
-      if (r.ok && body?.ok) {
-        status = 'enviado';
-        received = Number(body.events_received || 0);
-      } else {
-        error = JSON.stringify(body).slice(0, 500);
-      }
-    } catch (e) {
-      error = String((e as Error)?.message || e).slice(0, 500);
-    }
+    const { status, received, error } = await sendSignal(s);
+    await sleep(800);
 
-    const { error: insErr } = await admin.from('meta_messaging_signals').insert({
+    const { error: insErr } = await admin.from('meta_messaging_signals').upsert({
       contact_id: s.contact_id, phone_digits: s.phone_digits, signal: s.signal,
       event_name: s.event_name, event_id: s.event_id, order_id: s.order_id,
       value: s.value, status, meta_events_received: received, error,
       sent_at: status === 'enviado' ? new Date().toISOString() : null,
-    });
-    if (insErr) error = `${error || ''} [recibo falhou: ${insErr.message}]`.trim();
-    results.push({ ...s, status, meta_events_received: received, error });
+    }, { onConflict: 'event_id' });
+    const finalError = insErr ? `${error || ''} [recibo falhou: ${insErr.message}]`.trim() : error;
+    results.push({ ...s, status, meta_events_received: received, error: finalError });
   }
 
   return json({ ok: true, dry_run: false, scanned: byContact.size, classified, sent: results.length, signals: results });
