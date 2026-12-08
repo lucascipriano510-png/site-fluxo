@@ -24,11 +24,18 @@
 //
 // A mensagem é registrada no CRM antes do envio e marcada sent/failed
 // depois, igual à rota /api/meta/whatsapp/send.
+//
+// Foto: o corpo aceita também { image_url, caption } — a rota envia a
+// imagem (URL pública) com a legenda. A foto responde à pergunta do
+// cliente, ou complementa uma resposta do agente enviada há até 10 min
+// (ex.: texto + foto do produto). A foto conta no limite diário junto
+// com os textos.
 // =====================================================================
 import { getServerSupabaseConfig, sendJson } from '../../../server/whatsappAdmin.js';
 import {
   WhatsAppCloudError,
   loadConnectedWhatsApp,
+  sendWhatsAppImage,
   sendWhatsAppText,
 } from '../../../server/whatsappCloudApi.js';
 import {
@@ -42,7 +49,9 @@ import {
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const BUSINESS_WAIT_MS = 15 * 60 * 1000;
+const FOLLOW_UP_MS = 10 * 60 * 1000;
 const MAX_TEXT_LEN = 1000;
+const MAX_IMAGE_URL_LEN = 2000;
 
 function brtMinutes(date) {
   // America/Sao_Paulo é UTC-3 o ano todo (sem horário de verão desde 2019).
@@ -123,8 +132,14 @@ export default async function handler(req, res) {
   if (!UUID_RE.test(requestId)) return sendJson(res, 400, { error: 'request_id (UUID) é obrigatório.' });
   const phone = normalizedPhone(body.phone);
   if (!phone) return sendJson(res, 400, { error: 'Telefone inválido.' });
+  const imageUrl = String(body.image_url || '').trim();
+  const caption = safeText(body.caption || '', MAX_TEXT_LEN).trim();
   const text = safeText(body.text || '', MAX_TEXT_LEN).trim();
-  if (!text || text.length > MAX_TEXT_LEN) {
+  if (imageUrl) {
+    if (!/^https?:\/\/\S+$/.test(imageUrl) || imageUrl.length > MAX_IMAGE_URL_LEN) {
+      return sendJson(res, 400, { error: 'image_url inválida (precisa ser uma URL http(s) pública).' });
+    }
+  } else if (!text || text.length > MAX_TEXT_LEN) {
     return sendJson(res, 400, { error: `Texto obrigatório, até ${MAX_TEXT_LEN} caracteres.` });
   }
 
@@ -143,13 +158,30 @@ export default async function handler(req, res) {
         limit: 1,
       },
     });
+    const { data: lastInboundRows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
+      params: {
+        select: 'message_at',
+        contact_id: `eq.${contact.id}`,
+        direction: 'eq.inbound',
+        order: 'message_at.desc',
+        limit: 1,
+      },
+    });
     const last = lastRows?.[0];
-    if (!last || last.direction !== 'inbound') {
-      return sendJson(res, 409, { error: 'A última mensagem não é do cliente; nada a responder.' });
-    }
-    const lastAt = Date.parse(last.message_at);
-    if (!Number.isFinite(lastAt) || Date.now() - lastAt > WINDOW_MS) {
+    const lastInboundAt = Date.parse(lastInboundRows?.[0]?.message_at || '');
+    if (!Number.isFinite(lastInboundAt) || Date.now() - lastInboundAt > WINDOW_MS) {
       return sendJson(res, 409, { error: 'A janela de atendimento de 24 horas está fechada. Use um template aprovado pela Meta.' });
+    }
+    if (imageUrl) {
+      // Foto: responde à pergunta do cliente, ou complementa uma resposta
+      // do agente enviada há poucos minutos (ex.: texto + foto do produto).
+      const lastAt = Date.parse(last?.message_at || '');
+      const lastIsFollowUp = last?.direction === 'outbound' && Number.isFinite(lastAt) && Date.now() - lastAt <= FOLLOW_UP_MS;
+      if (!last || (last.direction !== 'inbound' && !lastIsFollowUp)) {
+        return sendJson(res, 409, { error: 'A última mensagem não é do cliente; nada a responder.' });
+      }
+    } else if (!last || last.direction !== 'inbound') {
+      return sendJson(res, 409, { error: 'A última mensagem não é do cliente; nada a responder.' });
     }
 
     // Trava 3: envio pendente recente para este contato.
@@ -159,7 +191,6 @@ export default async function handler(req, res) {
         select: 'id,delivery_status,message_at',
         contact_id: `eq.${contact.id}`,
         direction: 'eq.outbound',
-        message_type: 'eq.text',
         delivery_status: 'in.(pending,unknown)',
         message_at: `gte.${cutoff}`,
         order: 'message_at.desc',
@@ -170,8 +201,9 @@ export default async function handler(req, res) {
       return sendJson(res, 409, { error: 'Há um envio recente sem confirmação para este contato. Aguarde alguns minutos.' });
     }
 
-    // Trava 4: limite de envios por contato no dia (agente + humano). Se a
-    // loja já está falando com o cliente, o agente não empilha mensagem.
+    // Trava 4: limite de envios por contato no dia (agente + humano, texto
+    // ou foto). Se a loja já está falando com o cliente, o agente não
+    // empilha mensagem.
     const dayStart = new Date();
     dayStart.setHours(0, 0, 0, 0);
     const { data: todayRows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
@@ -179,7 +211,6 @@ export default async function handler(req, res) {
         select: 'id',
         contact_id: `eq.${contact.id}`,
         direction: 'eq.outbound',
-        message_type: 'eq.text',
         message_at: `gte.${dayStart.toISOString()}`,
         limit: 100,
       },
@@ -201,8 +232,8 @@ export default async function handler(req, res) {
         contact_id: contact.id,
         idempotency_key: requestId,
         direction: 'outbound',
-        message_type: 'text',
-        content: text,
+        message_type: imageUrl ? 'image' : 'text',
+        content: imageUrl ? (caption || '[foto do produto]') : text,
         message_at: new Date().toISOString(),
         phone_number_id: connection.phoneNumberId,
         delivery_status: 'pending',
@@ -213,7 +244,9 @@ export default async function handler(req, res) {
     if (!message?.id) throw new Error('Não foi possível registrar a mensagem antes do envio.');
 
     try {
-      const result = await sendWhatsAppText(connection, { to: phone, text });
+      const result = imageUrl
+        ? await sendWhatsAppImage(connection, { to: phone, imageUrl, caption })
+        : await sendWhatsAppText(connection, { to: phone, text });
       const wamid = metaMessageId(result);
       if (!wamid) {
         await updateMessage(baseUrl, serviceRoleKey, requestId, {
