@@ -21,7 +21,7 @@
 //   4. (Sem limite diário: a Vitoria pediu para tirar a trava em
 //      2026-12-08, porque ela travava o envio das fotos dos produtos.
 //      As outras travas — janela 24h, última inbound, 1 pendente,
-//      máx. 8 por acionamento — continuam valendo, e a Muse monitora
+//      máx. 50 por acionamento — continuam valendo, e a Muse monitora
 //      os envios e intervém se o agente fizer rolo.)
 //   5. Texto curto (máx. 1000 caracteres) e só texto.
 //   6. Idempotência por request_id (UUID): repetir a chamada não duplica.
@@ -75,7 +75,7 @@ async function handlePending(res) {
     const since = new Date(Date.now() - WINDOW_MS).toISOString();
     const { data } = await crmStoreRequest(url, serviceRoleKey, 'whatsapp_crm_messages', {
       params: {
-        select: 'contact_id,direction,message_at',
+        select: 'contact_id,direction,message_at,sender',
         message_at: `gte.${since}`,
         order: 'message_at.desc',
         limit: 500,
@@ -84,8 +84,15 @@ async function handlePending(res) {
     const now = new Date();
     const overnight = isOvernight(now);
     const latestByContact = new Map();
+    // Quem enviou a última mensagem de saída de cada conversa (o agente
+    // marca sender='agent'; a humana não). Se o agente já estava
+    // atendendo a conversa, ele continua sem esperar os 15 min.
+    const lastOutboundSenderByContact = new Map();
     for (const row of data || []) {
       if (!latestByContact.has(row.contact_id)) latestByContact.set(row.contact_id, row);
+      if (row.direction === 'outbound' && !lastOutboundSenderByContact.has(row.contact_id)) {
+        lastOutboundSenderByContact.set(row.contact_id, row.sender || null);
+      }
     }
     // Telefones dos contatos com última mensagem inbound, para o número
     // de teste da Vitoria não esperar os 15 min (uma única query).
@@ -112,7 +119,11 @@ async function handlePending(res) {
       const ageMs = now.getTime() - at;
       if (ageMs < 0 || ageMs > WINDOW_MS) continue;
       const isTest = TEST_PHONES.has(phoneByContact.get(row.contact_id));
-      const due = overnight || ageMs >= BUSINESS_WAIT_MS || isTest;
+      // Se o agente já começou a atender essa conversa (a última saída
+      // foi dele), ele continua na hora, sem esperar 15 min — a espera
+      // só existe para dar chance à humana de atender primeiro.
+      const agentOwned = lastOutboundSenderByContact.get(row.contact_id) === 'agent';
+      const due = overnight || ageMs >= BUSINESS_WAIT_MS || isTest || agentOwned;
       if (!due) continue;
       count += 1;
       oldestWaitMin = Math.max(oldestWaitMin, Math.floor(ageMs / 60000));
