@@ -18,7 +18,9 @@
 //      Se a loja (ou o agente) já respondeu e o cliente não voltou, não
 //      manda outra — sem interromper conversa humana em andamento.
 //   3. Um envio pendente por contato (igual à rota de envio do painel).
-//   4. Limite de 5 mensagens do agente por contato por dia.
+//   4. Limite de envios DO AGENTE por contato por dia (5 de dia, 15 à
+//      noite, quando não há ninguém na loja). Os envios da humana não
+//      consomem o limite do agente.
 //   5. Texto curto (máx. 1000 caracteres) e só texto.
 //   6. Idempotência por request_id (UUID): repetir a chamada não duplica.
 //
@@ -50,6 +52,8 @@ import {
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const BUSINESS_WAIT_MS = 15 * 60 * 1000;
 const FOLLOW_UP_MS = 10 * 60 * 1000;
+const MAX_AGENT_PER_DAY = 5;
+const MAX_AGENT_PER_DAY_OVERNIGHT = 15;
 const MAX_TEXT_LEN = 1000;
 const MAX_IMAGE_URL_LEN = 2000;
 
@@ -101,7 +105,6 @@ async function handlePending(res) {
     return sendJson(res, 500, { pending: false, error: 'Não foi possível verificar conversas pendentes.' });
   }
 }
-const MAX_AGENT_PER_DAY = 5;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function agentSecret() {
@@ -201,9 +204,12 @@ export default async function handler(req, res) {
       return sendJson(res, 409, { error: 'Há um envio recente sem confirmação para este contato. Aguarde alguns minutos.' });
     }
 
-    // Trava 4: limite de envios por contato no dia (agente + humano, texto
-    // ou foto). Se a loja já está falando com o cliente, o agente não
-    // empilha mensagem.
+    // Trava 4: limite de envios DO AGENTE por contato no dia. Os envios
+    // da humana não consomem o limite do agente — senão, numa conversa
+    // que a equipe já atendeu bastante, o agente não consegue assumir.
+    // De dia: máx. 5 envios do agente. À noite (21:30–08:00), quando não
+    // há ninguém na loja, o limite sobe para 15, para o agente conseguir
+    // fechar a venda sozinho. As outras travas continuam valendo.
     const dayStart = new Date();
     dayStart.setHours(0, 0, 0, 0);
     const { data: todayRows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
@@ -211,12 +217,15 @@ export default async function handler(req, res) {
         select: 'id',
         contact_id: `eq.${contact.id}`,
         direction: 'eq.outbound',
+        sender: 'eq.agent',
         message_at: `gte.${dayStart.toISOString()}`,
         limit: 100,
       },
     });
-    if ((todayRows || []).length >= MAX_AGENT_PER_DAY) {
-      return sendJson(res, 409, { error: 'Limite diário de envios para este contato atingido.' });
+    const overnightNow = isOvernight(new Date());
+    const agentLimit = overnightNow ? MAX_AGENT_PER_DAY_OVERNIGHT : MAX_AGENT_PER_DAY;
+    if ((todayRows || []).length >= agentLimit) {
+      return sendJson(res, 409, { error: 'Limite diário de envios do agente para este contato atingido.' });
     }
 
     // Idempotência: mesma request_id não envia duas vezes.
@@ -232,6 +241,7 @@ export default async function handler(req, res) {
         contact_id: contact.id,
         idempotency_key: requestId,
         direction: 'outbound',
+        sender: 'agent',
         message_type: imageUrl ? 'image' : 'text',
         content: imageUrl ? (caption || '[foto do produto]') : text,
         message_at: new Date().toISOString(),
