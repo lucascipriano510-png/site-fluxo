@@ -228,22 +228,27 @@ export default async function handler(req, res) {
     // De dia: máx. 15 envios do agente (para caber as fotos de todas as opções). À noite (21:30–08:00), quando não
     // há ninguém na loja, o limite sobe para 20, para o agente conseguir
     // fechar a venda sozinho. As outras travas continuam valendo.
-    const dayStart = new Date();
-    dayStart.setHours(0, 0, 0, 0);
-    const { data: todayRows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
-      params: {
-        select: 'id',
-        contact_id: `eq.${contact.id}`,
-        direction: 'eq.outbound',
-        sender: 'eq.agent',
-        message_at: `gte.${dayStart.toISOString()}`,
-        limit: 100,
-      },
-    });
-    const overnightNow = isOvernight(new Date());
-    const agentLimit = overnightNow ? MAX_AGENT_PER_DAY_OVERNIGHT : MAX_AGENT_PER_DAY;
-    if ((todayRows || []).length >= agentLimit) {
-      return sendJson(res, 409, { error: 'Limite diário de envios do agente para este contato atingido.' });
+    // Números de teste (Vitoria e Lucas) são isentos do limite diário:
+    // eles testam o agente e o limite só travaria os testes. O limite
+    // continua valendo para clientes reais. As outras travas valem para todos.
+    if (!TEST_PHONES.has(phone)) {
+      const dayStart = new Date();
+      dayStart.setHours(0, 0, 0, 0);
+      const { data: todayRows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
+        params: {
+          select: 'id',
+          contact_id: `eq.${contact.id}`,
+          direction: 'eq.outbound',
+          sender: 'eq.agent',
+          message_at: `gte.${dayStart.toISOString()}`,
+          limit: 100,
+        },
+      });
+      const overnightNow = isOvernight(new Date());
+      const agentLimit = overnightNow ? MAX_AGENT_PER_DAY_OVERNIGHT : MAX_AGENT_PER_DAY;
+      if ((todayRows || []).length >= agentLimit) {
+        return sendJson(res, 409, { error: 'Limite diário de envios do agente para este contato atingido.' });
+      }
     }
 
     // Idempotência: mesma request_id não envia duas vezes.
