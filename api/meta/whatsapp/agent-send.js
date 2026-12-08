@@ -54,6 +54,7 @@ const BUSINESS_WAIT_MS = 15 * 60 * 1000;
 const FOLLOW_UP_MS = 10 * 60 * 1000;
 const MAX_AGENT_PER_DAY = 5;
 const MAX_AGENT_PER_DAY_OVERNIGHT = 15;
+const TEST_PHONE = '5534998827471'; // Número da Vitoria: ela testa o agente por ele; responde na hora, sem esperar 15 min.
 const MAX_TEXT_LEN = 1000;
 const MAX_IMAGE_URL_LEN = 2000;
 
@@ -86,6 +87,22 @@ async function handlePending(res) {
     for (const row of data || []) {
       if (!latestByContact.has(row.contact_id)) latestByContact.set(row.contact_id, row);
     }
+    // Telefones dos contatos com última mensagem inbound, para o número
+    // de teste da Vitoria não esperar os 15 min (uma única query).
+    const inboundIds = [...latestByContact.values()]
+      .filter((row) => row.direction === 'inbound')
+      .map((row) => row.contact_id);
+    const phoneByContact = new Map();
+    if (inboundIds.length > 0) {
+      const { data: contacts } = await crmStoreRequest(url, serviceRoleKey, 'whatsapp_crm_contacts', {
+        params: {
+          select: 'id,phone_digits',
+          id: `in.(${inboundIds.join(',')})`,
+          limit: 100,
+        },
+      });
+      for (const c of contacts || []) phoneByContact.set(c.id, c.phone_digits);
+    }
     let count = 0;
     let oldestWaitMin = 0;
     for (const row of latestByContact.values()) {
@@ -94,7 +111,8 @@ async function handlePending(res) {
       if (!Number.isFinite(at)) continue;
       const ageMs = now.getTime() - at;
       if (ageMs < 0 || ageMs > WINDOW_MS) continue;
-      const due = overnight || ageMs >= BUSINESS_WAIT_MS;
+      const isTest = phoneByContact.get(row.contact_id) === TEST_PHONE;
+      const due = overnight || ageMs >= BUSINESS_WAIT_MS || isTest;
       if (!due) continue;
       count += 1;
       oldestWaitMin = Math.max(oldestWaitMin, Math.floor(ageMs / 60000));
