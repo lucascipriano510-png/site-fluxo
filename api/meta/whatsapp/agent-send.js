@@ -17,6 +17,11 @@
 //   2. Só responde se a ÚLTIMA mensagem da conversa for do cliente.
 //      Se a loja (ou o agente) já respondeu e o cliente não voltou, não
 //      manda outra — sem interromper conversa humana em andamento.
+//      Trava de reação (2026-12-09): se a última mensagem do cliente
+//      for só reação (risada, só emoji, "ok", "valeu"), não é pendente
+//      — o agente nem é acordado, então nenhum worker consegue
+//      reengajar um fio já encerrado. Pergunta de verdade continua
+//      pendente normalmente.
 //   3. Um envio pendente por contato (igual à rota de envio do painel).
 //   4. (Sem limite diário: a Vitoria pediu para tirar a trava em
 //      2026-12-08, porque ela travava o envio das fotos dos produtos.
@@ -68,6 +73,29 @@ function isOvernight(date) {
   return mins >= 21 * 60 + 30 || mins < 8 * 60;
 }
 
+function isReactionOnly(text) {
+  // Trava de reação (2026-12-09, pedido da Vitoria): mensagem que é só
+  // reação (risada, só emoji, "ok", "valeu") não precisa de resposta —
+  // responder seria reengajar um fio já encerrado (risco de loop de
+  // boa-noite). Mensagem sem texto (áudio, foto, vídeo) NÃO é reação:
+  // o agente precisa avisar que não conseguiu ouvir/ver e pedir por
+  // escrito. "Boa noite"/"tchau" NÃO entram aqui (podem ser saudação);
+  // esse caso continua no prompt do worker.
+  if (text == null) return false;
+  const t = String(text).trim().toLowerCase();
+  if (!t) return false;
+  const withoutEmoji = t.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '');
+  const stripped = withoutEmoji.replace(/[\s.,!?:;'"()\-_]+/g, '');
+  if (!stripped) return true;
+  // Só símbolo/emoji (sem letra nem número): reação.
+  if (!/[a-z0-9à-ú]/i.test(stripped)) return true;
+  // Risadas: kkk, haha, hehe, rs, rsrs.
+  if (/^(k{2,}|ha(ha)*|he(he)*|rs(rs)*|h{2,})$/.test(stripped)) return true;
+  // Agradecimento/confirmação curta (a mensagem inteira).
+  if (['ok', 'okay', 'beleza', 'blz', 'valeu', 'vlw', 'certo', 'entendi', 'obrigado', 'obrigada', 'brigado', 'brigada', 'show', 'top', 'joia'].includes(stripped)) return true;
+  return false;
+}
+
 async function handlePending(res) {
   try {
     const { url, serviceRoleKey } = getServerSupabaseConfig();
@@ -75,7 +103,7 @@ async function handlePending(res) {
     const since = new Date(Date.now() - WINDOW_MS).toISOString();
     const { data } = await crmStoreRequest(url, serviceRoleKey, 'whatsapp_crm_messages', {
       params: {
-        select: 'contact_id,direction,message_at,sender',
+        select: 'contact_id,direction,message_at,sender,content',
         message_at: `gte.${since}`,
         order: 'message_at.desc',
         limit: 500,
@@ -114,6 +142,8 @@ async function handlePending(res) {
     let oldestWaitMin = 0;
     for (const row of latestByContact.values()) {
       if (row.direction !== 'inbound') continue;
+      // Trava de reação: só risada/emoji/"ok" não acorda o agente.
+      if (isReactionOnly(row.content)) continue;
       const at = Date.parse(row.message_at);
       if (!Number.isFinite(at)) continue;
       const ageMs = now.getTime() - at;
