@@ -175,10 +175,17 @@ export async function uploadImage(file) {
   const fileName = `${Date.now()}-${Math.random().toString(36).substring(2, 15)}.${fileExt}`;
   const filePath = `uploads/${fileName}`;
 
-  // Faz o upload para o bucket 'product-images'
+  // Faz o upload para o bucket 'product-images'.
+  // cacheControl 1 ano: sem ele o Supabase serve o original com
+  // `Cache-Control: private, no-cache` e o CDN não guarda nada — o wsrv.nl
+  // precisa baixar o original inteiro (~2MB) do origin a cada cache miss,
+  // o que deixa cada foto do catálogo lenta (~1,5–3,6s medido em 10/dez/2026).
+  // Com cache público, o original fica no CDN e o wsrv busca rápido.
+  // Só vale para uploads NOVOS; as fotos já existentes mantêm o header antigo
+  // (ver site-carregamento-2026-12-10.md para o passo de atualizar as antigas).
   const { data, error } = await supabase.storage
     .from('product-images')
-    .upload(filePath, file);
+    .upload(filePath, file, { cacheControl: '31536000', contentType: file.type || undefined });
 
   if (error) {
     console.error('[storage] upload falhou:', error.message);

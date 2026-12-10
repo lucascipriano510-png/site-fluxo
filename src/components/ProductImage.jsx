@@ -33,22 +33,27 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
 
   // fullRes: serve a imagem ORIGINAL (sem wsrv/WebP) — teste de nitidez máxima no desktop.
   // fixedWidth: 1 imagem em alta via wsrv (sem srcset). Sem nenhum: modo responsivo.
-  const srcSet = (fullRes || fixedWidth) ? undefined : buildSrcSet(src, [320, 480, 640, 900, 1200, 1600], 88);
+  // srcset da grade: até 900w, q80 — a grade nunca exibe acima de ~640px CSS, então
+  // 900w já cobre 2x DPR; 1200/1600 só existiam no srcset e nunca eram usados aqui
+  // (a página do produto usa fullRes/zoom próprio). Menos variantes = menos
+  // requests distintos pro wsrv e melhor aproveitamento do cache dele.
+  const srcSet = (fullRes || fixedWidth) ? undefined : buildSrcSet(src, [320, 480, 640, 900], 80);
 
   return (
     <div ref={wrapperRef} className="absolute inset-0">
-      {/* LQIP blur-up: preview minúsculo (~32px, <1KB) do PRÓPRIO produto aparece
-          quase instantâneo no lugar do "quadrado vazio carregando". A imagem nítida
-          entra por cima e o preview some -> o cliente nunca encara espaço vazio
-          esperando (efeito Netshoes). Só carrega perto do viewport (gated por inView). */}
+      {/* Placeholder SEM rede: antes era um preview de 32px via wsrv.nl (LQIP blur-up).
+          Medido em 10/dez/2026: o preview de 32px (~300 bytes) custava os mesmos ~1,5s
+          de latência do wsrv que a foto inteira — o wsrv busca o original de ~2MB no
+          Supabase (sem cache) a cada request. Ou seja, cada card fazia DOIS requests
+          lentos ao wsrv (preview + foto). O gradiente abaixo cumpre o mesmo papel
+          visual (nunca encara quadrado vazio esperando) com ZERO request — a foto
+          nítida entra por cima e o placeholder some. */}
       {(priority || inView) && !loaded && src && (
         <div
           aria-hidden="true"
           style={{
             position: 'absolute', inset: 0, zIndex: 1,
-            backgroundImage: `url("${optimizeImage(src, 32, 35)}")`,
-            backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat',
-            filter: 'blur(10px)', transform: 'scale(1.04)',
+            background: 'radial-gradient(120% 100% at 50% 40%, #27272a 0%, #18181b 70%)',
           }}
         />
       )}
@@ -58,7 +63,7 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
           // elemento (re)entra no DOM (cache de memória, remontagem), destrava
           // sem depender do evento — imagem pronta nunca fica invisível.
           ref={(el) => { if (el && el.complete && el.naturalWidth > 0) setLoaded(true); }}
-          src={fullRes ? src : optimizeImage(src, fixedWidth || 1000, fixedWidth ? 95 : 86)}
+          src={fullRes ? src : optimizeImage(src, fixedWidth || 800, fixedWidth ? 85 : 80)}
           srcSet={srcSet}
           sizes={(fullRes || fixedWidth) ? undefined : (sizesProp || "(min-width: 1280px) 22vw, (min-width: 1024px) 30vw, 50vw")}
           alt={alt}
