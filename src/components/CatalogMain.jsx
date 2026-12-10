@@ -500,7 +500,7 @@ const CatalogMain = ({
                           {/* Borda platina */}
                           <div className="relative p-[1.5px] rounded-t-[12px] rounded-b-[28px] bg-gradient-to-b from-white/26 via-white/10 to-white/5">
                             <div className="rounded-t-[10.5px] rounded-b-[26.5px] overflow-hidden bg-zinc-950 shadow-[0_22px_32px_-18px_rgba(0,0,0,0.96),0_34px_48px_-28px_rgba(232,234,236,0.16)]">
-                              <div className="aspect-[4/5] relative">
+                              <div className="aspect-[4/5] relative" onClick={() => handleProductClick(product)} style={{ cursor: 'pointer' }}>
                                 <AutoScrollGallery auto startDelay={2000} count={imgs.length}>
                                   {imgs.map((imgSrc, i) => (
                                     <div key={i} style={{ scrollSnapAlign: 'start', scrollSnapStop: 'always', flexShrink: 0, width: '100%', height: '100%', position: 'relative' }}>
@@ -513,7 +513,7 @@ const CatalogMain = ({
                                 {/* Gradient inferior */}
                                 <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-zinc-950 via-zinc-950/55 to-transparent pointer-events-none" />
                                 {/* Conteúdo sobre a imagem */}
-                                <div className="absolute inset-x-0 bottom-0 p-5 z-10" onClick={() => handleProductClick(product)} style={{ cursor: 'pointer' }}>
+                                <div className="absolute inset-x-0 bottom-0 p-5 z-10">
                                   <div className="flex items-center gap-2 mb-2.5">
                                     <span className="text-[8px] font-black uppercase tracking-[0.35em] text-white/55">Em destaque</span>
                                     <span className="h-px flex-1 bg-white/15" />
@@ -651,7 +651,6 @@ const CatalogMain = ({
              {(() => {
              const cards = gridProducts.map((product, idx) => {
                const isOutOfStock = !product.is_kit && product.stock <= 0;
-               const hasMultipleImages = [product.image, ...(Array.isArray(product.gallery) ? product.gallery : [])].filter(Boolean).length > 1;
                 // GRADE VIVA (só touch): ao filtrar/buscar, card que PERMANECE
                 // desliza pra nova posição (FLIP, layout='position'), card que
                 // SAI desvanece (exit via AnimatePresence) e card NOVO entra em
@@ -699,11 +698,14 @@ const CatalogMain = ({
                     )}
                     {!isOutOfStock && (product.sales || 0) >= 10 && <div className="absolute top-2 right-2 z-10 bg-gradient-to-r from-red-600 to-red-500 text-white text-[8px] font-black uppercase px-2 py-1 rounded-md shadow-[0_0_10px_rgba(239,68,68,0.5)] flex items-center gap-1" data-testid={`badge-best-seller-${product.id}`}><Flame size={9}/> Top</div>}
 
+                       {/* Foto abre o produto (toque/clique) — vale p/ 1 ou varias fotos:
+                           a galeria so troca foto no hover/descanso do dedo; o tap seco nao
+                           dispara a troca, entao o clique abre o produto sem conflito. */}
                        <div
                          className="aspect-[4/5] relative overflow-hidden"
                          data-vt-card={product.id}
-                         onClick={!hasMultipleImages ? () => !isOutOfStock && handleProductClick(product) : undefined}
-                         style={!hasMultipleImages && !isOutOfStock ? { cursor: 'pointer' } : undefined}
+                         onClick={() => !isOutOfStock && handleProductClick(product)}
+                         style={!isOutOfStock ? { cursor: 'pointer' } : undefined}
                        >
                          {/* "Na sua mira" — peça que ESTE visitante abriu em 2+ sessões
                              (motor de intenção); desconto tem prioridade no canto */}
