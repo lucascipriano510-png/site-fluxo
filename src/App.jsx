@@ -1650,6 +1650,13 @@ function App() {
     if (sortMode === 'novidades') {
       return [...filteredProducts].sort((a, b) => getProductRecencyTimestamp(b) - getProductRecencyTimestamp(a));
     }
+    // Ordenação por preço (menor→maior / maior→menor): usa o preço EFETIVO
+    // (oferta > promo > cheio), o mesmo que o card mostra e o filtro de faixa usa.
+    if (sortMode === 'menor_preco' || sortMode === 'maior_preco') {
+      const eff = (p) => (isOfferLive(p) ? offerPrice(p) : ((p.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p.price || 0)));
+      const dir = sortMode === 'menor_preco' ? 1 : -1;
+      return [...filteredProducts].sort((a, b) => dir * (eff(a) - eff(b)));
+    }
     // Com busca ativa: ordena por RELEVÂNCIA (nome exato > começa com > contém...).
     if (searchActive) {
       return [...filteredProducts]

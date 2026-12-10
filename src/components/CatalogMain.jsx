@@ -165,6 +165,16 @@ const CatalogMain = ({
             const hasKits = (products || []).some(p => p.is_kit);
             const kitCover = hasKits ? ((products || []).find(p => p.is_kit && p.is_active !== false && p.image)?.image) : null;
             const realCats = categories.filter(c => c !== 'TODOS');
+            // Fallback de foto do tile: categoria sem imagem configurada em
+            // config.category_images (ex.: BAG/BOLSA, CINTO) usava só a letra
+            // inicial. Agora usa a foto da primeira peça da categoria (prefere
+            // com estoque) — o tile nunca mais fica só com a letra.
+            const fallbackCatProduct = {};
+            (products || []).forEach(p => {
+              if (!p || p.is_active === false || !p.image || !p.category) return;
+              const cur = fallbackCatProduct[p.category];
+              if (!cur || ((cur.stock || 0) <= 0 && (p.stock || 0) > 0)) fallbackCatProduct[p.category] = p;
+            });
 
             const renderKitsTile = (copy) => (
               <button
@@ -198,8 +208,8 @@ const CatalogMain = ({
             const renderCatTile = (cat, copy) => {
               const isActive = selectedCategory === cat;
               const catImgData = getCatImgData((config.category_images || {})[cat]);
-              const imgUrl = catImgData.url;
-              const imgPos = catImgData.pos;
+              const imgUrl = catImgData.url || (fallbackCatProduct[cat] || {}).image || null;
+              const imgPos = catImgData.url ? catImgData.pos : '50% 50%';
               return (
                 <motion.button
                   key={`${cat}-${copy}`}
@@ -606,6 +616,8 @@ const CatalogMain = ({
               >
                 <option value="relevancia">Ordenar: Padrão da loja</option>
                 <option value="novidades">Novidades</option>
+                <option value="menor_preco">Menor preço</option>
+                <option value="maior_preco">Maior preço</option>
               </select>}
             </div>
           </div>

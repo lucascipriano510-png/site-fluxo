@@ -1,5 +1,5 @@
 import PixIcon from './PixIcon';
-import { Award, Instagram, Lock, MapPin, ShieldCheck } from 'lucide-react';
+import { Award, Globe, Instagram, Lock, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { optimizeImage } from '../lib/images';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
@@ -32,9 +32,22 @@ const StoreFooter = ({
             <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-[0.2em] px-4">
               Streetwear e grife masculina. Peça escolhida a dedo.
             </p>
-            <div className="flex items-center gap-2 text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400">
-              <MapPin size={11} className="text-flux-deep" />
-              <span>Loja física em {config.location || 'Uberaba, MG'} · Entrega no mesmo dia</span>
+            {/* Endereço, telefone e site — dados reais da loja (não inventar
+                e-mail/CNPJ: não constam no repo nem no site_config). */}
+            <div className="flex flex-col items-center gap-2 text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400">
+              <span className="flex items-center gap-2">
+                <MapPin size={11} className="text-flux-deep" />
+                <span>Orlando Rodrigues da Cunha, 2396 — Abadia, Uberaba/MG</span>
+              </span>
+              <a href={`https://wa.me/${(config.whatsapp || '5534984148067').replace(/\D/g,'')}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 hover:text-white transition-colors">
+                <Phone size={11} className="text-flux-deep" />
+                <span>(34) 98414-8067</span>
+              </a>
+              <a href="https://www.fluxooutlet.com.br" className="flex items-center gap-2 hover:text-white transition-colors">
+                <Globe size={11} className="text-flux-deep" />
+                <span>fluxooutlet.com.br</span>
+              </a>
+              <span>Entrega no mesmo dia em Uberaba</span>
             </div>
           </div>
 

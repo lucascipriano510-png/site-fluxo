@@ -12,6 +12,9 @@
 //  - tolera 1 erro de digitação (fuzzy) em palavras de 4+ letras
 //  - entende intenção: faixa de preço, tamanho, "promo/oferta", "novidade"
 //  - ranqueia por relevância (nome exato > começa com > contém > outro campo)
+//  - termo de TIPO ("tênis", "calça", "camisa") só casa com identidade do
+//    produto (nome/categoria/subcategoria/tipo) — nunca com descrição ou tags,
+//    senão "tênis" traz calça cuja descrição diz "joga um tênis..."
 
 import { isOfferLive, offerPrice } from './offers.js';
 
@@ -90,6 +93,37 @@ export function productHaystack(p) {
   return normalize(parts.filter(Boolean).join(' '));
 }
 
+// Campos de IDENTIDADE do produto: o que ele É (nome/categoria/sub/tipo).
+// A descrição do bot e as tags são associativas ("combina com tênis",
+// "fecha com uma básica") — úteis pra cor/estilo, mas nunca pra decidir o tipo.
+export function productIdentityHaystack(p) {
+  const parts = [p.name, p.sku, p.category, p.subcategory, p.product_type];
+  return normalize(parts.filter(Boolean).join(' '));
+}
+
+// Palavras que nomeiam um TIPO de peça (já sem acento). Se o termo buscado
+// (ou um sinônimo dele) está aqui, o cliente quer produtos DESSE tipo.
+// Gênero/idade ("masculino", "feminino", "infantil") ficam FORA de propósito:
+// nenhum produto tem isso no nome/categoria e a restrição zeraria a busca.
+const TYPE_WORDS = new Set([
+  'tenis', 'sapato', 'sapatos', 'calcado', 'calcados', 'sneaker', 'sneakers',
+  'calca', 'calcas', 'jeans', 'sarja', 'jogger', 'pantalona',
+  'camisa', 'camiseta', 'camisas', 'blusa', 'blusas', 'tshirt', 'tee',
+  'bermuda', 'bermudas', 'short', 'shorts',
+  'bone', 'bones', 'cap', 'chapeu', 'touca',
+  'moletom', 'moletons', 'casaco', 'casacos', 'jaqueta', 'jaquetas', 'blusao', 'agasalho',
+  'conjunto', 'conjuntos', 'kit', 'kits', 'combo', 'combos',
+  'oculos', 'relogio', 'relogios', 'vestido', 'vestidos',
+  'chinelo', 'chinelos', 'cinto', 'cintos', 'bolsa', 'bolsas', 'bag', 'bags',
+  'regata', 'regatas', 'polo', 'polos', 'bota', 'botas', 'sandalia', 'sandalias',
+  'cueca', 'cuecas', 'meia', 'meias',
+]);
+
+function isTypeTerm(term) {
+  for (const v of expandTerm(term)) if (TYPE_WORDS.has(v)) return true;
+  return false;
+}
+
 const OFFER_WORDS = /\b(promo|promocao|promocoes|oferta|ofertas|desconto|descontos|off|barato|baratos|baratinho|liquida|liquidacao|sale|queima)\b/g;
 const NEW_WORDS = /\b(novidade|novidades|novo|nova|novos|novas|lancamento|lancamentos)\b/g;
 const CURRENCY_WORDS = /\b(reais|real|conto|contos|pila|pilas|pratas)\b/g;
@@ -163,9 +197,16 @@ function termMatches(term, haystack, words) {
 export function productMatchesIntent(p, intent, opts = {}) {
   const hay = opts.haystack || productHaystack(p);
   const words = hay.split(' ');
+  // Termo de tipo só vale na identidade: "tênis" não pode casar com a
+  // bot_description de uma calça ("joga um tênis..."). Demais termos usam o
+  // palheiro completo (cor, material, tags e descrição continuam valendo).
+  const idHay = productIdentityHaystack(p);
+  const idWords = idHay.split(' ');
 
   for (const t of intent.terms) {
-    if (!termMatches(t, hay, words)) return false; // AND: todo termo precisa bater
+    if (isTypeTerm(t)) {
+      if (!termMatches(t, idHay, idWords)) return false;
+    } else if (!termMatches(t, hay, words)) return false; // AND: todo termo precisa bater
   }
   if (intent.onlyOffer && !isOfferLive(p)) {
     const promo = Number(p.promotional_price);
@@ -197,7 +238,7 @@ export function scoreProductForSearch(p, intent) {
     else if (name.startsWith(t)) score += 50;
     else if (name.includes(` ${t}`)) score += 35; // início de palavra no nome
     else if (name.includes(t)) score += 20;
-    else if (normalize(p.category).includes(t) || normalize(p.subcategory).includes(t)) score += 12;
+    else if (normalize(p.category).includes(t) || normalize(p.subcategory).includes(t)) score += 25;
     else score += 5; // bateu via sinônimo/fuzzy/outro campo
   }
   score += Math.min(p.sales || 0, 60) * 0.1; // leve empurrão pros mais vendidos
