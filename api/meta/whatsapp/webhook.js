@@ -54,6 +54,24 @@ export function extractInboundMessages(payload) {
         if (typeof content === 'string') content = content.slice(0, 10000);
         else content = null;
 
+        // Mídia (2026-12-10): a Meta entrega a mídia por id
+        // (message.image.id, message.audio.id, ...). Sem guardar o id,
+        // ninguém consegue baixar a mídia depois — era por isso que o
+        // agente dizia que não via a foto nem ouvia o áudio. O id vai
+        // no conteúdo como marcador (sem DDL, sem coluna nova), junto
+        // com a legenda, para o pré-processamento baixar e analisar.
+        // Só leitura da mídia que o cliente já mandou, via Cloud API
+        // oficial; nada aqui muda configuração da Meta nem envia nada.
+        const MEDIA_TYPES = new Set(['image', 'audio', 'video', 'document', 'sticker']);
+        if (MEDIA_TYPES.has(type)) {
+          const mediaId = String(typedContent?.id || '').trim();
+          const mimeType = String(typedContent?.mime_type || '').trim().slice(0, 80);
+          if (mediaId) {
+            const marker = `[mídia ${type} id=${mediaId}${mimeType ? ` mime=${mimeType}` : ''}]`;
+            content = content ? `${marker}\n${content}` : marker;
+          }
+        }
+
         const rawTimestamp = Number(message?.timestamp);
         const messageAt = Number.isFinite(rawTimestamp) && rawTimestamp > 0
           ? new Date(rawTimestamp * 1000).toISOString()

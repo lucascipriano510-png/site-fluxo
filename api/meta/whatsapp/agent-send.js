@@ -43,6 +43,7 @@
 import { getServerSupabaseConfig, sendJson } from '../../../server/whatsappAdmin.js';
 import {
   WhatsAppCloudError,
+  graphRequest,
   loadConnectedWhatsApp,
   sendWhatsAppImage,
   sendWhatsAppText,
@@ -165,6 +166,101 @@ async function handlePending(res) {
   }
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MEDIA_ID_RE = /^[0-9]{1,30}$/;
+const MAX_MEDIA_BYTES = 4 * 1024 * 1024; // Teto do proxy de mídia (resposta da função serverless).
+
+// Mídia (2026-12-10): baixa uma mídia que o cliente já mandou, via Cloud
+// API oficial, como já está configurada. O token da Meta fica no servidor
+// (nunca sai daqui): a rota devolve só os bytes. Autentica com o mesmo
+// segredo compartilhado do envio. Não muda nenhuma configuração da Meta,
+// não envia nada, não enfraquece nenhuma trava — é só leitura da mídia
+// que o cliente mandou, para o agente poder ver a foto / ouvir o áudio
+// em vez de dizer que não viu. Teto de 4 MB (foto de WhatsApp e áudio
+// de voz ficam bem abaixo disso); acima disso, cai no comportamento
+// atual (pedir por escrito) sem quebrar o atendimento.
+async function handleMediaDownload(req, res) {
+  if ((req.headers['x-webhook-secret'] || '') !== agentSecret()) {
+    return sendJson(res, 401, { error: 'Unauthorized.' });
+  }
+  const query = Object.fromEntries(new URL(req.url || '/', 'https://localhost').searchParams.entries());
+  const mediaId = String(query.media || '').trim();
+  if (!MEDIA_ID_RE.test(mediaId)) return sendJson(res, 400, { error: 'media inválido.' });
+  try {
+    const connection = await loadConnectedWhatsApp();
+    const meta = await graphRequest(connection, `/${mediaId}`, { method: 'GET' });
+    const url = String(meta?.url || '');
+    const mimeType = String(meta?.mime_type || 'application/octet-stream').slice(0, 100);
+    const fileSize = Number(meta?.file_size || 0);
+    if (!/^https:\/\//.test(url)) return sendJson(res, 502, { error: 'A Meta não devolveu a URL da mídia.' });
+    if (fileSize > MAX_MEDIA_BYTES) return sendJson(res, 413, { error: 'Mídia maior que o limite do proxy (4 MB).' });
+    const mediaRes = await fetch(url, {
+      headers: { Authorization: `Bearer ${connection.accessToken}` },
+      cache: 'no-store',
+    });
+    if (!mediaRes.ok) return sendJson(res, 502, { error: 'Não foi possível baixar a mídia na Meta.' });
+    const buf = Buffer.from(await mediaRes.arrayBuffer());
+    if (buf.length > MAX_MEDIA_BYTES) return sendJson(res, 413, { error: 'Mídia maior que o limite do proxy (4 MB).' });
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Length', String(buf.length));
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    return res.status(200).send(buf);
+  } catch (error) {
+    console.error('[whatsapp-media] failed', error);
+    return sendJson(res, error?.status || 500, { error: error?.message || 'Não foi possível baixar a mídia.' });
+  }
+}
+
+// Mídia (2026-12-10): grava a análise de uma mídia no conteúdo da
+// mensagem no CRM, para o worker do agente ler junto com a conversa.
+// Só anexa (nunca apaga o conteúdo original), só mensagem inbound de
+// imagem/áudio, só uma vez por mensagem (idempotente: se já tem
+// '[análise:', devolve ok sem duplicar). O texto da análise é o que o
+// pré-processamento apurou (transcrição do áudio ou caminho do arquivo
+// da foto); nunca inventa o que está na mídia — se a análise não for
+// confiável, o pré-processamento não grava nada e cai no comportamento
+// atual. Não expõe dado de um cliente para outro: a análise fica só na
+// mensagem daquele contato.
+async function handleMediaAnalysis(res, body) {
+  const metaMessageId = String(body.meta_message_id || '').trim();
+  const analysis = String(body.analysis || '').trim();
+  if (!metaMessageId.startsWith('wamid.') || metaMessageId.length > 255) {
+    return sendJson(res, 400, { error: 'meta_message_id inválido.' });
+  }
+  if (!analysis || analysis.length > 1500) {
+    return sendJson(res, 400, { error: 'analysis obrigatório, até 1500 caracteres.' });
+  }
+  const { url, serviceRoleKey } = getServerSupabaseConfig();
+  if (!url || !serviceRoleKey) return sendJson(res, 503, { error: 'Agent send is not configured on the server.' });
+  const baseUrl = url.replace(/\/$/, '');
+  try {
+    const { data: rows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
+      params: {
+        select: 'id,content,message_type,direction',
+        meta_message_id: `eq.${metaMessageId}`,
+        limit: 1,
+      },
+    });
+    const row = rows?.[0];
+    if (!row) return sendJson(res, 404, { error: 'Mensagem não encontrada no CRM.' });
+    if (row.direction !== 'inbound' || !['image', 'audio'].includes(row.message_type)) {
+      return sendJson(res, 409, { error: 'Só mensagem inbound de imagem/áudio recebe análise.' });
+    }
+    const current = String(row.content || '');
+    if (current.includes('[análise:')) return sendJson(res, 200, { ok: true, duplicate: true });
+    const next = `${current}\n[análise: ${analysis}]`.slice(0, 10000);
+    const { data: updated } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
+      method: 'PATCH',
+      params: { meta_message_id: `eq.${metaMessageId}`, select: 'id,meta_message_id' },
+      body: { content: next },
+      prefer: 'return=representation',
+    });
+    if (!updated?.[0]) return sendJson(res, 500, { error: 'Não foi possível gravar a análise.' });
+    return sendJson(res, 200, { ok: true });
+  } catch (error) {
+    console.error('[whatsapp-media-analysis] failed', error);
+    return sendJson(res, error?.status || 500, { error: error?.message || 'Não foi possível gravar a análise.' });
+  }
+}
 
 function agentSecret() {
   // Mesmo segredo da webhook-meta. Ele já circula no código do site
@@ -180,7 +276,12 @@ function metaMessageId(payload) {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
-  if (req.method === 'GET') return handlePending(res);
+  if (req.method === 'GET') {
+    // Mídia: ?media=<id> baixa a mídia que o cliente mandou (proxy).
+    const query = Object.fromEntries(new URL(req.url || '/', 'https://localhost').searchParams.entries());
+    if (query.media) return handleMediaDownload(req, res);
+    return handlePending(res);
+  }
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
   if ((req.headers['x-webhook-secret'] || '') !== agentSecret()) {
     return sendJson(res, 401, { error: 'Unauthorized.' });
@@ -190,6 +291,8 @@ export default async function handler(req, res) {
   if (!url || !serviceRoleKey) return sendJson(res, 503, { error: 'Agent send is not configured on the server.' });
 
   const body = req.body || {};
+  // Mídia: grava a análise (transcrição / caminho da foto) no CRM.
+  if (body.action === 'media-analysis') return handleMediaAnalysis(res, body);
   const requestId = String(body.request_id || '').trim();
   if (!UUID_RE.test(requestId)) return sendJson(res, 400, { error: 'request_id (UUID) é obrigatório.' });
   const phone = normalizedPhone(body.phone);
