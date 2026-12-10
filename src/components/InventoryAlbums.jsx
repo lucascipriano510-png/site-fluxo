@@ -190,10 +190,23 @@ function ProductCard({ product, onEdit, onDelete, selectedSize }) {
   );
 }
 
+// Álbum (categoria/tamanho) persistido na sessão: ao postar/editar uma peça o
+// form desmonta este componente e, sem isto, ele voltava aos álbuns gerais.
+// sessionStorage sobrevive à remontagem, à troca de aba do admin e ao reload
+// na mesma aba — sem vazar para a vitrine nem para outras sessões.
+const ALBUM_STORAGE_KEY = "fluxo:inv-album";
+const readSavedAlbum = () => {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(ALBUM_STORAGE_KEY) || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch { return {}; }
+};
+
 export default function InventoryAlbums({ products = [], onEdit, onDelete, searchTerm = "" }) {
-  const [selectedCategory, setSelectedCategory] = useState(null);
-  const [selectedSize, setSelectedSize] = useState(null);
-  const [selectedSubcategory, setSelectedSubcategory] = useState(null);
+  const _savedAlbum = readSavedAlbum();
+  const [selectedCategory, setSelectedCategory] = useState(_savedAlbum.categoria ?? null);
+  const [selectedSize, setSelectedSize] = useState(_savedAlbum.tamanho ?? null);
+  const [selectedSubcategory, setSelectedSubcategory] = useState(_savedAlbum.sub ?? null);
   const [shareFlow, setShareFlow] = useState({
     status: "idle",
     files: [],
@@ -204,6 +217,18 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
     total: 0,
     message: "",
   });
+
+  // Grava o álbum atual a cada troca — é isto que faz o retorno (pós-postagem,
+  // troca de aba, reload) reabrir no mesmo álbum e tamanho.
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ALBUM_STORAGE_KEY, JSON.stringify({
+        categoria: selectedCategory,
+        tamanho: selectedSize,
+        sub: selectedSubcategory,
+      }));
+    } catch {}
+  }, [selectedCategory, selectedSize, selectedSubcategory]);
   const isSearching = Boolean(searchTerm.trim());
   const query = normalizeSearchText(searchTerm).trim();
 
@@ -239,6 +264,21 @@ export default function InventoryAlbums({ products = [], onEdit, onDelete, searc
     const labels = new Set(categoryProducts.map((p) => normalizeLabel(p.subcategory)).filter(Boolean));
     return [...labels].sort(sortLabels);
   }, [categoryProducts]);
+
+  // Se o álbum salvo não existe mais (categoria excluída/renomeada, tamanho
+  // sem peças), volta aos álbuns em vez de abrir uma seleção vazia. Não roda
+  // enquanto os produtos ainda estão carregando (lista vazia não é ausência).
+  useEffect(() => {
+    if (!(products || []).length) return;
+    if (selectedCategory && !categories.includes(selectedCategory)) {
+      setSelectedCategory(null);
+      setSelectedSize(null);
+      setSelectedSubcategory(null);
+      return;
+    }
+    if (selectedSize && !["__all__", "__none__"].includes(selectedSize) && !sizeLabels.includes(selectedSize)) setSelectedSize(null);
+    if (selectedSubcategory && !["__all__", "__none__"].includes(selectedSubcategory) && !subcategories.includes(selectedSubcategory)) setSelectedSubcategory(null);
+  }, [categories, sizeLabels, subcategories, selectedCategory, selectedSize, selectedSubcategory]);
 
   const searchResults = useMemo(() => {
     if (!isSearching) return [];

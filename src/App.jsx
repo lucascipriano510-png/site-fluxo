@@ -1108,6 +1108,17 @@ function App() {
     } else {
       abrir();
     }
+    // VOLTAR: empilha a abertura no histórico — o botão voltar do navegador
+    // fecha o produto e volta ao catálogo em vez de sair do site. A URL já é
+    // espelhada com ?produto= pelo efeito de sync (replaceState, que preserva
+    // o state desta entrada). Só empilha quando abre a partir da vitrine.
+    if (!productPageOpen) {
+      try {
+        const url = new URL(window.location.href);
+        if (product.sku) url.searchParams.set('produto', product.sku);
+        window.history.pushState({ __fluxo: 'product', sku: product.sku || null }, '', url.pathname + url.search + url.hash);
+      } catch {}
+    }
     emitSignal('produto_visto', { product }); // sinal: lead olhou esta peça
     // Histórico "vistos recentemente" (id no topo, único, máx 12).
     setRecentlyViewed(prev => {
@@ -1771,12 +1782,15 @@ function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let leaving = false;
-    const hasAnchor = () => !!(window.history.state && window.history.state.__anchor);
+    // Entrada nossa = âncora OU navegação interna (ex.: produto aberto): não
+    // empilha âncora por cima dela, senão o "voltar" consumiria a âncora em
+    // vez de fechar a tela (o produto).
+    const isOurEntry = (s) => !!(s && (s.__anchor || s.__fluxo));
     const pushAnchor = () => { try { window.history.pushState({ __anchor: true }, ''); } catch {} };
     // Garante a âncora no topo SEM empilhar várias: os syncs de URL usam
     // replaceState preservando o state, então o marcador __anchor sobrevive e
     // este guard sabe se a âncora já existe.
-    const ensureAnchor = () => { if (!hasAnchor()) pushAnchor(); };
+    const ensureAnchor = () => { if (!isOurEntry(window.history.state)) pushAnchor(); };
     ensureAnchor();
     const onPop = () => {
       if (leaving) return;
