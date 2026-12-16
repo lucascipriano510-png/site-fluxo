@@ -13,7 +13,7 @@ import { colorDot, pluralCat } from '../lib/catalogUi';
 import { formatBRL } from '../lib/format';
 import { hasSizeGuide } from './SizeGuideModal';
 import { isOfferLive, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
-import { buildSrcSet, optimizeImage, warmImages } from '../lib/images';
+import { buildMobileSrcSet, buildSrcSet, optimizeImage, supabaseTransform, warmImages } from '../lib/images';
 import { observarExposicao } from '../lib/attention';
 
 // ── PEÇA ÚNICA (pesquisa módulo 4 — escassez estrutural) ──
@@ -50,8 +50,15 @@ const GalleryPreload = ({ gallery }) => {
     if (urls.length <= 1) return;
     warmImages(urls.map((g) => optimizeImage(g, 300, 80)));
     const t = setTimeout(() => {
-      // 900 e 1200 cobrem o que o srcset escolhe na esmagadora maioria dos DPRs
-      warmImages(urls.flatMap((g) => [optimizeImage(g, 900, HERO_Q), optimizeImage(g, 1200, HERO_Q)]));
+      // MOBILE: aquece só o candidato leve que o <picture> vai pedir (transform
+      // 640/900 q75) — antes baixava 900+1200 q88 de TODA a galeria no 4G.
+      // Desktop: comportamento original (900 e 1200 cobrem os DPRs do srcset).
+      const isMobile = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1023px)')?.matches;
+      if (isMobile) {
+        warmImages(urls.flatMap((g) => [supabaseTransform(g, 640, 75), supabaseTransform(g, 900, 75)].filter(Boolean)));
+      } else {
+        warmImages(urls.flatMap((g) => [optimizeImage(g, 900, HERO_Q), optimizeImage(g, 1200, HERO_Q)]));
+      }
     }, 300);
     return () => clearTimeout(t);
   }, [key]);
@@ -197,8 +204,13 @@ const ProductPageOverlay = ({
                       HoloTilt: a pilha inteira reage à inclinação do celular. */}
                   <HoloTilt className="absolute inset-0 z-[1]">
                     {productGallery.map((g) => (
+                      <picture key={g}>
+                        {/* MOBILE: hero leve via transform do Supabase (640/900 q75);
+                            desktop continua no wsrv q88 como antes. */}
+                        {buildMobileSrcSet(g, [640, 900], 75) && (
+                          <source media="(max-width: 1023px)" srcSet={buildMobileSrcSet(g, [640, 900], 75)} sizes="100vw" />
+                        )}
                       <img
-                        key={g}
                         src={optimizeImage(g, 1200, HERO_Q)}
                         srcSet={buildSrcSet(g, HERO_WIDTHS, HERO_Q)}
                         sizes="100vw"
@@ -209,6 +221,7 @@ const ProductPageOverlay = ({
                         decoding="async"
                         draggable={false}
                       />
+                      </picture>
                     ))}
                   </HoloTilt>
                   {/* Dot indicators */}
@@ -227,7 +240,7 @@ const ProductPageOverlay = ({
                   <div className="shrink-0 px-4 py-3 flex gap-2 overflow-x-auto no-scrollbar bg-zinc-950 border-b border-white/5" style={{ touchAction: 'pan-x', overscrollBehaviorX: 'contain' }}>
                     {productGallery.map((g, i) => (
                       <button key={i} onClick={() => setActiveProductImage(g)} className={`shrink-0 w-16 h-16 rounded-xl overflow-hidden bg-zinc-800 border-2 transition-all touch-manipulation ${heroImg === g ? 'border-flux shadow-[0_0_12px_rgba(232,234,236,0.24)] scale-105' : 'border-white/10 opacity-60'}`}>
-                        <img src={optimizeImage(g, 300, 80)} className="w-full h-full object-cover" alt="" draggable={false} decoding="async" />
+                        <img src={optimizeImage(g, 300, 80)} className="w-full h-full object-cover" alt={`${selectedProduct.name} — foto ${i + 1}`} draggable={false} decoding="async" />
                       </button>
                     ))}
                   </div>
@@ -431,7 +444,7 @@ const ProductPageOverlay = ({
                   <div className="mt-4 flex gap-3 overflow-x-auto no-scrollbar" style={{ touchAction: 'pan-x pan-y' }}>
                     {productGallery.map((g, i) => (
                       <button key={i} onClick={() => setActiveProductImage(g)} className={`shrink-0 w-20 h-20 rounded-xl overflow-hidden bg-zinc-800 border-2 transition-all ${heroImg === g ? 'border-flux shadow-[0_0_14px_rgba(232,234,236,0.22)] scale-105' : 'border-white/10 opacity-50 hover:opacity-100'}`}>
-                        <img src={optimizeImage(g, 300, 80)} className="w-full h-full object-cover" alt="" decoding="async" />
+                        <img src={optimizeImage(g, 300, 80)} className="w-full h-full object-cover" alt={`${selectedProduct.name} — foto ${i + 1}`} decoding="async" />
                       </button>
                     ))}
                   </div>

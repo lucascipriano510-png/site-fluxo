@@ -107,6 +107,30 @@ const CatalogMain = ({
   const gridProducts = searchMode ? (sortedProducts || []).slice(0, searchGridCap) : paginatedProducts;
   // GRADE VIVA só em touch — no desktop transform persistente borra a imagem.
   const gradeViva = !isDesktopViewport && !prefersReducedMotion;
+  // Título do card (auditoria 2026-12-16): 36 de 75 nomes se repetem entre peças
+  // diferentes ("Camisa premium" x várias). Quando o nome repete no catálogo
+  // ativo, o card mostra marca (subcategory) + cor pra cliente distinguir sem
+  // abrir. Nome único fica como está. Mesmo texto vai pro alt da foto.
+  const nameCounts = React.useMemo(() => {
+    const map = new Map();
+    (products || []).forEach((p) => {
+      if (p.is_active === false) return;
+      const k = String(p.name || '').trim().toLowerCase();
+      if (k) map.set(k, (map.get(k) || 0) + 1);
+    });
+    return map;
+  }, [products]);
+  const displayName = (product) => {
+    const base = String(product?.name || '').trim();
+    if (!base || (nameCounts.get(base.toLowerCase()) || 0) <= 1) return base;
+    const brand = String(product.subcategory || '').trim();
+    const color = String(product.color || '').trim();
+    const parts = [base];
+    const lower = base.toLowerCase();
+    if (brand && !lower.includes(brand.toLowerCase())) parts.push(brand);
+    if (color && !lower.includes(color.toLowerCase())) parts.push(color);
+    return parts.join(' · ');
+  };
   // 1ª pintura da grade NÃO anima (dono, 2026-07-19): card piscando com a foto
   // ainda baixando = retângulo preto surgindo, cara de site bugado. A onda da
   // grade viva fica só pras TROCAS (categoria/busca), e sem mexer em opacidade.
@@ -406,7 +430,7 @@ const CatalogMain = ({
                             className="block w-full text-left rounded-[15px] overflow-hidden bg-[var(--flux-void)] shadow-[0_5px_8px_rgba(0,0,0,0.34)]"
                           >
                             <div className="aspect-[4/5] relative overflow-hidden">
-                              <ProductImage src={product.image} alt={product.name} order={10 + secIdx * 40 + idx} sizes="(min-width: 385px) 200px, 52vw" />
+                              <ProductImage src={product.image} alt={displayName(product)} order={10 + secIdx * 40 + idx} sizes="(min-width: 385px) 200px, 52vw" />
                               <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/10 to-transparent pointer-events-none" />
                               <div className="absolute top-2 left-2 z-10 flex items-center gap-1 text-flux-ink text-[10px] font-black px-2 py-1 rounded-md bg-offer shadow-[0_2px_8px_rgba(245,158,11,0.28)]">
                                 <Flame size={9} className="fill-flux-ink" /> -{pct}%
@@ -417,7 +441,7 @@ const CatalogMain = ({
                             </div>
                             <div className="p-3">
                               {/* Nome no card de oferta — mesmo tratamento do catálogo (legível, 2 linhas reservadas) */}
-                              <h3 className="uppercase line-clamp-2 mb-1.5" style={{ color: '#E4E4E7', fontSize: '11.5px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: 1.35, minHeight: '2.7em' }}>{product.name}</h3>
+                              <h3 className="uppercase line-clamp-2 mb-1.5" style={{ color: '#E4E4E7', fontSize: '11.5px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: 1.35, minHeight: '2.7em' }}>{displayName(product)}</h3>
                               <div className="flex items-baseline gap-2">
                                 <span style={{ color: 'var(--flux-offer)', fontSize: '16px', fontFamily: "'Archivo', sans-serif", fontWeight: 800, letterSpacing: '-0.01em' }}>{formatBRL(novo)}</span>
                                 <span style={{ color: '#71717A', fontSize: '10px', fontWeight: 600, textDecoration: 'line-through' }}>{formatBRL(product.price || 0)}</span>
@@ -504,7 +528,7 @@ const CatalogMain = ({
                                 <AutoScrollGallery auto startDelay={2000} count={imgs.length}>
                                   {imgs.map((imgSrc, i) => (
                                     <div key={i} style={{ scrollSnapAlign: 'start', scrollSnapStop: 'always', flexShrink: 0, width: '100%', height: '100%', position: 'relative' }}>
-                                      <ProductImage src={imgSrc} alt={product.name} priority={idx === 0 && i === 0} order={i === 0 ? 20 + idx : 1500 + idx * 10 + i} sizes="(min-width: 1024px) 420px, (min-width: 545px) 480px, 88vw" />
+                                      <ProductImage src={imgSrc} alt={displayName(product)} priority={idx === 0 && i === 0} order={i === 0 ? 20 + idx : 1500 + idx * 10 + i} sizes="(min-width: 1024px) 420px, (min-width: 545px) 480px, 88vw" />
                                     </div>
                                   ))}
                                 </AutoScrollGallery>
@@ -519,7 +543,7 @@ const CatalogMain = ({
                                     <span className="h-px flex-1 bg-white/15" />
                                   </div>
                                   {!product.is_kit && (
-                                    <h3 className="font-black text-white text-[15px] uppercase leading-tight mb-3 line-clamp-2 drop-shadow-lg">{product.name}</h3>
+                                    <h3 className="font-black text-white text-[15px] uppercase leading-tight mb-3 line-clamp-2 drop-shadow-lg">{displayName(product)}</h3>
                                   )}
                                   <div className="flex items-end justify-between">
                                     <div className="flex flex-col">
@@ -585,13 +609,13 @@ const CatalogMain = ({
           <div className="pt-1 animate-in">
             <p className="text-[10px] font-black uppercase tracking-widest text-white/90 mb-3">Vistos recentemente</p>
             <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 lg:mx-0 lg:px-0" style={{ touchAction: 'pan-x pan-y' }}>
-              {recentlyViewedProducts.map(p => (
+              {recentlyViewedProducts.filter(p => p.is_kit || (p.stock || 0) > 0).map(p => (
                 <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-24 lg:w-32 text-left group">
                   <div className="aspect-[3/4] rounded-xl overflow-hidden bg-zinc-900 border border-white/5 relative mb-1.5">
-                    <img src={optimizeImage(p.image, 300, 78)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={p.name} />
+                    <img src={optimizeImage(p.image, 300, 78)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
                     {p.is_kit && <span className="absolute top-1.5 left-1.5 z-10 flex items-center gap-1 bg-offer text-flux-ink text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md"><Zap size={8} className="fill-flux-ink"/> Kit</span>}
                   </div>
-                  <p className="text-[9px] font-black uppercase text-zinc-300 truncate">{p.name}</p>
+                  <p className="text-[9px] font-black uppercase text-zinc-300 truncate">{displayName(p)}</p>
                   <p className="text-[10px] font-black text-flux">{formatBRL(p.promotional_price || p.price || 0)}</p>
                 </button>
               ))}
@@ -742,7 +766,7 @@ const CatalogMain = ({
                          <AutoScrollGallery count={[product.image, ...((Array.isArray(product.gallery) ? product.gallery : []))].filter(Boolean).length}>
                            {[product.image, ...((Array.isArray(product.gallery) ? product.gallery : []))].filter(Boolean).map((imgSrc, i) => (
                              <div key={i} style={{ scrollSnapAlign: 'start', scrollSnapStop: 'always', flexShrink: 0, width: '100%', height: '100%', position: 'relative' }}>
-                               <ProductImage src={imgSrc} alt={product.name} isOutOfStock={isOutOfStock} priority={idx < 2 && i === 0} order={i === 0 ? 100 + idx : 2000 + idx * 10 + i} sizes="(min-width: 1536px) 290px, (min-width: 1024px) 19vw, (min-width: 768px) 24vw, 48vw" fixedWidth={isDesktopViewport ? Math.round(360 * Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2.5)) : undefined} />
+                               <ProductImage src={imgSrc} alt={displayName(product)} isOutOfStock={isOutOfStock} priority={idx < 2 && i === 0} order={i === 0 ? 100 + idx : 2000 + idx * 10 + i} sizes="(min-width: 1536px) 290px, (min-width: 1024px) 19vw, (min-width: 768px) 24vw, 48vw" fixedWidth={isDesktopViewport ? Math.round(360 * Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2.5)) : undefined} />
                              </div>
                            ))}
                          </AutoScrollGallery>
@@ -818,7 +842,7 @@ const CatalogMain = ({
                           {/* Linha 1 — nome. É o que o cliente compra: legível (11.5px, quase branco),
                               2 linhas com altura RESERVADA (cards continuam alinhados no grid). */}
                           <h3 className="uppercase line-clamp-2 mb-1.5" style={{ color: 'var(--text-primary)', fontSize: '11.5px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: 1.35, minHeight: '2.7em' }}>
-                            {product.name}
+                            {displayName(product)}
                           </h3>
                           {(() => {
                             const live = !isOutOfStock && isOfferLive(product);
@@ -882,7 +906,7 @@ const CatalogMain = ({
                           {/* Linha 3 — WhatsApp */}
                           {!isOutOfStock && (
                             <a
-                              href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g,'')}?text=${encodeURIComponent(`Olá! Tenho interesse em um produto da Fluxo Outlet 👇\n\n*${product.name}*\nSKU: ${product.sku || 'N/A'}\nCategoria: ${product.category || ''}${product.subcategory ? ' > ' + product.subcategory : ''}\n${isOfferLive(product) ? `🔥 OFERTA DO DIA (-${offerPercent(product)}%): R$ ${offerPrice(product).toFixed(2).replace('.', ',')} (de R$ ${product.price?.toFixed(2).replace('.', ',')})` : `Preço: R$ ${product.price?.toFixed(2).replace('.', ',')}`}\nLink: ${'https://www.fluxooutlet.com.br/?produto=' + product.sku}\n\nPodem me ajudar?`)}`}
+                              href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g,'')}?text=${encodeURIComponent(`Olá! Tenho interesse em um produto da Fluxo Outlet 👇\n\n*${product.name}*\nSKU: ${product.sku || 'N/A'}\nCategoria: ${product.category || ''}${product.subcategory ? ' > ' + product.subcategory : ''}\n${isOfferLive(product) ? `🔥 OFERTA DO DIA (-${offerPercent(product)}%): R$ ${offerPrice(product).toFixed(2).replace('.', ',')} (de R$ ${product.price?.toFixed(2).replace('.', ',')})` : `Preço: R$ ${product.price?.toFixed(2).replace('.', ',')}`}\nLink: ${'https://www.fluxooutlet.com.br/p/' + product.sku}\n\nPodem me ajudar?`)}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={e => { e.stopPropagation(); emitSignal('whatsapp_produto', { product, meta: { via: 'card' } }); trackEvent('Lead', { value: isOfferLive(product) ? offerPrice(product) : (product.price || 0), content_name: product.name, content_ids: product.sku ? [String(product.sku)] : undefined, content_type: 'product' }); }}

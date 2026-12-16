@@ -77,3 +77,23 @@ export const getCatImgData = (val) => {
   if (typeof val === 'string') return { url: val, pos: '50% 50%' };
   return { url: val.url || null, pos: val.pos || '50% 50%' };
 };
+
+// Transformação do Supabase Storage (render/image): versão leve SÓ pro mobile
+// (auditoria 2026-12-16). Medido: foto da grade a 480px/q70 ≈ 18–50 KB contra
+// ~90–230 KB do candidato 640/q80 que o celular escolhia no srcset do wsrv.
+// Desktop NÃO usa isto — continua no wsrv em alta (qualidade que a dona
+// calibrou no computador). Só vale pra URL pública do Storage; qualquer outra
+// origem devolve null e o <picture> nem é montado (cai no comportamento atual).
+export const supabaseTransform = (src, width = 480, quality = 70) => {
+  if (!src || typeof src !== 'string') return null;
+  const clean = src.split('?')[0];
+  if (!clean.includes('/storage/v1/object/public/')) return null;
+  return `${clean.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/')}?width=${width}&quality=${quality}`;
+};
+
+export const buildMobileSrcSet = (src, widths = [320, 480, 640], quality = 70) => {
+  const parts = widths
+    .map((w) => { const u = supabaseTransform(src, w, quality); return u ? `${u} ${w}w` : null; })
+    .filter(Boolean);
+  return parts.length ? parts.join(', ') : undefined;
+};

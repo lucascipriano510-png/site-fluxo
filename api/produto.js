@@ -13,7 +13,7 @@ const SITE = 'https://www.fluxooutlet.com.br';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function fetchProduct(sku) {
-  const fields = 'id,sku,name,description,bot_description,price,promotional_price,image,gallery,stock,is_kit,category';
+  const fields = 'id,sku,name,description,bot_description,price,promotional_price,image,gallery,stock,is_kit,category,subcategory,color';
   const headers = { apikey: ANON, Authorization: `Bearer ${ANON}` };
   let r = await fetch(`${SUPABASE_URL}/rest/v1/products?select=${fields}&sku=eq.${encodeURIComponent(sku)}&limit=1`, { headers });
   let rows = r.ok ? await r.json() : [];
@@ -54,20 +54,30 @@ export default async function handler(req, res) {
     },
   });
 
-  const title = `${p.name} | FLUXO OUTLET`;
+  // Marca + cor no título: nomes repetidos ("Camisa premium") viram distinguíveis
+  // no preview do WhatsApp/Google, igual ao card do catálogo.
+  const brandColor = [p.subcategory, p.color]
+    .map((x) => String(x || '').trim())
+    .filter((x) => x && !String(p.name || '').toLowerCase().includes(x.toLowerCase()))
+    .join(' · ');
+  const displayName = brandColor ? `${p.name} · ${brandColor}` : p.name;
+  const title = `${displayName} | FLUXO OUTLET`;
   const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}">
 <link rel="canonical" href="${canonical}">
 <meta property="og:type" content="product">
 <meta property="og:site_name" content="Fluxo Outlet">
-<meta property="og:title" content="${esc(p.name)} — R$ ${price.toFixed(2).replace('.', ',')}">
+<meta property="og:title" content="${esc(displayName)} — R$ ${price.toFixed(2).replace('.', ',')}">
 <meta property="og:description" content="${esc(desc)}">
 <meta property="og:image" content="${esc(ogImg)}">
 <meta property="og:url" content="${canonical}">
 <meta property="product:price:amount" content="${price.toFixed(2)}">
 <meta property="product:price:currency" content="BRL">
+<meta property="product:availability" content="${inStock ? 'in stock' : 'out of stock'}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(displayName)} — R$ ${price.toFixed(2).replace('.', ',')}">
+<meta name="twitter:image" content="${esc(ogImg)}">
 <meta http-equiv="refresh" content="0;url=${esc(target)}">
 <script>location.replace(${JSON.stringify(target)});</script>
 <script type="application/ld+json">${ld}</script>

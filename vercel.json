@@ -3,12 +3,84 @@
   "outputDirectory": "dist",
   "framework": "vite",
   "rewrites": [
-    { "source": "/p/:sku", "destination": "/api/produto?sku=:sku" },
-    { "source": "/s/:ids", "destination": "/api/selecao?ids=:ids" },
-    { "source": "/status/:sku", "destination": "/api/og-status?sku=:sku" },
-    { "source": "/qr/:sku", "destination": "/api/qr?sku=:sku" },
-    { "source": "/sitemap.xml", "destination": "/api/sitemap" },
-    { "source": "/privacidade", "destination": "/privacidade.html" },
-    { "source": "/(.*)", "destination": "/" }
+    {
+      "source": "/favicon.ico",
+      "destination": "/favicon.svg"
+    },
+    {
+      "source": "/p/:sku",
+      "destination": "/api/produto?sku=:sku"
+    },
+    {
+      "source": "/s/:ids",
+      "destination": "/api/selecao?ids=:ids"
+    },
+    {
+      "source": "/status/:sku",
+      "destination": "/api/og-status?sku=:sku"
+    },
+    {
+      "source": "/qr/:sku",
+      "destination": "/api/qr?sku=:sku"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    },
+    {
+      "source": "/privacidade",
+      "destination": "/privacidade.html"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/hero-brand.mp4",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400, stale-while-revalidate=604800"
+        }
+      ]
+    },
+    {
+      "source": "/hero-poster.jpg",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400, stale-while-revalidate=604800"
+        }
+      ]
+    },
+    {
+      "source": "/favicon.svg",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400, stale-while-revalidate=604800"
+        }
+      ]
+    },
+    {
+      "source": "/og-image.jpg",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400, stale-while-revalidate=604800"
+        }
+      ]
+    }
   ]
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { optimizeImage, buildSrcSet, markWsrvFailed } from '../lib/images';
+import { optimizeImage, buildSrcSet, buildMobileSrcSet, markWsrvFailed } from '../lib/images';
 
 const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, sizes: sizesProp, fixedWidth, fullRes = false }) => {
   const [loaded, setLoaded] = React.useState(false);
@@ -38,6 +38,12 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
   // (a página do produto usa fullRes/zoom próprio). Menos variantes = menos
   // requests distintos pro wsrv e melhor aproveitamento do cache dele.
   const srcSet = (fullRes || fixedWidth) ? undefined : buildSrcSet(src, [320, 480, 640, 900], 80);
+  // MOBILE (<=1023px): foto leve via transform do Supabase (480px/q70 ≈ 18–50 KB
+  // medidos, contra ~90–230 KB do candidato que o celular pegava). Desktop segue
+  // EXATAMENTE como antes (fixedWidth wsrv em alta / srcset wsrv) — regra da dona
+  // 2026-12-16: qualidade do computador não se mexe.
+  const mobileSrcSet = (fullRes || fixedWidth) ? undefined : buildMobileSrcSet(src, [320, 480, 640, 900], 70);
+  const imgSizes = (fullRes || fixedWidth) ? undefined : (sizesProp || "(min-width: 1280px) 22vw, (min-width: 1024px) 30vw, 50vw");
 
   return (
     <div ref={wrapperRef} className="absolute inset-0">
@@ -58,6 +64,8 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
         />
       )}
       {(priority || inView) && (
+        <picture>
+          {mobileSrcSet && <source media="(max-width: 1023px)" srcSet={mobileSrcSet} sizes={imgSizes} />}
         <img
           // Rede de segurança do fade: se o 'load' já tiver acontecido quando o
           // elemento (re)entra no DOM (cache de memória, remontagem), destrava
@@ -65,7 +73,7 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
           ref={(el) => { if (el && el.complete && el.naturalWidth > 0) setLoaded(true); }}
           src={fullRes ? src : optimizeImage(src, fixedWidth || 800, fixedWidth ? 85 : 80)}
           srcSet={srcSet}
-          sizes={(fullRes || fixedWidth) ? undefined : (sizesProp || "(min-width: 1280px) 22vw, (min-width: 1024px) 30vw, 50vw")}
+          sizes={imgSizes}
           alt={alt}
           loading={priority ? 'eager' : 'lazy'}
           decoding="async"
@@ -77,6 +85,8 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
               markWsrvFailed();
               e.target.src = src; // URL original do Supabase sem proxy
               e.target.srcset = '';
+              const picSource = e.target.closest('picture')?.querySelector('source');
+              if (picSource) picSource.remove();
             }
           }}
           draggable={false}
@@ -85,6 +95,7 @@ const ProductImage = ({ src, alt, isOutOfStock, priority = false, order = 1000, 
           // "surge" — o fade dava mais 300ms de cara de carregando à toa.
           className={`w-full h-full object-contain ${loaded ? 'opacity-100' : 'opacity-0'} ${isOutOfStock ? 'grayscale opacity-40' : ''}`}
         />
+        </picture>
       )}
     </div>
   );
