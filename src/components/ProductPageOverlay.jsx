@@ -129,6 +129,26 @@ const GalleryPreload = ({ gallery }) => {
   return null;
 };
 
+// Botão "Escolha um Tamanho" LIGADO (ideia da Vitoria, 2026-12-16): em vez de
+// ficar apagado/desabilitado — e o cliente fugir pro WhatsApp — o clique rola
+// suavemente até a área de tamanhos e acende um feixe luminoso sobre ela,
+// deixando óbvio o próximo passo. Sem modal, sem travar.
+const guideToSizes = (sectionId) => {
+  const el = document.getElementById(sectionId);
+  if (!el) return;
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+  el.classList.remove('size-beam-highlight');
+  void el.offsetWidth; // reinicia a animação se clicar de novo
+  el.classList.add('size-beam-highlight');
+  window.setTimeout(() => el.classList.remove('size-beam-highlight'), 2400);
+  window.setTimeout(() => {
+    const sizeBtn = [...el.querySelectorAll('button:not(:disabled)')]
+      .find(b => /^(PP|P|M|G|GG|G1|G2|\d{2}|PADRÃO)$/i.test(b.textContent.trim().split(/\s+/)[0]));
+    (sizeBtn || el.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
+  }, reduced ? 60 : 650);
+};
+
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const ProductPageOverlay = ({
   activeProductImage,
@@ -369,7 +389,7 @@ const ProductPageOverlay = ({
                 <ComoVeste product={selectedProduct} whatsapp={config?.whatsapp} onOpenSizeGuide={() => setShowSizeGuide(true)} />
 
                 {/* ── TAMANHO ── seção própria, separada por divisor */}
-                <div className="flex flex-col gap-4 border-t border-white/5 pt-8">
+                <div id="product-sizes-mobile" className="size-section flex flex-col gap-4 border-t border-white/5 pt-8">
                   <div className="flex items-center justify-between gap-3">
                     <p className="text-[11px] font-black text-white uppercase tracking-[0.22em]">Selecione o Tamanho</p>
                     {hasSizeGuide(selectedProduct) && (
@@ -458,8 +478,7 @@ const ProductPageOverlay = ({
               {/* CTA fixo no rodapé do viewport (mobile) */}
               <div className="fixed bottom-0 left-0 right-0 px-7 py-4 liquid-glass z-[60] lg:hidden" style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}>
                 <LiquidMetalCheckoutButton
-                  onClick={handleCommitToCart}
-                  disabled={Object.keys(selectedSizes).length === 0}
+                  onClick={Object.keys(selectedSizes).length === 0 ? () => guideToSizes('product-sizes-mobile') : handleCommitToCart}
                   icon="bag"
                   label={Object.keys(selectedSizes).length === 0 ? 'Escolha um Tamanho' : `Adicionar à Sacola (${Object.values(selectedSizes).reduce((a,b)=>a+b,0)})`}
                   size="cart"
@@ -597,7 +616,7 @@ const ProductPageOverlay = ({
                   )}
 
                   {/* Tamanho — seção com divisor */}
-                  <div className="border-t border-white/10 pt-8 mb-8">
+                  <div id="product-sizes-desktop" className="size-section border-t border-white/10 pt-8 mb-8">
                     <div className="flex items-center justify-between gap-3 mb-4">
                       <p className="text-[11px] font-black text-white uppercase tracking-[0.22em]">Selecione o Tamanho</p>
                       {hasSizeGuide(selectedProduct) && (
@@ -617,8 +636,7 @@ const ProductPageOverlay = ({
 
                   {/* CTA */}
                   <LiquidMetalCheckoutButton
-                    onClick={handleCommitToCart}
-                    disabled={Object.keys(selectedSizes).length === 0}
+                    onClick={Object.keys(selectedSizes).length === 0 ? () => guideToSizes('product-sizes-desktop') : handleCommitToCart}
                     icon="bag"
                     label={Object.keys(selectedSizes).length === 0 ? 'Escolha um Tamanho' : `Adicionar à Sacola — ${Object.values(selectedSizes).reduce((a,b)=>a+b,0)} ${Object.values(selectedSizes).reduce((a,b)=>a+b,0) === 1 ? 'peça' : 'peças'}`}
                     size="cart"
