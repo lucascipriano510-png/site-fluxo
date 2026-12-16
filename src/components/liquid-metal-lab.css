@@ -735,8 +735,8 @@
 }
 
 .liquid-metal-button--card .liquid-metal-button__content svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   color: rgba(255, 255, 255, 0.88);
 }
 
@@ -1292,4 +1292,43 @@
 @media (max-width: 430px) {
   .liquid-metal-button--card { min-width: 80px; }
   .liquid-metal-button--card .liquid-metal-button__content { padding: 0 8px; letter-spacing: 0.08em; }
+}
+
+/* =====================================================================
+   CARD MOBILE — referência da Vitoria (print 08:41, 2026-12-16):
+   preço e COMPRAR compacto na MESMA linha, proporção boa, cor neutra
+   premium (branco/preto, sem azul). Botão sem largura mínima forçada:
+   largura automática pelo texto, altura 36px, nunca cai de linha.
+   ===================================================================== */
+.liquid-metal-checkout-control--card {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+}
+.liquid-metal-button--card {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  min-height: 36px;
+  flex: 0 0 auto;
+}
+.liquid-metal-button--card .liquid-metal-button__content {
+  min-height: 36px;
+  padding: 0 9px;
+  gap: 3px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.liquid-metal-button--card .liquid-metal-button__content svg {
+  width: 11px;
+  height: 11px;
+}
+@media (max-width: 430px) {
+  .liquid-metal-button--card { min-width: 0; }
+  .liquid-metal-button--card .liquid-metal-button__content {
+    padding: 0 8px;
+    letter-spacing: 0.02em;
+  }
 }

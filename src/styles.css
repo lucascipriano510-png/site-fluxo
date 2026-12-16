@@ -1467,3 +1467,16 @@
     linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.015)),
     var(--flux-surface);
 }
+
+/* Selo NOVO — texto centralizado com precisão (2026-12-16):
+   altura fixa + flex centro total; padding-left compensa o
+   letter-spacing que sobra depois da última letra. */
+.flux-badge-novo {
+  height: 20px;
+  padding: 0 9px 0 calc(9px + 0.14em);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-align: center;
+}

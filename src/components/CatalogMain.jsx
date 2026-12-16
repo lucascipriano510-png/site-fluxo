@@ -483,9 +483,9 @@ const CatalogMain = ({
                             </div>
                             <div className="p-3">
                               {/* Nome no card de oferta — mesmo tratamento do catálogo (legível, 2 linhas reservadas) */}
-                              <h3 className="uppercase line-clamp-2 mb-1.5" style={{ color: '#E4E4E7', fontSize: '11.5px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: 1.35, minHeight: '2.7em' }}>{displayName(product)}</h3>
+                              <h3 className="uppercase line-clamp-2 mb-1.5" style={{ color: '#E4E4E7', fontSize: '11px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: 1.35, minHeight: '2.7em' }}>{displayName(product)}</h3>
                               <div className="flex items-baseline gap-2">
-                                <span style={{ color: 'var(--flux-offer)', fontSize: '16px', fontFamily: "'Archivo', sans-serif", fontWeight: 800, letterSpacing: '-0.01em' }}>{formatBRL(novo)}</span>
+                                <span style={{ color: 'var(--flux-offer)', fontSize: '14.5px', fontFamily: "'Archivo', sans-serif", fontWeight: 800, letterSpacing: '-0.02em' }}>{formatBRL(novo)}</span>
                                 <span style={{ color: '#71717A', fontSize: '10px', fontWeight: 600, textDecoration: 'line-through' }}>{formatBRL(product.price || 0)}</span>
                               </div>
                               <div className="flex items-center gap-1.5 mt-1.5" style={{ color: 'var(--flux-signal-deep)' }}>
@@ -869,7 +869,7 @@ const CatalogMain = ({
 
                         {isOutOfStock && (
                            <div className="absolute inset-0 bg-zinc-950/60 backdrop-blur-[2px] flex items-center justify-center">
-                               <span className="bg-zinc-950 text-white text-[9px] font-black uppercase tracking-widest px-4 py-2 rounded-full border border-white/20 shadow-2xl">Esgotado</span>
+                               <span className="bg-zinc-950 text-white text-[9px] font-black uppercase tracking-widest leading-none pl-[calc(1rem+0.1em)] pr-4 py-2.5 rounded-full border border-white/20 shadow-2xl inline-flex items-center justify-center">Esgotado</span>
                            </div>
                         )}
 
@@ -894,7 +894,7 @@ const CatalogMain = ({
                                    <span
                                      key={s.name}
                                      ref={marcarMeuNumeroExposto}
-                                     className="relative h-[22px] px-1.5 flex items-center justify-center text-[9px] font-black uppercase tracking-wide bg-white/[0.07] text-white/95 border-r border-white/10 last:border-r-0 whitespace-nowrap"
+                                     className="relative h-[22px] px-2 flex items-center justify-center leading-none text-[9px] font-black uppercase tracking-wide bg-white/[0.07] text-white/95 border-r border-white/10 last:border-r-0 whitespace-nowrap"
                                    >
                                      Seu {s.name}
                                    </span>
@@ -905,13 +905,13 @@ const CatalogMain = ({
                                      // 22px fixos e o overflow-hidden do selo cortava as
                                      // pontas ("ADRA"): chip cresce com o texto, sem mudar
                                      // o visual dos tamanhos curtos (M, G, 42...).
-                                     className={`relative h-[22px] flex items-center justify-center text-white/95 border-r border-white/10 last:border-r-0 whitespace-nowrap ${String(s.name).length > 2 ? 'min-w-[22px] px-1.5 text-[9px] font-black uppercase tracking-wide' : 'w-[22px] text-[10px] font-bold'}`}
+                                     className={`relative h-[22px] flex items-center justify-center text-white/95 border-r border-white/10 last:border-r-0 whitespace-nowrap ${String(s.name).length > 2 ? 'min-w-[22px] px-2 text-[9px] font-black uppercase tracking-wide leading-none' : 'w-[22px] text-[10px] font-bold leading-none'}`}
                                    >
                                      {s.name}
                                    </span>
                                  )))}
                                  {extra > 0 && (
-                                   <span className="relative w-[22px] h-[22px] flex items-center justify-center text-[10px] font-bold text-white/95">
+                                   <span className="relative w-[22px] h-[22px] flex items-center justify-center leading-none text-[10px] font-bold text-white/95">
                                      +{extra}
                                    </span>
                                  )}
@@ -924,7 +924,7 @@ const CatalogMain = ({
                        )}
                      </div>
                       <motion.div
-                        className="p-3 flex-1 flex flex-col justify-between"
+                        className="px-[10px] py-3 flex-1 flex flex-col justify-between"
                         style={{
                           cursor: isOutOfStock ? 'default' : 'pointer',
                           position: 'relative',
@@ -955,7 +955,7 @@ const CatalogMain = ({
                                 {/* Linha 2 — preço (com riscado) + botão SEMPRE lado a lado.
                                     O Pix/contador saiu daqui pra uma linha própria abaixo, então
                                     o botão tem espaço e nunca sobrepõe o preço, mesmo em cards estreitos. */}
-                                <div className="flex items-center justify-between gap-x-2 gap-y-1.5 mb-1 flex-wrap">
+                                <div className="flex items-center justify-between gap-x-1.5 mb-1.5 flex-nowrap">
                                   <div className="flex flex-col leading-none shrink-0">
                                     {showStrike && (
                                       <span style={{ color: 'var(--text-muted)', fontSize: '10px', fontWeight: 600, textDecoration: 'line-through' }}>
@@ -984,7 +984,7 @@ const CatalogMain = ({
                                     style={{ marginBottom: '6px' }}
                                   />
                                 ) : !isOutOfStock ? (
-                                  <span style={{ color: '#A1A1AA', fontSize: '9.5px', fontWeight: 600, letterSpacing: '0.02em', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                  <span style={{ color: '#A1A1AA', fontSize: '9px', fontWeight: 600, letterSpacing: '0.01em', marginBottom: '7px', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '4px' }}>
                                     <span style={{ color: '#32BCAD', display: 'inline-flex' }}><PixIcon size={11} /></span>
                                     {formatBRL((mainPrice || 0) * 0.95)} no Pix
                                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', marginLeft: 'auto', color: '#A1A1AA' }}>
@@ -1001,12 +1001,12 @@ const CatalogMain = ({
                           {!isOutOfStock && (
                             <div className="flex items-center gap-1.5 mb-1.5" style={{ color: 'var(--flux-signal-deep)' }}>
                               <Truck size={11} strokeWidth={2.4} className="shrink-0" />
-                              <span style={{ fontSize: '8.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                              <span style={{ fontSize: '7.5px', fontWeight: 800, letterSpacing: '0.01em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                                 Entrega hoje · {(config?.location || 'Uberaba').split(',')[0].trim()}
                               </span>
                               {product.color && (
-                                <span className="ml-auto flex items-center gap-1 shrink-0" style={{ fontSize: '8.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#A1A1AA' }}>
-                                  <span className="w-2 h-2 rounded-full border border-white/25 inline-block" style={{ background: colorDot(product.color) || '#71717A' }} />
+                                <span className="ml-auto flex items-center gap-1 shrink-0" style={{ fontSize: '7.5px', fontWeight: 800, letterSpacing: '0.01em', textTransform: 'uppercase', color: '#A1A1AA', whiteSpace: 'nowrap' }}>
+                                  <span className="w-1.5 h-1.5 rounded-full border border-white/25 inline-block shrink-0" style={{ background: colorDot(product.color) || '#71717A' }} />
                                   {product.color}
                                 </span>
                               )}
@@ -1022,7 +1022,7 @@ const CatalogMain = ({
                               onClick={e => { e.stopPropagation(); emitSignal('whatsapp_produto', { product, meta: { via: 'card' } }); trackEvent('Lead', { value: isOfferLive(product) ? offerPrice(product) : (product.price || 0), content_name: product.name, content_ids: product.sku ? [String(product.sku)] : undefined, content_type: 'product' }); }}
                               className="flex items-center justify-center gap-1.5 w-full touch-manipulation transition-colors mb-1.5"
                               style={{
-                                minHeight: '36px', borderRadius: '6px',
+                                minHeight: '34px', borderRadius: '999px',
                                 border: '1px solid #25D366', color: '#25D366',
                                 fontSize: '10px', fontWeight: 700,
                                 letterSpacing: '0.06em', textTransform: 'uppercase',
