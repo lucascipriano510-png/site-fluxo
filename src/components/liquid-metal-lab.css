@@ -1077,3 +1077,123 @@
     will-change: auto;
   }
 }
+
+/* =====================================================================
+   LIQUID GLASS AZUL (2026-12-16, pedido da Vitoria)
+   Substitui o verde dos CTAs principais (Comprar / Adicionar à Sacola /
+   Finalizar pedido) por vidro líquido azul estilo Apple: translúcido,
+   backdrop blur + saturação, brilho especular na borda superior, reflexo
+   interno e profundidade. Fallback sólido onde backdrop-filter não existe.
+   ===================================================================== */
+.liquid-metal-button {
+  --glass-blue-hi: rgba(96, 186, 255, 0.62);
+  --glass-blue: rgba(10, 110, 255, 0.58);
+  --glass-blue-deep: rgba(0, 62, 205, 0.68);
+  --glass-rim: rgba(178, 222, 255, 0.65);
+  box-shadow:
+    0 14px 28px -12px rgba(0, 92, 255, 0.65),
+    0 4px 10px -4px rgba(0, 40, 120, 0.55);
+}
+.liquid-metal-button:hover {
+  box-shadow:
+    0 18px 34px -12px rgba(0, 110, 255, 0.78),
+    0 6px 14px -4px rgba(0, 40, 120, 0.55);
+}
+.liquid-metal-button:active {
+  box-shadow:
+    0 8px 18px -10px rgba(0, 92, 255, 0.7),
+    0 3px 8px -4px rgba(0, 40, 120, 0.5);
+}
+
+/* Corpo de vidro azul (todas as variantes: default, cart, card) */
+.liquid-metal-button .liquid-metal-button__refraction,
+.liquid-metal-button--cart .liquid-metal-button__refraction,
+.liquid-metal-button--card .liquid-metal-button__refraction,
+.liquid-metal-checkout-control.is-ready .liquid-metal-button--cart .liquid-metal-button__refraction {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(205, 238, 255, 0.5), transparent 38%),
+    radial-gradient(ellipse 90% 130% at 50% 118%, rgba(0, 34, 130, 0.5), transparent 62%),
+    linear-gradient(155deg, var(--glass-blue-hi) 0%, var(--glass-blue) 46%, var(--glass-blue-deep) 100%);
+  -webkit-backdrop-filter: blur(14px) saturate(190%) brightness(1.08);
+  backdrop-filter: blur(14px) saturate(190%) brightness(1.08);
+}
+.liquid-metal-button .liquid-metal-button__refraction::before,
+.liquid-metal-button--cart .liquid-metal-button__refraction::before,
+.liquid-metal-button--card .liquid-metal-button__refraction::before,
+.liquid-metal-checkout-control.is-ready .liquid-metal-button--cart .liquid-metal-button__refraction::before {
+  opacity: 0.85;
+  background:
+    radial-gradient(circle at var(--pointer-x) var(--pointer-y), rgba(255, 255, 255, 0.42), transparent 26%),
+    linear-gradient(105deg, rgba(255, 255, 255, 0.28), transparent 38%, rgba(190, 228, 255, 0.22) 66%, transparent);
+  filter: none;
+}
+
+/* Brilho especular + borda de vidro */
+.liquid-metal-button .liquid-metal-button__glass,
+.liquid-metal-button--cart .liquid-metal-button__glass,
+.liquid-metal-button--card .liquid-metal-button__glass,
+.liquid-metal-checkout-control.is-ready .liquid-metal-button--cart .liquid-metal-button__glass {
+  background:
+    radial-gradient(ellipse 78% 95% at 50% -30%, rgba(255, 255, 255, 0.42), transparent 62%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.03) 48%, rgba(0, 30, 110, 0.14));
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.92),
+    inset 0 7px 14px rgba(190, 228, 255, 0.28),
+    inset 1.5px 0 2px rgba(210, 240, 255, 0.55),
+    inset -1.5px 0 2px rgba(120, 190, 255, 0.3),
+    inset 0 -2px 2px rgba(0, 28, 110, 0.55),
+    inset 0 -10px 18px rgba(0, 44, 160, 0.35),
+    0 0 0 1px var(--glass-rim);
+}
+.liquid-metal-button .liquid-metal-button__caustic,
+.liquid-metal-button--cart .liquid-metal-button__caustic,
+.liquid-metal-button--card .liquid-metal-button__caustic {
+  opacity: 0.55;
+  background: radial-gradient(ellipse at var(--pointer-x) 0%, rgba(255, 255, 255, 0.6), transparent 64%);
+}
+
+/* Estado pronto: mesmo vidro azul, halo chamativo (sem verde) */
+.liquid-metal-checkout-control.is-ready .liquid-metal-button--cart {
+  box-shadow:
+    0 14px 30px -12px rgba(0, 110, 255, 0.8),
+    0 0 0 1px rgba(150, 212, 255, 0.75),
+    0 0 26px rgba(20, 130, 255, 0.5);
+}
+.liquid-metal-checkout-control.is-ready .liquid-metal-button--cart .liquid-metal-button__content,
+.liquid-metal-checkout-control.is-ready .liquid-metal-button--cart .liquid-metal-button__content svg,
+.liquid-metal-button .liquid-metal-button__content,
+.liquid-metal-button .liquid-metal-button__content svg {
+  color: #ffffff;
+}
+.liquid-metal-button .liquid-metal-button__content {
+  text-shadow: 0 1px 3px rgba(0, 26, 96, 0.55);
+}
+
+/* Ambiente ao redor do CTA da sacola acompanha o azul */
+.liquid-metal-checkout-control__ambient > span {
+  background:
+    radial-gradient(ellipse 28% 58% at 12% 46%, rgba(170, 220, 255, 0.5), transparent 72%),
+    radial-gradient(ellipse 36% 70% at 87% 60%, rgba(20, 120, 255, 0.42), transparent 72%),
+    radial-gradient(ellipse 18% 48% at 55% 12%, rgba(255, 255, 255, 0.24), transparent 72%),
+    linear-gradient(102deg, transparent 5%, rgba(80, 160, 255, 0.24) 40%, rgba(0, 80, 230, 0.2) 72%, transparent 95%);
+}
+
+/* Fallback sólido sem backdrop-filter: azul cheio, legível igual */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .liquid-metal-button .liquid-metal-button__refraction,
+  .liquid-metal-button--cart .liquid-metal-button__refraction,
+  .liquid-metal-button--card .liquid-metal-button__refraction,
+  .liquid-metal-checkout-control.is-ready .liquid-metal-button--cart .liquid-metal-button__refraction {
+    background: linear-gradient(155deg, #2f9bff 0%, #0a6eff 48%, #0046c8 100%);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-metal-button .liquid-metal-button__refraction,
+  .liquid-metal-button--cart .liquid-metal-button__refraction,
+  .liquid-metal-button--card .liquid-metal-button__refraction,
+  .liquid-metal-checkout-control.is-ready .liquid-metal-button--cart .liquid-metal-button__refraction {
+    background: linear-gradient(155deg, #1c86f5 0%, #0a5fe0 52%, #0042b8 100%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
