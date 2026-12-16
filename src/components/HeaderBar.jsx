@@ -8,8 +8,9 @@ import { LOGO_NATAL } from '../lib/logoNatal';
 // para a logo configurada. A versão de Natal já vem recortada, então o zoom
 // configurado (pensado pra logo quadrada) não se aplica a ela: em escala 1 ela
 // renderizava ~1,5x a altura visual da logo normal e estourava o cabeçalho;
-// 0,65 iguala a altura das letras à da logo normal (zoom 1,5), chapéu e neve
-// inteiros dentro da caixa mobile 180x70 e desktop 160x58.
+// Altura explícita (54px mobile / 46px desktop, largura automática) com a
+// caixa sem overflow: FLUXO + OUTLET + chapéu inteiros e centralizados, sem
+// transform — escala com overflow cortava o OUTLET embaixo no celular.
 const isNatalSeason = () => {
   const now = new Date();
   return now.getMonth() === 11 && now.getDate() <= 25;
@@ -94,7 +95,7 @@ const HeaderBar = ({
               <>
                 {/* MOBILE logo */}
                 <div
-                  className="lg:hidden flex items-center justify-center overflow-hidden"
+                  className={`lg:hidden flex items-center justify-center ${NATAL ? 'overflow-visible' : 'overflow-hidden'}`}
                   style={{ width: '180px', maxWidth: '48vw', height: '70px', maxHeight: '70px' }}
                 >
                   <img
@@ -102,9 +103,11 @@ const HeaderBar = ({
                     alt={config.brandName}
                     fetchPriority="high"
                     style={{
-                      transform: `scale(${NATAL ? 0.65 : (config.logoZoom || 1)})`,
-                      maxWidth: '180px',
-                      maxHeight: '70px',
+                      transform: NATAL ? 'none' : `scale(${config.logoZoom || 1})`,
+                      width: NATAL ? 'auto' : undefined,
+                      height: NATAL ? '54px' : undefined,
+                      maxWidth: NATAL ? '160px' : '180px',
+                      maxHeight: NATAL ? '54px' : '70px',
                       filter: liquidGlassPreview ? 'url(#flux-logo-black-key)' : undefined,
                       mixBlendMode: liquidGlassPreview ? 'normal' : undefined,
                     }}
@@ -112,13 +115,17 @@ const HeaderBar = ({
                   />
                 </div>
                 {/* DESKTOP logo — container fixo, alinhado à esquerda */}
-                <div className="hidden lg:flex w-[160px] h-[58px] overflow-hidden shrink-0 items-center justify-start">
+                <div className={`hidden lg:flex w-[160px] h-[58px] shrink-0 items-center justify-start ${NATAL ? 'overflow-visible' : 'overflow-hidden'}`}>
                   <img
                     src={optimizeImage(NATAL ? LOGO_NATAL : config.logoUrl, LOGO_W, 90)}
                     alt={config.brandName}
                     fetchPriority="high"
                     style={{
-                      transform: `scale(${NATAL ? 0.65 : (config.logoZoom || 1)})`,
+                      transform: NATAL ? 'none' : `scale(${config.logoZoom || 1})`,
+                      width: NATAL ? 'auto' : undefined,
+                      height: NATAL ? '46px' : undefined,
+                      maxWidth: NATAL ? '150px' : undefined,
+                      maxHeight: NATAL ? '46px' : undefined,
                       transformOrigin: 'left center',
                       filter: liquidGlassPreview ? 'url(#flux-logo-black-key)' : undefined,
                       mixBlendMode: liquidGlassPreview ? 'normal' : undefined,
