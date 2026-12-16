@@ -1269,3 +1269,27 @@
     background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
   }
 }
+
+/* Correção card 2026-12-16: COMPRAR nunca sobrepõe o preço.
+   O wrapper do botão no card não pode ter width:100% na linha flex. */
+.liquid-metal-checkout-control--card {
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+.liquid-metal-button--card {
+  width: auto;
+  min-width: 84px;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+.liquid-metal-button--card .liquid-metal-button__content {
+  padding: 0 10px;
+  white-space: nowrap;
+}
+@media (max-width: 430px) {
+  .liquid-metal-button--card { min-width: 80px; }
+  .liquid-metal-button--card .liquid-metal-button__content { padding: 0 8px; letter-spacing: 0.08em; }
+}
