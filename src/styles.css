@@ -1031,3 +1031,309 @@
   backdrop-filter: blur(7px) saturate(1.12);
   -webkit-backdrop-filter: blur(7px) saturate(1.12);
 }
+
+/* ══ PASSADA VISUAL PREMIUM (2026-12-16) ════════════════════════════════
+   Hierarquia, respiro e consistência: preto/branco com o azul do liquid
+   glass como único acento. Nada de funcionalidade removida. */
+
+/* Neve de Natal — canvas fixo, discreto, nunca intercepta toque */
+.flux-snow {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+/* Títulos de seção — eyebrow editorial consistente */
+.flux-section-eyebrow,
+.flux-section-title {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.32em;
+  color: rgba(255, 255, 255, 0.92);
+  margin-bottom: 14px;
+}
+.flux-section-title { margin-bottom: 0; }
+@media (min-width: 1024px) {
+  .flux-section-eyebrow, .flux-section-title { font-size: 12px; }
+}
+
+/* Filtros — fileiras com respiro, chips pill de vidro (não formulário) */
+.flux-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 6px;
+  margin-top: -14px;
+  mask-image: linear-gradient(to right, black 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, black 92%, transparent 100%);
+}
+.flux-filter-bar::-webkit-scrollbar { display: none; }
+@media (min-width: 1024px) {
+  .flux-filter-bar { margin-top: -34px; flex-wrap: wrap; mask-image: none; -webkit-mask-image: none; }
+}
+.flux-filter-label {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.28em;
+  color: rgba(255, 255, 255, 0.38);
+  padding-right: 2px;
+}
+.flux-chip {
+  flex-shrink: 0;
+  padding: 8px 15px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.62);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: color 180ms ease, background 180ms ease, border-color 180ms ease, transform 150ms ease;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.flux-chip:hover { color: #fff; border-color: rgba(255, 255, 255, 0.28); }
+.flux-chip:active { transform: scale(0.96); }
+.flux-chip--active {
+  color: #fff;
+  background: linear-gradient(180deg, oklch(0.5 0.15 252 / 0.85), oklch(0.32 0.16 260 / 0.9));
+  border-color: oklch(0.75 0.1 240 / 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 6px 18px -6px oklch(0.45 0.16 255 / 0.65);
+}
+.flux-chip--ghost { padding: 7px 13px; font-size: 9px; letter-spacing: 0.18em; }
+
+/* Hero — chamada composta sobre o vídeo */
+.flux-hero-overlay {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 10;
+  background: linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.38) 55%, transparent 100%);
+}
+.flux-hero-inner {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 72px 24px 26px;
+  max-width: 1500px;
+  margin-inline: auto;
+}
+@media (min-width: 1024px) { .flux-hero-inner { padding: 110px 40px 40px; } }
+.flux-hero-title {
+  color: #fff;
+  font-weight: 900;
+  text-transform: uppercase;
+  line-height: 0.98;
+  letter-spacing: -0.01em;
+  font-size: clamp(26px, 7vw, 44px);
+  text-shadow: 0 2px 18px rgba(0,0,0,0.7);
+}
+.flux-hero-sub {
+  margin-top: 10px;
+  color: rgba(255,255,255,0.82);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 10px rgba(0,0,0,0.75);
+}
+@media (min-width: 1024px) { .flux-hero-sub { font-size: 13.5px; } }
+.flux-hero-cta {
+  flex-shrink: 0;
+  padding: 14px 22px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: #fff;
+  background: linear-gradient(180deg, oklch(0.52 0.15 252 / 0.72), oklch(0.3 0.16 260 / 0.78));
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid oklch(0.82 0.08 238 / 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.45),
+    inset 0 -6px 14px oklch(0.1 0.08 264 / 0.45),
+    0 12px 32px -8px oklch(0.4 0.16 255 / 0.7);
+  transition: transform 160ms ease, box-shadow 180ms ease;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.flux-hero-cta:hover { transform: translateY(-1px); }
+.flux-hero-cta:active { transform: scale(0.96); }
+
+/* Faixa de Natal — integrada, vidro escuro com fio dourado discreto */
+.flux-natal-wrap {
+  width: 100%;
+  padding-inline: 24px;
+  margin-top: 22px;
+  max-width: 1500px;
+  margin-inline: auto;
+}
+@media (min-width: 1024px) { .flux-natal-wrap { padding-inline: 40px; margin-top: 30px; } }
+.flux-natal {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background:
+    radial-gradient(90% 160% at 0% 0%, rgba(185, 28, 28, 0.22), transparent 55%),
+    radial-gradient(70% 140% at 100% 100%, oklch(0.45 0.14 255 / 0.16), transparent 60%),
+    linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.015)),
+    var(--flux-surface);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.09), 0 18px 40px -24px rgba(0,0,0,0.9);
+}
+.flux-natal::before {
+  content: "";
+  position: absolute;
+  inset-inline: 12%;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(to right, transparent, rgba(252, 211, 119, 0.55), transparent);
+}
+@media (min-width: 640px) {
+  .flux-natal { flex-direction: row; align-items: center; gap: 28px; padding: 22px 28px; }
+}
+.flux-natal-eyebrow {
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.34em;
+  color: rgba(252, 211, 119, 0.92);
+}
+.flux-natal-text {
+  margin-top: 7px;
+  color: rgba(255,255,255,0.94);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  max-width: 62ch;
+}
+.flux-natal-cta {
+  flex-shrink: 0;
+  align-self: flex-start;
+  padding: 12px 20px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: #fff;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.28);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14);
+  transition: background 180ms ease, color 180ms ease, transform 150ms ease;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+@media (min-width: 640px) { .flux-natal-cta { align-self: center; } }
+.flux-natal-cta:hover { background: #fff; color: #09090b; }
+.flux-natal-cta:active { transform: scale(0.96); }
+
+/* Cards da grade — raio, borda e sombra de vitrine */
+.cv-card {
+  border-radius: 18px !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
+  background: linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.008)), var(--flux-surface);
+  box-shadow: 0 14px 30px -18px rgba(0,0,0,0.85), inset 0 1px 0 rgba(255,255,255,0.06);
+  transition: border-color 220ms ease, transform 220ms cubic-bezier(0.16,1,0.3,1), box-shadow 220ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cv-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(255,255,255,0.18) !important;
+    box-shadow: 0 24px 44px -20px rgba(0,0,0,0.9), inset 0 1px 0 rgba(255,255,255,0.1);
+  }
+}
+.flux-badge-novo {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 10;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 8px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: #fff;
+  background: linear-gradient(180deg, oklch(0.55 0.15 252 / 0.9), oklch(0.34 0.16 260 / 0.92));
+  border: 1px solid oklch(0.82 0.08 238 / 0.5);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), 0 6px 16px -6px oklch(0.45 0.16 255 / 0.8);
+}
+
+/* Trilhas (Novidades / vistos) — cara de vitrine */
+.flux-rail-card {
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(255,255,255,0.08);
+  background: var(--flux-void);
+  box-shadow: 0 14px 28px -18px rgba(0,0,0,0.9), inset 0 1px 0 rgba(255,255,255,0.06);
+}
+.flux-rail-card img { transition: transform 500ms cubic-bezier(0.16,1,0.3,1); }
+.flux-rail-name {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgba(255,255,255,0.82);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.flux-rail-price {
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: #fff;
+}
+
+/* Botão flutuante de WhatsApp — vidro escuro discreto, ícone verde */
+.flux-wa-float {
+  position: fixed;
+  right: 16px;
+  z-index: 85;
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, rgba(39,39,42,0.72), rgba(9,9,11,0.82));
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid rgba(255,255,255,0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.22),
+    0 14px 34px -10px rgba(0,0,0,0.85),
+    0 0 0 1px rgba(37,211,102,0.12);
+  transition: transform 160ms ease;
+  touch-action: manipulation;
+}
+@media (min-width: 768px) { .flux-wa-float { right: 24px; } }
+.flux-wa-float:hover { transform: translateY(-2px); }
+.flux-wa-float:active { transform: scale(0.94); }
+
+/* Grade com respiro */
+.products-grid-container { gap: 12px !important; }
+@media (min-width: 1024px) { .products-grid-container { gap: 18px !important; } }
+
+/* Barra de benefícios — mais fina e elegante */
+.home-benefit-bar { height: 40px !important; border-color: rgba(255,255,255,0.06) !important; }

@@ -189,7 +189,7 @@ const CatalogMain = ({
         {!searchMode && (
         <div>
         {/* Título da fileira — nem todo mundo deduz que os tiles são categorias */}
-        <p className="text-[10px] lg:text-[11px] font-black uppercase tracking-widest text-white/90 mb-3 lg:text-center">Categorias</p>
+        <p className="flux-section-eyebrow lg:text-center">Categorias</p>
         <div id="catalog-section" ref={catRailRef} onScroll={onCatRailScroll} className="flex gap-3 lg:gap-5 overflow-x-auto lg:overflow-x-visible lg:flex-wrap lg:justify-center no-scrollbar pb-1 lg:pb-0 mask-linear lg:[mask-image:none] native-x-scroll items-start" style={{ touchAction: 'pan-x pan-y' }}>
           {(() => {
             // Fileira renderizada por função p/ permitir o LOOP INFINITO: no mobile
@@ -303,31 +303,31 @@ const CatalogMain = ({
             (lista de marcas conhecidas); modelo (Jogador/Destroyed/Linho)
             não entra aqui, fica na barra de modelos abaixo. */}
         {!searchMode && !kitsOnly && (availableBrands || []).length > 1 && (
-          <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center" data-testid="brand-bar">
-            <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500 shrink-0">Marca</span>
-            <button onClick={() => setSelectedBrand('TODOS')} data-testid="brand-filter-TODOS" className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${selectedBrand === 'TODOS' ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>Todas</button>
+          <div className="flux-filter-bar" data-testid="brand-bar">
+            <span className="flux-filter-label">Marca</span>
+            <button onClick={() => setSelectedBrand('TODOS')} data-testid="brand-filter-TODOS" className={`flux-chip ${selectedBrand === 'TODOS' ? 'flux-chip--active' : ''}`}>Todas</button>
             {availableBrands.map(({ brand, count }) => (
-              <button key={brand} onClick={() => setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand)} data-testid={`brand-filter-${brand}`} className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${selectedBrand === brand ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>{brand} <span className="opacity-50">{count}</span></button>
+              <button key={brand} onClick={() => setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand)} data-testid={`brand-filter-${brand}`} className={`flux-chip ${selectedBrand === brand ? 'flux-chip--active' : ''}`}>{brand} <span className="opacity-50">{count}</span></button>
             ))}
           </div>
         )}
 
         {/* Filtro de PREÇO por faixa (a busca segue entendendo "até 100") */}
         {!searchMode && !kitsOnly && (
-          <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center" data-testid="price-bar">
-            <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500 shrink-0">Preço</span>
-            <button onClick={() => setPriceRange('TODOS')} data-testid="price-filter-TODOS" className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${priceRange === 'TODOS' ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>Todos</button>
+          <div className="flux-filter-bar" data-testid="price-bar">
+            <span className="flux-filter-label">Preço</span>
+            <button onClick={() => setPriceRange('TODOS')} data-testid="price-filter-TODOS" className={`flux-chip ${priceRange === 'TODOS' ? 'flux-chip--active' : ''}`}>Todos</button>
             {PRICE_RANGES.map(r => (
-              <button key={r.key} onClick={() => setPriceRange(priceRange === r.key ? 'TODOS' : r.key)} data-testid={`price-filter-${r.key}`} className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${priceRange === r.key ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>{r.label}</button>
+              <button key={r.key} onClick={() => setPriceRange(priceRange === r.key ? 'TODOS' : r.key)} data-testid={`price-filter-${r.key}`} className={`flux-chip ${priceRange === r.key ? 'flux-chip--active' : ''}`}>{r.label}</button>
             ))}
           </div>
         )}
 
         {/* Modelos da categoria (subcategorias que NÃO são marca) */}
         {!searchMode && !kitsOnly && selectedCategory !== 'TODOS' && availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).length > 1 && (
-          <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center" data-testid="subcategory-bar">
+          <div className="flux-filter-bar" data-testid="subcategory-bar">
             {availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).map(sub => (
-              <button key={sub} onClick={() => setSelectedSubcategory(sub)} data-testid={`subcategory-filter-${sub}`} className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${selectedSubcategory === sub ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>{sub === 'TODOS' ? 'Todos os modelos' : sub}</button>
+              <button key={sub} onClick={() => setSelectedSubcategory(sub)} data-testid={`subcategory-filter-${sub}`} className={`flux-chip ${selectedSubcategory === sub ? 'flux-chip--active' : ''}`}>{sub === 'TODOS' ? 'Todos os modelos' : sub}</button>
             ))}
           </div>
         )}
@@ -361,22 +361,23 @@ const CatalogMain = ({
         )}
 
         {!searchMode && !kitsOnly && availableSizes.length > 1 && (
-          <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center">
+          <div className="flux-filter-bar">
+            <span className="flux-filter-label">Tamanho</span>
             {availableSizes.map(sz => (
-              <button key={sz} onClick={() => setSelectedSize(sz)} data-testid={`size-filter-${sz}`} className={`px-3 py-1 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${selectedSize === sz ? 'bg-zinc-300 text-zinc-950 border-zinc-300 shadow-[0_0_10px_rgba(212,212,216,0.25)]' : 'bg-transparent text-zinc-400 border-white/5 hover:text-white hover:border-white/20'}`}>{sz === 'TODOS' ? 'Todos tamanhos' : sz}</button>
+              <button key={sz} onClick={() => setSelectedSize(sz)} data-testid={`size-filter-${sz}`} className={`flux-chip ${selectedSize === sz ? 'flux-chip--active' : ''}`}>{sz === 'TODOS' ? 'Todos tamanhos' : sz}</button>
             ))}
           </div>
         )}
 
         {/* Filtro de COR — também na home (cor é decisão de compra) */}
         {!searchMode && !kitsOnly && availableColors.length > 1 && (
-          <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center" data-testid="color-bar">
-            <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500 shrink-0">Cor</span>
+          <div className="flux-filter-bar" data-testid="color-bar">
+            <span className="flux-filter-label">Cor</span>
             {availableColors.map(c => {
               const active = selectedColor === c;
               const dot = c !== 'TODOS' ? colorDot(c) : null;
               return (
-                <button key={c} onClick={() => setSelectedColor(c)} data-testid={`color-filter-${c}`} className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${active ? 'bg-zinc-300 text-zinc-950 border-zinc-300 shadow-[0_0_10px_rgba(212,212,216,0.25)]' : 'bg-transparent text-zinc-400 border-white/5 hover:text-white hover:border-white/20'}`}>
+                <button key={c} onClick={() => setSelectedColor(c)} data-testid={`color-filter-${c}`} className={`flex items-center gap-1.5 flux-chip ${active ? 'flux-chip--active' : ''}`}>
                   {c !== 'TODOS' && (
                     <span className="w-2.5 h-2.5 rounded-full border border-white/20 shrink-0" style={dot ? { background: dot } : { background: 'conic-gradient(from 0deg,#f87171,#fbbf24,#34d399,#60a5fa,#c084fc,#f87171)' }} />
                   )}
@@ -645,14 +646,14 @@ const CatalogMain = ({
           return (
             <section className="pt-1 animate-in" data-testid="novidades-section">
               <div className="flex items-center justify-between gap-3 mb-3">
-                <p className="text-[10px] font-black uppercase tracking-widest text-white/90 flex items-center gap-2">
+                <p className="flux-section-title flex items-center gap-2.5">
                   <Zap size={12} className="text-flux" /> Novidades
                 </p>
                 <button
                   type="button"
                   onClick={() => { setSortMode('novidades'); setCurrentPage(1); document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
                   data-testid="novidades-ver-todas"
-                  className="text-[9px] font-black uppercase tracking-widest text-zinc-400 hover:text-white border border-white/10 hover:border-white/30 rounded-full px-3 py-1.5 touch-manipulation active:scale-95 transition-all"
+                  className="flux-chip flux-chip--ghost"
                 >
                   Ver todas
                 </button>
@@ -663,12 +664,12 @@ const CatalogMain = ({
                   const eff = live ? offerPrice(p) : ((p.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p.price || 0));
                   return (
                     <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-36 lg:w-44 text-left group" data-testid={`novidade-card-${p.id}`}>
-                      <div className="aspect-[4/5] rounded-xl overflow-hidden bg-zinc-900 border border-white/5 relative mb-1.5">
+                      <div className="flux-rail-card aspect-[4/5] relative mb-2.5">
                         <img src={optimizeImage(p.image, 400, 80)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
-                        <span className="absolute top-1.5 left-1.5 z-10 bg-white text-zinc-950 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md">Novo</span>
+                        <span className="flux-badge-novo">Novo</span>
                       </div>
-                      <p className="text-[9px] font-black uppercase text-zinc-300 truncate">{displayName(p)}</p>
-                      <p className="text-[11px] font-black text-flux">{formatBRL(eff)}</p>
+                      <p className="flux-rail-name">{displayName(p)}</p>
+                      <p className="flux-rail-price">{formatBRL(eff)}</p>
                       {!live && <p className="text-[9px] font-bold" style={{ color: '#32BCAD' }}>{formatBRL(eff * 0.95)} no Pix</p>}
                     </button>
                   );
@@ -681,7 +682,7 @@ const CatalogMain = ({
         {/* Vistos recentemente — trilha horizontal (só fora de busca, p/ não poluir) */}
         {recentlyViewedProducts.length > 0 && !searchActive && !searchFocused && (
           <div className="pt-1 animate-in">
-            <p className="text-[10px] font-black uppercase tracking-widest text-white/90 mb-3">Vistos recentemente</p>
+            <p className="flux-section-title mb-4">Vistos recentemente</p>
             <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 lg:mx-0 lg:px-0" style={{ touchAction: 'pan-x pan-y' }}>
               {recentlyViewedProducts.filter(p => p.is_kit || (p.stock || 0) > 0).map(p => (
                 <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-24 lg:w-32 text-left group">
@@ -699,7 +700,7 @@ const CatalogMain = ({
 
         {(filteredProducts.length > 0 || searchMode) && (
           <div id="products-grid-anchor" className="flex items-center justify-between gap-3 pt-1 animate-in" style={{ scrollMarginTop: '88px' }}>
-            <span className="text-[10px] font-black uppercase tracking-widest text-white/90 shrink-0">{searchMode ? 'Produtos Disponíveis' : 'Peças Disponíveis'}</span>
+            <span className="flux-section-title shrink-0">{searchMode ? 'Produtos Disponíveis' : 'Peças Disponíveis'}</span>
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="text-[9px] font-bold uppercase tracking-[0.2em] text-zinc-300 flex items-center gap-1.5 shrink-0" data-testid="products-count">
                 <span className="w-1.5 h-1.5 rounded-full bg-zinc-300 animate-pulse"></span>
@@ -846,7 +847,7 @@ const CatalogMain = ({
 
                          {/* Selo NOVO — peça entre as mais recentes do catálogo */}
                          {!isOutOfStock && newestIds.has(product.id) && (
-                           <div className={`absolute left-2 z-10 bg-white text-zinc-950 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md shadow-[0_2px_8px_rgba(0,0,0,0.35)] ${(isOfferLive(product) || (product.promotional_price && product.promotional_price < product.price)) ? 'top-9' : 'top-2'}`} data-testid={`badge-novo-${product.id}`}>Novo</div>
+                           <div className={`absolute left-2 z-10 flux-badge-novo ${(isOfferLive(product) || (product.promotional_price && product.promotional_price < product.price)) ? 'top-9' : 'top-2'}`} data-testid={`badge-novo-${product.id}`}>Novo</div>
                          )}
 
                          {/* Galeria do card (catálogo) — passa as fotos ao TOQUE (dedo parado) */}
