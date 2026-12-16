@@ -22,7 +22,7 @@ export async function upsertProduct(product) {
     sku: product.sku || '',
     name: product.name || '',
     price: Number(product.price || 0),
-    category: product.category || 'GERAL',
+    category: String(product.category || 'GERAL').trim() || 'GERAL',
     subcategory: product.subcategory || null,
     image: product.image || '',
     stock: Number(product.stock || 0),

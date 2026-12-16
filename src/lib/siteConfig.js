@@ -21,6 +21,16 @@ export const DEFAULT_CONFIG = {
   catalogSortMode: 'inteligente',
 };
 
+// Chaves de category_images sem espacos nas pontas ('ÓCULOS ' -> 'ÓCULOS'),
+// casando com a categoria normalizada dos produtos — senao o tile unico
+// perderia a foto configurada e cairia na foto da primeira peca.
+const normalizeCategoryImages = (ci) => {
+  if (!ci || typeof ci !== 'object' || Array.isArray(ci)) return {};
+  const out = {};
+  Object.entries(ci).forEach(([k, v]) => { out[String(k).trim()] = v; });
+  return out;
+};
+
 // row supabase -> shape usado no app (camelCase)
 const rowToConfig = (row) => ({
   brandName: row.brand_name || DEFAULT_CONFIG.brandName,
@@ -31,7 +41,7 @@ const rowToConfig = (row) => ({
   logoUrl: row.logo_url || DEFAULT_CONFIG.logoUrl,
   logoZoom: Number(row.logo_zoom || 1.5),
   marqueePhrases: Array.isArray(row.marquee_phrases) ? row.marquee_phrases : DEFAULT_CONFIG.marqueePhrases,
-  category_images: (row.category_images && typeof row.category_images === 'object') ? row.category_images : {},
+  category_images: normalizeCategoryImages(row.category_images),
   offerCampaignOrder: Array.isArray(row.offer_campaign_order) && row.offer_campaign_order.length > 0
     ? row.offer_campaign_order
     : DEFAULT_CONFIG.offerCampaignOrder,
@@ -64,7 +74,7 @@ export async function upsertSiteConfig(config) {
     logo_url: String(config.logoUrl || ''),
     logo_zoom: Number(config.logoZoom || 1.5),
     marquee_phrases: Array.isArray(config.marqueePhrases) ? config.marqueePhrases : [],
-    category_images: (config.category_images && typeof config.category_images === 'object') ? config.category_images : {},
+    category_images: normalizeCategoryImages(config.category_images),
     offer_campaign_order: Array.isArray(config.offerCampaignOrder) && config.offerCampaignOrder.length > 0
       ? config.offerCampaignOrder
       : DEFAULT_CONFIG.offerCampaignOrder,

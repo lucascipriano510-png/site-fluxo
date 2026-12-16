@@ -224,7 +224,15 @@ function App() {
       return next;
     });
   };
-  const products = productsRaw;
+  // Categoria sem espacos nas pontas: no banco ha 'ÓCULOS ' (espaco no fim)
+  // e 'ÓCULOS' — sem trim o Set de categorias criava DOIS tiles iguais e o
+  // filtro de cada um escondia as pecas do outro. Normalizar aqui cobre
+  // cache, boot (index.html) e fetch; preco/estoque/titulo intactos.
+  const products = useMemo(() => (productsRaw || []).map(p => (
+    p && typeof p.category === 'string' && p.category !== p.category.trim()
+      ? { ...p, category: p.category.trim() }
+      : p
+  )), [productsRaw]);
 
   const CONFIG_CACHE_KEY = '@fluxo:config-cache-v1';
   // Janela de PINTURA (não de rede): config de até 24h atrás pinta na hora e o
@@ -435,7 +443,7 @@ function App() {
     if (typeof window === 'undefined') return {};
     const sp = new URLSearchParams(window.location.search);
     return {
-      categoria: (sp.get('categoria') || 'TODOS').toUpperCase(),
+      categoria: (sp.get('categoria') || 'TODOS').trim().toUpperCase(),
       sub: (sp.get('sub') || 'TODOS').toUpperCase(),
       tamanho: (sp.get('tamanho') || 'TODOS').toUpperCase(),
       busca: sp.get('busca') || '',

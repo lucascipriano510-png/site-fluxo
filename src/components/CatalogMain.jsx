@@ -805,7 +805,11 @@ const CatalogMain = ({
                                  ) : (
                                    <span
                                      key={s.name}
-                                     className="relative w-[22px] h-[22px] flex items-center justify-center text-[10px] font-bold text-white/95 border-r border-white/10 last:border-r-0"
+                                     // Nome longo (PADRAO de bone/cinto/oculos) nao cabe nos
+                                     // 22px fixos e o overflow-hidden do selo cortava as
+                                     // pontas ("ADRA"): chip cresce com o texto, sem mudar
+                                     // o visual dos tamanhos curtos (M, G, 42...).
+                                     className={`relative h-[22px] flex items-center justify-center text-white/95 border-r border-white/10 last:border-r-0 whitespace-nowrap ${String(s.name).length > 2 ? 'min-w-[22px] px-1.5 text-[9px] font-black uppercase tracking-wide' : 'w-[22px] text-[10px] font-bold'}`}
                                    >
                                      {s.name}
                                    </span>
