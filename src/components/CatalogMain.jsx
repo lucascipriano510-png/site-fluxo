@@ -687,6 +687,50 @@ const CatalogMain = ({
           );
         })()}
 
+        {/* KITS PRONTOS — carrossel na home (pedido da Vitoria 2026-12-16):
+            a área de kits sozinha não é intuitiva pra leigo; aqui o kit
+            aparece na jornada, tocar abre o modal com as peças vinculadas
+            e "Ver tudo" leva à área de kits filtrada. Só na home limpa. */}
+        {(() => {
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const kits = (products || []).filter(p => p.is_kit && p.is_active !== false && p.image);
+          if (!isDefaultView || kits.length === 0) return null;
+          return (
+            <section className="pt-1 animate-in" data-testid="kits-section">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <p className="flux-section-title flex items-center gap-2.5">
+                  <Zap size={12} className="text-amber-300 fill-amber-300" /> Kits prontos
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setKitsOnly(true); setCurrentPage(1); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+                  data-testid="kits-ver-tudo"
+                  className="flux-chip flux-chip--ghost"
+                >
+                  Ver tudo
+                </button>
+              </div>
+              <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory -mx-5 px-5 lg:mx-0 lg:px-0 pb-1" style={{ touchAction: 'pan-x pan-y', scrollPaddingLeft: '20px' }} data-testid="kits-rail">
+                {kits.map(p => {
+                  const live = isOfferLive(p);
+                  const eff = live ? offerPrice(p) : ((p.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p.price || 0));
+                  return (
+                    <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-44 lg:w-52 text-left group snap-start" data-testid={`kit-card-${p.id}`}>
+                      <div className="flux-rail-card aspect-[4/5] relative mb-2.5">
+                        <img src={optimizeImage(p.image, 500, 80)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
+                        <span className="flux-badge-kit">Kit</span>
+                      </div>
+                      <p className="flux-kit-name">{displayName(p)}</p>
+                      <p className="flux-rail-price">{formatBRL(eff)}</p>
+                      <p className="text-[9px] font-bold mt-0.5" style={{ color: '#32BCAD' }}>{formatBRL(eff * 0.95)} no Pix <span className="text-zinc-500 font-semibold">· 4x de {formatBRL(eff / 4)}</span></p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })()}
+
         {/* Vistos recentemente — trilha horizontal (só fora de busca, p/ não poluir) */}
         {recentlyViewedProducts.length > 0 && !searchActive && !searchFocused && (
           <div className="pt-1 animate-in">
