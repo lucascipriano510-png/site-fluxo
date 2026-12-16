@@ -2,6 +2,16 @@ import { Menu, ShoppingBag, User } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { pluralCat } from '../lib/catalogUi';
 import { optimizeImage } from '../lib/images';
+import { LOGO_NATAL } from '../lib/logoNatal';
+
+// Logo de Natal no cabeçalho só na temporada (até 25/12); depois volta sozinha
+// para a logo configurada. A versão de Natal já vem recortada, então o zoom
+// configurado (pensado pra logo quadrada) não se aplica a ela.
+const isNatalSeason = () => {
+  const now = new Date();
+  return now.getMonth() === 11 && now.getDate() <= 25;
+};
+const NATAL = isNatalSeason();
 
 // Logo passa pelo wsrv como toda imagem do site: upload cru de 1-5MB no
 // elemento mais visto de todos é contradição fatal (pesquisa módulo 4).
@@ -77,7 +87,7 @@ const HeaderBar = ({
             }}
             aria-label="Voltar ao início"
           >
-            {config.logoUrl ? (
+            {(NATAL || config.logoUrl) ? (
               <>
                 {/* MOBILE logo */}
                 <div
@@ -85,11 +95,11 @@ const HeaderBar = ({
                   style={{ width: '180px', maxWidth: '48vw', height: '70px', maxHeight: '70px' }}
                 >
                   <img
-                    src={optimizeImage(config.logoUrl, LOGO_W, 90)}
+                    src={optimizeImage(NATAL ? LOGO_NATAL : config.logoUrl, LOGO_W, 90)}
                     alt={config.brandName}
                     fetchPriority="high"
                     style={{
-                      transform: `scale(${config.logoZoom || 1})`,
+                      transform: `scale(${NATAL ? 1 : (config.logoZoom || 1)})`,
                       maxWidth: '180px',
                       maxHeight: '70px',
                       filter: liquidGlassPreview ? 'url(#flux-logo-black-key)' : undefined,
@@ -101,11 +111,11 @@ const HeaderBar = ({
                 {/* DESKTOP logo — container fixo, alinhado à esquerda */}
                 <div className="hidden lg:flex w-[160px] h-[58px] overflow-hidden shrink-0 items-center justify-start">
                   <img
-                    src={optimizeImage(config.logoUrl, LOGO_W, 90)}
+                    src={optimizeImage(NATAL ? LOGO_NATAL : config.logoUrl, LOGO_W, 90)}
                     alt={config.brandName}
                     fetchPriority="high"
                     style={{
-                      transform: `scale(${config.logoZoom || 1})`,
+                      transform: `scale(${NATAL ? 1 : (config.logoZoom || 1)})`,
                       transformOrigin: 'left center',
                       filter: liquidGlassPreview ? 'url(#flux-logo-black-key)' : undefined,
                       mixBlendMode: liquidGlassPreview ? 'normal' : undefined,
