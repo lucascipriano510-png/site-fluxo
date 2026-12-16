@@ -1,5 +1,5 @@
 // FLUXO OUTLET — /sitemap.xml (Vercel Function)
-// Sitemap gerado do Supabase: home + /p/:sku de cada produto ativo.
+// Sitemap gerado do Supabase: home + /p/:sku de cada produto ativo (kits inclusos).
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://tapgnlrjhrhewqlpahvg.supabase.co';
 // Mesmo fallback do supabaseClient.js — chave PUBLICÁVEL (pública por design).
 const ANON = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_XaGrDdX2df8qolf2WocwuQ_FsVP1-kW';
@@ -15,12 +15,16 @@ export default async function handler(req, res) {
     if (r.ok) rows = await r.json();
   } catch { /* sitemap mínimo */ }
 
-  const urls = [`<url><loc>${SITE}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`];
+  const urls = [
+    `<url><loc>${SITE}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`,
+    `<url><loc>${SITE}/?kits=1</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
+  ];
   for (const p of rows) {
-    if (p.is_active === false || p.is_kit === true || !p.image) continue;
+    // Kits entram também: /p/:sku resolve kit (OG + abre o KitModal no site).
+    if (p.is_active === false || !p.image) continue;
     const id = encodeURIComponent(String(p.sku || p.id));
     const mod = p.updated_at ? `<lastmod>${String(p.updated_at).slice(0, 10)}</lastmod>` : '';
-    urls.push(`<url><loc>${SITE}/p/${id}</loc>${mod}<changefreq>weekly</changefreq><priority>0.8</priority></url>`);
+    urls.push(`<url><loc>${SITE}/p/${id}</loc>${mod}<changefreq>weekly</changefreq><priority>${p.is_kit === true ? '0.7' : '0.8'}</priority></url>`);
   }
 
   res.statusCode = 200;

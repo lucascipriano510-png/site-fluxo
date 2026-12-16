@@ -15,6 +15,9 @@ import { hasSizeGuide } from './SizeGuideModal';
 import { isOfferLive, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
 import { buildMobileSrcSet, buildSrcSet, optimizeImage, supabaseTransform, warmImages } from '../lib/images';
 import { observarExposicao } from '../lib/attention';
+import PixIcon from './PixIcon';
+import { emitSignal } from '../lib/leadSignals';
+import { trackEvent } from '../lib/metaPixel';
 
 // ── PEÇA ÚNICA (pesquisa módulo 4 — escassez estrutural) ──
 // 78% do garimpo tem estoque 1: unidade singular de verdade, não "últimas
@@ -30,6 +33,67 @@ const PecaUnicaChip = () => {
     <span ref={ref} className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-[0.18em] text-flux bg-flux/8 border border-flux/25 rounded-full px-2.5 py-1">
       <Gem size={10}/> Peça única
     </span>
+  );
+};
+
+// Preço efetivo da peça (oferta > promo > normal) — mesma regra do card.
+const effectivePrice = (p) => isOfferLive(p)
+  ? offerPrice(p)
+  : ((p?.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p?.price || 0));
+
+// Linha Pix + parcelamento sob o preço. Oferta do Dia não acumula os 5% do
+// Pix (regra da sacola), então nela só o 4x aparece.
+const PriceExtras = ({ product }) => {
+  const eff = effectivePrice(product);
+  if (!(eff > 0)) return null;
+  const live = isOfferLive(product);
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1" data-testid="product-price-extras">
+      {!live && (
+        <span className="flex items-center gap-1.5 text-[12px] font-black" style={{ color: '#32BCAD' }}>
+          <PixIcon size={13} /> {formatBRL(eff * 0.95)} no Pix <span className="text-zinc-500 font-bold">(5% OFF)</span>
+        </span>
+      )}
+      <span className="text-[12px] font-bold text-zinc-400">
+        ou 4x de {formatBRL(eff / 4)} sem juros
+      </span>
+    </div>
+  );
+};
+
+// Botão WhatsApp direto da página da peça — mesmo padrão/mensagem do card
+// do catálogo (nome, SKU, categoria, preço e link /p/sku), com o tamanho
+// escolhido quando já houver um.
+const WhatsAppProductButton = ({ product, config, selectedSizes }) => {
+  const sizes = Object.keys(selectedSizes || {}).filter(k => selectedSizes[k] > 0);
+  const eff = effectivePrice(product);
+  const priceLine = isOfferLive(product)
+    ? `🔥 OFERTA DO DIA (-${offerPercent(product)}%): R$ ${eff.toFixed(2).replace('.', ',')} (de R$ ${(product.price || 0).toFixed(2).replace('.', ',')})`
+    : `Preço: R$ ${eff.toFixed(2).replace('.', ',')}`;
+  const text = `Olá! Tenho interesse em um produto da Fluxo Outlet 👇\n\n*${product.name}*\nSKU: ${product.sku || 'N/A'}\nCategoria: ${product.category || ''}${product.subcategory ? ' > ' + product.subcategory : ''}${sizes.length ? `\nTamanho: ${sizes.join(', ')}` : ''}\n${priceLine}\nLink: https://www.fluxooutlet.com.br/p/${product.sku}\n\nPodem me ajudar?`;
+  return (
+    <a
+      href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g, '')}?text=${encodeURIComponent(text)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="product-whatsapp"
+      onClick={() => { try { emitSignal('whatsapp_produto', { product, meta: { via: 'pagina_produto' } }); trackEvent('Lead', { value: eff, content_name: product.name, content_ids: product.sku ? [String(product.sku)] : undefined, content_type: 'product' }); } catch {} }}
+      className="flex items-center justify-center gap-2 w-full touch-manipulation transition-colors active:scale-[0.98]"
+      style={{
+        minHeight: '48px', borderRadius: '12px',
+        border: '1px solid #25D366', color: '#25D366',
+        fontSize: '11px', fontWeight: 800,
+        letterSpacing: '0.08em', textTransform: 'uppercase',
+        background: 'transparent', textDecoration: 'none',
+      }}
+      onMouseEnter={e => e.currentTarget.style.background = 'rgba(37,211,102,0.08)'}
+      onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="#25D366" style={{ flexShrink: 0 }} aria-hidden="true">
+        <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
+      </svg>
+      Chamar no WhatsApp
+    </a>
   );
 };
 
@@ -298,6 +362,8 @@ const ProductPageOverlay = ({
                   )}
                 </div>
 
+                <div className="-mt-4"><PriceExtras product={selectedProduct} /></div>
+
                 {/* ── COMO ELA VESTE ── unidade explorável de caimento (só calça jogador);
                     vem ANTES do tamanho de propósito: desarma a dúvida, aí o cliente escolhe */}
                 <ComoVeste product={selectedProduct} whatsapp={config?.whatsapp} onOpenSizeGuide={() => setShowSizeGuide(true)} />
@@ -319,6 +385,7 @@ const ProductPageOverlay = ({
                     onPick={handleSizeSelect}
                     onAlert={(size) => setStockAlertTarget({ product: selectedProduct, size })}
                   />
+                  <WhatsAppProductButton product={selectedProduct} config={config} selectedSizes={selectedSizes} />
                 </div>
 
                 {/* ── SOBRE A PEÇA ── descrição da vitrine + material/cor (só se existir) */}
@@ -516,8 +583,11 @@ const ProductPageOverlay = ({
                       <span className="text-xl font-bold text-zinc-500 line-through tabular-nums">{formatBRL(selectedProduct.price || 0)}</span>
                     </div>
                   ) : (
-                    <p className="text-5xl font-black tracking-tighter tabular-nums mb-8" style={{ color: 'var(--text-primary)' }}>{formatBRL(selectedProduct.price || 0)}</p>
+                    <p className="text-5xl font-black tracking-tighter tabular-nums" style={{ color: 'var(--text-primary)' }}>{formatBRL(selectedProduct.price || 0)}</p>
                   )}
+                  <div className="mt-3 mb-8">
+                    <PriceExtras product={selectedProduct} />
+                  </div>
 
                   {/* Como ela veste — unidade explorável de caimento (só calça jogador), antes do tamanho */}
                   {hasComoVeste(selectedProduct) && (
@@ -553,6 +623,10 @@ const ProductPageOverlay = ({
                     label={Object.keys(selectedSizes).length === 0 ? 'Escolha um Tamanho' : `Adicionar à Sacola — ${Object.values(selectedSizes).reduce((a,b)=>a+b,0)} ${Object.values(selectedSizes).reduce((a,b)=>a+b,0) === 1 ? 'peça' : 'peças'}`}
                     size="cart"
                   />
+
+                  <div className="mt-3">
+                    <WhatsAppProductButton product={selectedProduct} config={config} selectedSizes={selectedSizes} />
+                  </div>
 
                   {/* Sobre a peça — descrição da vitrine + material/cor (só se existir) */}
                   {(selectedProduct.description || selectedProduct.material || selectedProduct.color) && (

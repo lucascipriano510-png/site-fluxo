@@ -10,19 +10,20 @@ import LiquidMetalCheckoutButton from './LiquidMetalCheckoutButton';
 import { ArrowRight, ChevronLeft, Eye, Flame, Package, Plus, Search, Truck, X, Zap } from 'lucide-react';
 import SearchDropBar from './SearchDropBar';
 import { CAMPAIGN_LABELS, OFFER_CAMPAIGNS, isOfferLive, offerCampaign, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
-import { colorDot, pluralCat } from '../lib/catalogUi';
+import { PRICE_RANGES, brandOfSubcategory, colorDot, pluralCat } from '../lib/catalogUi';
 import { emitSignal } from '../lib/leadSignals';
 import { trackEvent } from '../lib/metaPixel';
 import { formatBRL } from '../lib/format';
 import { getCatImgData, optimizeImage } from '../lib/images';
 import { hasMyNumber, marcarMeuNumeroExposto } from '../lib/mySize';
-import { estaNaMira } from '../lib/intentEngine';
+import { estaNaMira, getProductRecencyTimestamp } from '../lib/intentEngine';
 import { AnimatePresence, motion } from 'framer-motion';
 import { isLowEndDevice } from '../lib/deviceTier';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const CatalogMain = ({
   activeCollectionFilter,
+  availableBrands,
   availableColors,
   availableSizes,
   availableSubcategories,
@@ -49,6 +50,7 @@ const CatalogMain = ({
   searchActive,
   searchIntent,
   searchQuery,
+  selectedBrand,
   selectedCategory,
   selectedColor,
   selectedProduct,
@@ -63,6 +65,7 @@ const CatalogMain = ({
   setPriceRange,
   setRatingsMap,
   setSearchQuery,
+  setSelectedBrand,
   setSelectedCategory,
   setSelectedColor,
   setSelectedProduct,
@@ -120,6 +123,13 @@ const CatalogMain = ({
     });
     return map;
   }, [products]);
+  // NOVIDADES: peças mais recentes do catálogo (created_at, senão id) com
+  // estoque — alimentam a seção Novidades e o selo NOVO no card da grade.
+  const newestProducts = React.useMemo(() => (products || [])
+    .filter(p => !p.is_kit && p.is_active !== false && (p.stock || 0) > 0)
+    .sort((a, b) => getProductRecencyTimestamp(b) - getProductRecencyTimestamp(a) || (Number(b.id) || 0) - (Number(a.id) || 0))
+    .slice(0, 10), [products]);
+  const newestIds = React.useMemo(() => new Set(newestProducts.map(p => p.id)), [newestProducts]);
   const displayName = (product) => {
     const base = String(product?.name || '').trim();
     if (!base || (nameCounts.get(base.toLowerCase()) || 0) <= 1) return base;
@@ -289,10 +299,35 @@ const CatalogMain = ({
         </div>
         )}
 
-        {!searchMode && !kitsOnly && selectedCategory !== 'TODOS' && availableSubcategories.length > 1 && (
+        {/* Filtro de MARCA — visível já na home. Marca deriva da subcategoria
+            (lista de marcas conhecidas); modelo (Jogador/Destroyed/Linho)
+            não entra aqui, fica na barra de modelos abaixo. */}
+        {!searchMode && !kitsOnly && (availableBrands || []).length > 1 && (
+          <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center" data-testid="brand-bar">
+            <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500 shrink-0">Marca</span>
+            <button onClick={() => setSelectedBrand('TODOS')} data-testid="brand-filter-TODOS" className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${selectedBrand === 'TODOS' ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>Todas</button>
+            {availableBrands.map(({ brand, count }) => (
+              <button key={brand} onClick={() => setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand)} data-testid={`brand-filter-${brand}`} className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${selectedBrand === brand ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>{brand} <span className="opacity-50">{count}</span></button>
+            ))}
+          </div>
+        )}
+
+        {/* Filtro de PREÇO por faixa (a busca segue entendendo "até 100") */}
+        {!searchMode && !kitsOnly && (
+          <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center" data-testid="price-bar">
+            <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500 shrink-0">Preço</span>
+            <button onClick={() => setPriceRange('TODOS')} data-testid="price-filter-TODOS" className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${priceRange === 'TODOS' ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>Todos</button>
+            {PRICE_RANGES.map(r => (
+              <button key={r.key} onClick={() => setPriceRange(priceRange === r.key ? 'TODOS' : r.key)} data-testid={`price-filter-${r.key}`} className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${priceRange === r.key ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>{r.label}</button>
+            ))}
+          </div>
+        )}
+
+        {/* Modelos da categoria (subcategorias que NÃO são marca) */}
+        {!searchMode && !kitsOnly && selectedCategory !== 'TODOS' && availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).length > 1 && (
           <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center" data-testid="subcategory-bar">
-            {availableSubcategories.map(sub => (
-              <button key={sub} onClick={() => setSelectedSubcategory(sub)} data-testid={`subcategory-filter-${sub}`} className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${selectedSubcategory === sub ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>{sub === 'TODOS' ? 'Todas subcategorias' : sub}</button>
+            {availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).map(sub => (
+              <button key={sub} onClick={() => setSelectedSubcategory(sub)} data-testid={`subcategory-filter-${sub}`} className={`px-3.5 py-1.5 rounded-lg text-[9px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation ${selectedSubcategory === sub ? 'bg-white/90 text-zinc-950 border-white' : 'bg-transparent text-zinc-500 border-white/10 hover:text-white hover:border-white/30'}`}>{sub === 'TODOS' ? 'Todos os modelos' : sub}</button>
             ))}
           </div>
         )}
@@ -333,9 +368,10 @@ const CatalogMain = ({
           </div>
         )}
 
-        {/* Filtro de COR — só dentro de uma categoria (evita poluir o home) */}
-        {!searchMode && !kitsOnly && selectedCategory !== 'TODOS' && availableColors.length > 1 && (
-          <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center">
+        {/* Filtro de COR — também na home (cor é decisão de compra) */}
+        {!searchMode && !kitsOnly && availableColors.length > 1 && (
+          <div className="flex gap-2 overflow-x-auto no-scrollbar mask-linear native-x-scroll items-center" data-testid="color-bar">
+            <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500 shrink-0">Cor</span>
             {availableColors.map(c => {
               const active = selectedColor === c;
               const dot = c !== 'TODOS' ? colorDot(c) : null;
@@ -351,13 +387,10 @@ const CatalogMain = ({
           </div>
         )}
 
-        {/* Filtro de FAIXA DE PREÇO removido a pedido do dono (2026-07-11):
-            loja não é caça-oferta, preços padronizados — a busca ainda entende
-            "até 100" etc. via searchIntent, que cobre quem pensa em preço. */}
 
         {/* OFERTAS — carrosséis por campanha (Dia/Semana/Mês), na ordem do Setup */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
           if (!isDefaultView) return null;
           const orderCfg = Array.isArray(config?.offerCampaignOrder) && config.offerCampaignOrder.length > 0 ? config.offerCampaignOrder : OFFER_CAMPAIGNS;
           const campaignsOrdered = [...orderCfg.filter(c => OFFER_CAMPAIGNS.includes(c)), ...OFFER_CAMPAIGNS.filter(c => !orderCfg.includes(c))];
@@ -466,7 +499,7 @@ const CatalogMain = ({
 
         {/* DESTAQUES */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
           if (!isDefaultView) return null;
           const featured = (products || [])
             .filter(p => p.featured && (p.is_kit || (p.stock || 0) > 0))
@@ -574,7 +607,7 @@ const CatalogMain = ({
 
         {/* SUB-BANNER (meio) — vídeo/faixa entre Destaques e Peças */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
           if (!isDefaultView || !midBanner) return null;
           // Destino do CTA = campanha atual do sub-banner (hoje: bermudas destroyed).
           const goToCampaign = () => navigateToSubcategory('BERMUDA', 'DESTROYED');
@@ -585,7 +618,7 @@ const CatalogMain = ({
             (O spotlight "A mais pedida" foi removido em 2026-07-11: brigava
             com a seção "Em Destaque", que já faz o papel de vitrine premium.) */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
           if (!isDefaultView) return null;
           return (
             <div className="-mx-6 lg:mx-0 marquee-wrap" aria-hidden="true">
@@ -601,6 +634,47 @@ const CatalogMain = ({
                 ))}
               </div>
             </div>
+          );
+        })()}
+
+        {/* NOVIDADES — peças mais recentes (created_at/id) com estoque, só na
+            home limpa. "Ver todas" ordena a grade por novidades. */}
+        {(() => {
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          if (!isDefaultView || newestProducts.length === 0) return null;
+          return (
+            <section className="pt-1 animate-in" data-testid="novidades-section">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <p className="text-[10px] font-black uppercase tracking-widest text-white/90 flex items-center gap-2">
+                  <Zap size={12} className="text-flux" /> Novidades
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setSortMode('novidades'); setCurrentPage(1); document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+                  data-testid="novidades-ver-todas"
+                  className="text-[9px] font-black uppercase tracking-widest text-zinc-400 hover:text-white border border-white/10 hover:border-white/30 rounded-full px-3 py-1.5 touch-manipulation active:scale-95 transition-all"
+                >
+                  Ver todas
+                </button>
+              </div>
+              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 lg:mx-0 lg:px-0" style={{ touchAction: 'pan-x pan-y' }} data-testid="novidades-rail">
+                {newestProducts.map(p => {
+                  const live = isOfferLive(p);
+                  const eff = live ? offerPrice(p) : ((p.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p.price || 0));
+                  return (
+                    <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-36 lg:w-44 text-left group" data-testid={`novidade-card-${p.id}`}>
+                      <div className="aspect-[4/5] rounded-xl overflow-hidden bg-zinc-900 border border-white/5 relative mb-1.5">
+                        <img src={optimizeImage(p.image, 400, 80)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
+                        <span className="absolute top-1.5 left-1.5 z-10 bg-white text-zinc-950 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md">Novo</span>
+                      </div>
+                      <p className="text-[9px] font-black uppercase text-zinc-300 truncate">{displayName(p)}</p>
+                      <p className="text-[11px] font-black text-flux">{formatBRL(eff)}</p>
+                      {!live && <p className="text-[9px] font-bold" style={{ color: '#32BCAD' }}>{formatBRL(eff * 0.95)} no Pix</p>}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           );
         })()}
 
@@ -624,7 +698,7 @@ const CatalogMain = ({
         )}
 
         {(filteredProducts.length > 0 || searchMode) && (
-          <div className="flex items-center justify-between gap-3 pt-1 animate-in">
+          <div id="products-grid-anchor" className="flex items-center justify-between gap-3 pt-1 animate-in" style={{ scrollMarginTop: '88px' }}>
             <span className="text-[10px] font-black uppercase tracking-widest text-white/90 shrink-0">{searchMode ? 'Produtos Disponíveis' : 'Peças Disponíveis'}</span>
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="text-[9px] font-bold uppercase tracking-[0.2em] text-zinc-300 flex items-center gap-1.5 shrink-0" data-testid="products-count">
@@ -666,6 +740,14 @@ const CatalogMain = ({
                <Package size={48} className="mx-auto mb-4 text-zinc-600"/>
                <h3 className="font-black uppercase text-sm tracking-widest text-zinc-400">Nenhum produto encontrado</h3>
                <p className="text-[10px] text-zinc-400 uppercase mt-2">Tente buscar por outro termo ou categoria.</p>
+               <button
+                 type="button"
+                 onClick={() => { setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setSelectedColor('TODOS'); setPriceRange('TODOS'); setKitsOnly(false); setSearchQuery(''); setActiveCollectionFilter(null); setSelectionSkus(null); setNoveltyMode(false); }}
+                 data-testid="limpar-filtros"
+                 className="mt-5 border border-white/25 text-white text-[10px] font-black uppercase tracking-widest px-5 py-2.5 rounded-full hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation"
+               >
+                 Limpar filtros
+               </button>
            </div>
         ) : (
            <>
@@ -761,6 +843,11 @@ const CatalogMain = ({
                              </div>
                            );
                          })()}
+
+                         {/* Selo NOVO — peça entre as mais recentes do catálogo */}
+                         {!isOutOfStock && newestIds.has(product.id) && (
+                           <div className={`absolute left-2 z-10 bg-white text-zinc-950 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md shadow-[0_2px_8px_rgba(0,0,0,0.35)] ${(isOfferLive(product) || (product.promotional_price && product.promotional_price < product.price)) ? 'top-9' : 'top-2'}`} data-testid={`badge-novo-${product.id}`}>Novo</div>
+                         )}
 
                          {/* Galeria do card (catálogo) — passa as fotos ao TOQUE (dedo parado) */}
                          <AutoScrollGallery count={[product.image, ...((Array.isArray(product.gallery) ? product.gallery : []))].filter(Boolean).length}>
@@ -904,6 +991,12 @@ const CatalogMain = ({
                               <span style={{ fontSize: '8.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
                                 Frete grátis · {(config?.location || 'Uberaba').split(',')[0].trim()}
                               </span>
+                              {product.color && (
+                                <span className="ml-auto flex items-center gap-1 shrink-0" style={{ fontSize: '8.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#A1A1AA' }}>
+                                  <span className="w-2 h-2 rounded-full border border-white/25 inline-block" style={{ background: colorDot(product.color) || '#71717A' }} />
+                                  {product.color}
+                                </span>
+                              )}
                             </div>
                           )}
 

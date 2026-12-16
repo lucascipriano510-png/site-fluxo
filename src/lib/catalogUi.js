@@ -31,3 +31,51 @@ export const pluralCat = (cat) => {
   if (!c || c === 'TODOS') return c;
   return /s$/i.test(c) ? c : `${c}S`;
 };
+
+// ── MARCA × MODELO ──────────────────────────────────────────────────────
+// A subcategoria mistura os dois: LACOSTE/GUCCI/BOSS são marca; JOGADOR/
+// DESTROYED/LINHO/BASICA são modelo/tecido. O filtro de marca deriva da
+// subcategoria SÓ quando ela é uma marca conhecida — modelo não vira marca
+// e peça sem marca conhecida simplesmente não entra no filtro de marca
+// (continua achável por categoria, busca e modelo).
+export const KNOWN_BRANDS = {
+  'ARMANI': 'Armani',
+  'LV': 'Louis Vuitton',
+  'LOUIS VUITTON': 'Louis Vuitton',
+  'GUCCI': 'Gucci',
+  'LACOSTE': 'Lacoste',
+  'NIKE': 'Nike',
+  'BOSS': 'Boss',
+  'HUGO BOSS': 'Boss',
+  'BALMAIN': 'Balmain',
+  'BURBERRY': 'Burberry',
+  'PUMA': 'Puma',
+  'DIOR': 'Dior',
+  'DG': 'Dolce & Gabbana',
+  'DOLCE & GABBANA': 'Dolce & Gabbana',
+  'BALENCIAGA': 'Balenciaga',
+  'PRADA': 'Prada',
+  'VERSACE': 'Versace',
+  'CALVIN KLEIN': 'Calvin Klein',
+  'ZARA': 'Zara',
+  'ADIDAS': 'Adidas',
+  'DIESEL': 'Diesel',
+  'QUICKSILVER': 'Quiksilver',
+  'CASA BLANCA': 'Casablanca',
+  'CASABLANCA': 'Casablanca',
+  'RALPH LAUREN': 'Ralph Lauren',
+  'TOMMY HILFIGER': 'Tommy Hilfiger',
+  'NEW BALANCE': 'New Balance',
+  'FENDI': 'Fendi',
+  'GIVENCHY': 'Givenchy',
+  'OFF-WHITE': 'Off-White',
+  'KENZO': 'Kenzo',
+  'MOSCHINO': 'Moschino',
+  'PHILIPP PLEIN': 'Philipp Plein',
+  'EMPORIO ARMANI': 'Armani',
+};
+// Marca (rótulo de exibição) de uma subcategoria, ou null se for modelo.
+export const brandOfSubcategory = (sub) =>
+  KNOWN_BRANDS[String(sub || '').trim().toUpperCase()] || null;
+// Marca de um produto (via subcategoria), ou null.
+export const brandOf = (product) => brandOfSubcategory(product?.subcategory);

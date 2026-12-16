@@ -89,7 +89,7 @@ const DEFAULT_CONFIG = {
 // Componentes folha e helpers extraídos do App.jsx (sem mudança de lógica):
 import { useVisualViewportFrame } from './hooks/useVisualViewportFrame';
 import AdminTabErrorBoundary from './components/AdminTabErrorBoundary';
-import { PRICE_RANGES, colorDot, pluralCat } from './lib/catalogUi';
+import { PRICE_RANGES, brandOf, colorDot, pluralCat } from './lib/catalogUi';
 import ProductImage from './components/ProductImage';
 import ProductVideoPip from './components/ProductVideoPip';
 import StockAlertModal from './components/StockAlertModal';
@@ -448,6 +448,7 @@ function App() {
       tamanho: (sp.get('tamanho') || 'TODOS').toUpperCase(),
       busca: sp.get('busca') || '',
       kits: sp.get('kits') === '1',
+      marca: sp.get('marca') || 'TODOS',
       colecao: sp.get('colecao') || null,
       selecao: sp.get('selecao') || null,
     };
@@ -457,6 +458,9 @@ function App() {
   const [searchQuery, setSearchQuery] = useState(_initialUrlFilters.busca || '');
   const [selectedSize, setSelectedSize] = useState(_initialUrlFilters.tamanho || 'TODOS');
   const [selectedColor, setSelectedColor] = useState('TODOS');
+  // Filtro de MARCA (derivado da subcategoria via KNOWN_BRANDS — modelo tipo
+  // Jogador/Destroyed não vira marca). 'TODOS' = sem filtro.
+  const [selectedBrand, setSelectedBrand] = useState(_initialUrlFilters.marca || 'TODOS');
   const [priceRange, setPriceRange] = useState('TODOS');
   const [kitsOnly, setKitsOnly] = useState(!!_initialUrlFilters.kits);
   // Ordenação escolhida pelo cliente: relevancia (padrão) | preco_asc | preco_desc | novidades
@@ -1358,7 +1362,12 @@ function App() {
         ...(cupomAtivo ? [
           `🎟️ Cupom ${cupomAtivo}: -R$ ${cupomDiscount.toFixed(2)}`,
         ] : []),
-        `💰 Total: R$ ${totalPedido.toFixed(2)}`,
+        // DOIS totais, iguais aos da sacola: a sacola mostra o total no Pix,
+        // então a mensagem leva o normal E o Pix — sem surpresa de valor.
+        `💰 Total: R$ ${totalPedido.toFixed(2)} (em até 4x sem juros)`,
+        ...(pixDiscount > 0
+          ? [`⚡ No Pix (5% OFF): R$ ${totalComPix.toFixed(2)}`]
+          : []),
         ``,
         `⚡ Enviado via ${config.brandName}`,
       ].join('\n');
@@ -1399,7 +1408,9 @@ function App() {
       setWhatsappLink(whatsappUrl);
       setCheckoutOrderNumber(orderNum);
       setCheckoutSuccess(true);   // Mostra tela de sucesso
-      setCart([]);
+      // A sacola NÃO limpa aqui: os itens ficam até o cliente fechar a tela
+      // de sucesso (depois de abrir o WhatsApp). Se o popup for bloqueado,
+      // ele ainda tem a sacola e o botão "Enviar WhatsApp" da tela.
       showToast('Pedido registrado!', 'success');
 
       // Pequeno delay garante que o beacon do Pixel saia antes da nova aba
@@ -1438,6 +1449,7 @@ function App() {
       if (p.is_kit) return false;
       if (p.stock <= 0) return false;
       const matchesCat = selectedCategory === 'TODOS' || p.category === selectedCategory;
+      const matchesBrand = selectedBrand === 'TODOS' || brandOf(p) === selectedBrand;
       const matchesSub = selectedSubcategory === 'TODOS' || (p.subcategory || '').toUpperCase() === selectedSubcategory;
       const matchesSearch = productMatchesIntent(p, searchIntent);
       const sizeNorm = String(selectedSize || '').trim().toUpperCase();
@@ -1460,14 +1472,14 @@ function App() {
           if (r.max != null && eff > r.max) matchesPrice = false;
         }
       }
-      return matchesCat && matchesSub && matchesSearch && matchesSize && matchesCollection && matchesSelection && matchesColor && matchesPrice;
+      return matchesCat && matchesBrand && matchesSub && matchesSearch && matchesSize && matchesCollection && matchesSelection && matchesColor && matchesPrice;
     });
     if (!noveltyMode) return base;
     const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
     const recent = base.filter(p => getProductRecencyTimestamp(p) > thirtyDaysAgo);
     if (recent.length > 0) return recent;
     return [...base].sort((a, b) => getProductRecencyTimestamp(b) - getProductRecencyTimestamp(a)).slice(0, 8);
-  }, [noveltyMode, kitsOnly, selectedCategory, selectedSubcategory, searchIntent, selectedSize, selectedColor, priceRange, products, activeCollectionFilter, selectionSkus]);
+  }, [noveltyMode, kitsOnly, selectedCategory, selectedBrand, selectedSubcategory, searchIntent, selectedSize, selectedColor, priceRange, products, activeCollectionFilter, selectionSkus]);
 
   // Subcategorias disponíveis dentro da categoria atual (ignora produtos sem estoque)
   const availableSubcategories = useMemo(() => {
@@ -1481,6 +1493,30 @@ function App() {
     });
     return ['TODOS', ...Array.from(set)];
   }, [products, selectedCategory, activeCollectionFilter]);
+
+  // Marcas disponíveis (com estoque, fora kits) na categoria atual, com
+  // contagem — ordenadas da mais presente pra menos. Modelo não entra.
+  const availableBrands = useMemo(() => {
+    const counts = new Map();
+    (products || []).forEach(p => {
+      if (p.is_kit || p.is_active === false || (p.stock || 0) <= 0) return;
+      if (selectedCategory !== 'TODOS' && p.category !== selectedCategory) return;
+      const brand = brandOf(p);
+      if (brand) counts.set(brand, (counts.get(brand) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .map(([brand, count]) => ({ brand, count }))
+      .sort((a, b) => b.count - a.count || a.brand.localeCompare(b.brand));
+  }, [products, selectedCategory]);
+
+  // Marca selecionada que não existe mais na categoria atual volta pra TODOS
+  // (só depois que o catálogo carregou, pra não apagar o ?marca= da URL).
+  useEffect(() => {
+    if (!productsLoaded || selectedBrand === 'TODOS') return;
+    if (availableBrands.length > 0 && !availableBrands.some(b => b.brand === selectedBrand)) {
+      setSelectedBrand('TODOS');
+    }
+  }, [availableBrands, selectedBrand, productsLoaded]);
 
   const _subValidated = React.useRef(false);
   useEffect(() => {
@@ -1531,6 +1567,7 @@ function App() {
         };
         setOrDel('categoria', selectedCategory, 'TODOS');
         setOrDel('sub', selectedSubcategory, 'TODOS');
+        setOrDel('marca', selectedBrand, 'TODOS');
         setOrDel('tamanho', selectedSize, 'TODOS');
         setOrDel('busca', (searchQuery || '').trim(), '');
         setOrDel('kits', kitsOnly ? '1' : '', '');
@@ -1544,7 +1581,7 @@ function App() {
       } catch {}
     }, 200);
     return () => clearTimeout(handle);
-  }, [selectedCategory, selectedSubcategory, selectedSize, searchQuery, kitsOnly, activeCollectionFilter, selectionSkus]);
+  }, [selectedCategory, selectedBrand, selectedSubcategory, selectedSize, searchQuery, kitsOnly, activeCollectionFilter, selectionSkus]);
 
   // (O "voltar" agora é gerenciado pela ÂNCORA DE HISTÓRICO mais abaixo —
   //  fecha a camada do topo / pede confirmação de saída. A URL continua
@@ -1714,7 +1751,7 @@ function App() {
   useEffect(() => {
     if (isFirstFilterRun.current) { isFirstFilterRun.current = false; return; }
     setCurrentPage(1);
-  }, [selectedCategory, selectedSubcategory, searchQuery, selectedSize, selectedColor, priceRange, activeCollectionFilter]);
+  }, [selectedCategory, selectedBrand, selectedSubcategory, searchQuery, selectedSize, selectedColor, priceRange, activeCollectionFilter]);
   // Se a página atual ficar fora do range (ex.: filtro reduziu lista), corrige.
   // Só corrige depois que a carga remota terminou — evita /pagina2 voltar para / na primeira renderização.
   useEffect(() => {
@@ -1753,6 +1790,7 @@ function App() {
   // ──────────────────────────────────────────────────────────────
   const filtersActive = (
     selectedCategory !== 'TODOS' ||
+    selectedBrand !== 'TODOS' ||
     (selectedSize && selectedSize !== 'TODOS') ||
     selectedColor !== 'TODOS' ||
     priceRange !== 'TODOS' ||
@@ -1766,7 +1804,7 @@ function App() {
     !!stockAlertTarget && (() => setStockAlertTarget(null)),
     showSizeGuide      && (() => setShowSizeGuide(false)),
     !!infoPage         && (() => setInfoPage(null)),
-    showLeadModal     && (() => { setShowLeadModal(false); setCheckoutSuccess(false); }),
+    showLeadModal     && (() => { setShowLeadModal(false); if (checkoutSuccess) setCart([]); setCheckoutSuccess(false); }),
     isCartModalOpen   && (() => setIsCartModalOpen(false)),
     showCart          && (() => setShowCart(false)),
     showUserDrawer    && (() => setShowUserDrawer(false)),
@@ -1774,7 +1812,7 @@ function App() {
     showAdminLogin    && (() => setShowAdminLogin(false)),
     !!selectedProduct && (() => { setSelectedProduct(null); setSelectedSizes({}); }),
     filtersActive     && (() => {
-      setSelectedCategory('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS');
+      setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS');
       setSelectedColor('TODOS'); setPriceRange('TODOS'); setKitsOnly(false);
       setActiveCollectionFilter(null); setSearchQuery('');
     }),
@@ -1864,12 +1902,13 @@ function App() {
       if (p.stock <= 0 || p.is_kit) return;
       if (selectedCategory !== 'TODOS' && p.category !== selectedCategory) return;
       if (selectedSubcategory !== 'TODOS' && (p.subcategory || '').toUpperCase() !== selectedSubcategory) return;
+      if (selectedBrand !== 'TODOS' && brandOf(p) !== selectedBrand) return;
       if (activeCollectionFilter && p.collection_name !== activeCollectionFilter) return;
       if (p.color) set.add(String(p.color).toLowerCase());
       (Array.isArray(p.secondary_colors) ? p.secondary_colors : []).forEach(c => c && set.add(String(c).toLowerCase()));
     });
     return ['TODOS', ...Array.from(set)];
-  }, [products, selectedCategory, selectedSubcategory, activeCollectionFilter]);
+  }, [products, selectedCategory, selectedBrand, selectedSubcategory, activeCollectionFilter]);
 
   // Se a cor selecionada sumir da lista (troca de categoria), volta pra TODOS.
   useEffect(() => {
@@ -2158,9 +2197,62 @@ function App() {
 
       {/* Hero de vídeo da marca no lugar do carrossel (dono, 2026-07-11).
           Pra voltar: <BannerCarousel activeBanners={activeBanners} bannersLoaded={bannersLoaded} isAdmin={isAdmin} onCollectionFilter={setActiveCollectionFilter} /> */}
-      <HeroVideo />
+      {/* Hero com chamada curta sobre o vídeo (autoplay intocado): o cliente
+          que chega do anúncio entende a loja e tem pra onde tocar. */}
+      <div className="relative">
+        <HeroVideo />
+        <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/75 via-black/30 to-transparent pointer-events-none">
+          <div className="px-6 lg:px-10 pb-5 pt-14 lg:pb-8 flex items-end justify-between gap-4 lg:max-w-[1500px] lg:mx-auto">
+            <div className="min-w-0">
+              <p className="text-white font-black uppercase leading-[1.02] tracking-tight text-[22px] lg:text-4xl" style={{ textShadow: '0 2px 14px rgba(0,0,0,0.65)' }}>
+                Grife masculina<br/>em Uberaba
+              </p>
+              <p className="text-white/85 text-[11px] lg:text-[13px] font-bold mt-1.5" style={{ textShadow: '0 1px 8px rgba(0,0,0,0.7)' }}>
+                Entrega hoje na cidade · 5% OFF no Pix · até 4x sem juros
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              data-testid="hero-cta-categorias"
+              className="pointer-events-auto shrink-0 bg-white text-zinc-950 px-4 py-3 lg:px-6 lg:py-3.5 rounded-full font-black text-[10px] lg:text-[11px] uppercase tracking-[0.18em] shadow-[0_8px_30px_rgba(0,0,0,0.45)] active:scale-95 transition-transform touch-manipulation"
+            >
+              Ver categorias
+            </button>
+          </div>
+        </div>
+      </div>
 
-      <CatalogMain {...{ activeCollectionFilter, availableColors, availableSizes, availableSubcategories, bumpOffers, catRailRef, categories, config, currentPage, filteredProducts, handleProductClick, isDesktopViewport, kitsOnly, midBanner, navigateToSubcategory, noveltyMode, onCatRailScroll, paginatedProducts, prefersReducedMotion, priceRange, products, productsLoaded, ratingsMap, recentlyViewedProducts, searchActive, searchIntent, searchQuery, selectedCategory, selectedColor, selectedProduct, selectedSize, selectedSubcategory, selectionSkus, setActiveCollectionFilter, setCurrentPage, setDrawerTab, setKitsOnly, setNoveltyMode, setPriceRange, setRatingsMap, setSearchQuery, setSelectedCategory, setSelectedColor, setSelectedProduct, setSelectedSize, setSelectedSizes, setSelectedSubcategory, setSelectionSkus, setShowUserDrawer, setSortMode, showToast, sortMode, sortedProducts, totalPages, userProfile }} />
+      {/* Faixa de Natal — só na temporada (20/nov a 25/dez), só fatos que já
+          existem no site: entrega mesmo dia, Pix, 4x e a política de troca
+          publicada (7 dias, sem uso, com etiqueta). Sem oferta inventada. */}
+      {(() => {
+        const hoje = new Date();
+        const temporada = (hoje.getMonth() === 10 && hoje.getDate() >= 20) || (hoje.getMonth() === 11 && hoje.getDate() <= 25);
+        if (!temporada) return null;
+        return (
+          <section className="w-full px-6 lg:px-10 mt-5 lg:max-w-[1500px] lg:mx-auto" data-testid="faixa-natal">
+            <div className="rounded-2xl border border-white/10 px-5 py-4 lg:px-7 lg:py-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6" style={{ background: 'linear-gradient(120deg, rgba(127,29,29,0.32), rgba(9,9,11,0) 55%), var(--flux-surface)' }}>
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-black uppercase tracking-[0.3em] text-red-300/90">Natal na Fluxo</p>
+                <p className="text-white text-[13px] lg:text-sm font-bold leading-snug mt-1">
+                  Presente com troca de tamanho ou cor em até 7 dias — entrega no mesmo dia em Uberaba, 5% OFF no Pix ou até 4x sem juros.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                data-testid="faixa-natal-cta"
+                className="shrink-0 border border-white/25 text-white px-4 py-2.5 rounded-full font-black text-[10px] uppercase tracking-[0.18em] hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation"
+              >
+                Ver peças pra presentear
+              </button>
+            </div>
+          </section>
+        );
+      })()}
+
+      <CatalogMain {...{ activeCollectionFilter, availableBrands, availableColors, availableSizes, availableSubcategories, bumpOffers, catRailRef, categories, config, currentPage, filteredProducts, handleProductClick, isDesktopViewport, kitsOnly, midBanner, navigateToSubcategory, noveltyMode, onCatRailScroll, paginatedProducts, prefersReducedMotion, priceRange, products, productsLoaded, ratingsMap, recentlyViewedProducts, searchActive, searchIntent, searchQuery, selectedBrand, selectedCategory, selectedColor, selectedProduct, selectedSize, selectedSubcategory, selectionSkus, setActiveCollectionFilter, setCurrentPage, setDrawerTab, setKitsOnly, setNoveltyMode, setPriceRange, setRatingsMap, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedColor, setSelectedProduct, setSelectedSize, setSelectedSizes, setSelectedSubcategory, setSelectionSkus, setShowUserDrawer, setSortMode, showToast, sortMode, sortedProducts, totalPages, userProfile }} />
 
       {/* ── BLOCO DE CONFIANÇA — loja real e local (reforço antes do rodapé) ── */}
       <TrustBadges {...{ config }} />
@@ -2264,6 +2356,26 @@ function App() {
         </div>
       )}
 
+      {/* BOTÃO FLUTUANTE DE WHATSAPP — discreto, some quando uma camada de
+          compra está aberta e sobe acima da barra da sacola no mobile pra
+          nunca cobrir o CTA dela. */}
+      {!productPageOpen && !showCart && !isCartModalOpen && !showLeadModal && (
+        <a
+          href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g, '')}?text=${encodeURIComponent('Olá! Vim pelo site da Fluxo Outlet e quero ajuda pra escolher uma peça.')}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Falar com a Fluxo Outlet no WhatsApp"
+          data-testid="whatsapp-flutuante"
+          onClick={() => { try { emitSignal('whatsapp_flutuante', {}); } catch {} }}
+          className={`fixed right-4 md:right-6 z-[85] w-[52px] h-[52px] rounded-full flex items-center justify-center shadow-[0_10px_28px_rgba(0,0,0,0.5)] border border-white/15 active:scale-95 transition-transform touch-manipulation ${cart.length > 0 ? 'bottom-[104px] md:bottom-[104px]' : 'bottom-5 md:bottom-6'}`}
+          style={{ background: '#25D366', marginBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        >
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="#fff" aria-hidden="true">
+            <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
+          </svg>
+        </a>
+      )}
+
       {/* MODAL — Adicionado ao Carrinho */}
       {isCartModalOpen && (
         <div className="fixed inset-x-0 z-[200] flex items-end sm:items-center justify-center overflow-hidden" style={viewportOverlayStyle}>
@@ -2336,7 +2448,7 @@ function App() {
         }}
       />
 
-      <LeadModalOverlay {...{ cart, checkoutOrderNumber, checkoutSuccess, currentLead, handleFinalize, isLoading, setCheckoutSuccess, setCurrentLead, setShowLeadModal, showLeadModal, showToast, viewportOverlayStyle, whatsappLink }} />
+      <LeadModalOverlay {...{ cart, checkoutOrderNumber, checkoutSuccess, currentLead, handleFinalize, isLoading, onCloseSuccess: () => setCart([]), setCheckoutSuccess, setCurrentLead, setShowLeadModal, showLeadModal, showToast, viewportOverlayStyle, whatsappLink }} />
 
       <MyOrdersOverlay {...{ accountToken, myOrdersResults, setAuthForm, setAuthMode, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setShowMyOrders, setShowUserDrawer, showMyOrders, userProfile, viewportOverlayStyle }} />
 

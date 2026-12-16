@@ -10,6 +10,7 @@ const LeadModalOverlay = ({
   currentLead,
   handleFinalize,
   isLoading,
+  onCloseSuccess,
   setCheckoutSuccess,
   setCurrentLead,
   setShowLeadModal,
@@ -35,13 +36,13 @@ const LeadModalOverlay = ({
             exit={{ opacity: 0, y: 24, scale: 0.97 }}
             transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
             className="bg-zinc-950 w-full max-w-sm rounded-[32px] p-8 space-y-6 shadow-2xl border border-white/10 relative overflow-hidden">
-            <button onClick={() => { setShowLeadModal(false); setCheckoutSuccess(false); }} className="absolute top-5 right-5 text-zinc-500 bg-zinc-900 p-2 rounded-full touch-manipulation"><X size={16}/></button>
+            <button onClick={() => { setShowLeadModal(false); if (checkoutSuccess && onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }} className="absolute top-5 right-5 text-zinc-500 bg-zinc-900 p-2 rounded-full touch-manipulation"><X size={16}/></button>
             {checkoutSuccess ? (
               <div className="text-center relative z-10 space-y-2 mt-4 animate-in">
                  <div className="w-20 h-20 bg-flux/10 text-flux rounded-full flex items-center justify-center mx-auto mb-4 border border-flux/20"><CheckCircle2 size={40}/></div>
                  <h3 className="text-2xl font-black uppercase text-white tracking-tighter">Pedido Pronto!</h3>
                  <div className="inline-block bg-gunmetal border border-white/10 rounded-xl px-4 py-2 mt-2 mb-4"><span className="text-[9px] text-zinc-500 uppercase font-black block">Código do Pedido</span><span className="text-flux font-black text-xl tracking-widest">#{checkoutOrderNumber}</span></div>
-                 <p className="text-zinc-400 text-[10px] font-bold uppercase tracking-widest px-2 mb-6 text-center">Agora, envie no WhatsApp para validarmos seu envio e combinarmos o frete.</p>
+                 <p className="text-zinc-400 text-[10px] font-bold uppercase tracking-widest px-2 mb-6 text-center">Agora, envie no WhatsApp para validarmos seu envio e combinarmos o frete. Sua sacola fica guardada até você fechar esta tela.</p>
                  <button
                    type="button"
                    onClick={() => {
@@ -52,7 +53,7 @@ const LeadModalOverlay = ({
                  >Enviar WhatsApp <Zap size={14}/></button>
                  <button
                    type="button"
-                   onClick={() => { setShowLeadModal(false); setCheckoutSuccess(false); }}
+                   onClick={() => { setShowLeadModal(false); if (onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }}
                    className="w-full py-3 mt-2 text-zinc-500 hover:text-white font-black text-[10px] uppercase tracking-widest transition-colors"
                  >Fechar</button>
                </div>
