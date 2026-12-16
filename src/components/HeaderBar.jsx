@@ -6,7 +6,10 @@ import { LOGO_NATAL } from '../lib/logoNatal';
 
 // Logo de Natal no cabeçalho só na temporada (até 25/12); depois volta sozinha
 // para a logo configurada. A versão de Natal já vem recortada, então o zoom
-// configurado (pensado pra logo quadrada) não se aplica a ela.
+// configurado (pensado pra logo quadrada) não se aplica a ela: em escala 1 ela
+// renderizava ~1,5x a altura visual da logo normal e estourava o cabeçalho;
+// 0,65 iguala a altura das letras à da logo normal (zoom 1,5), chapéu e neve
+// inteiros dentro da caixa mobile 180x70 e desktop 160x58.
 const isNatalSeason = () => {
   const now = new Date();
   return now.getMonth() === 11 && now.getDate() <= 25;
@@ -99,7 +102,7 @@ const HeaderBar = ({
                     alt={config.brandName}
                     fetchPriority="high"
                     style={{
-                      transform: `scale(${NATAL ? 1 : (config.logoZoom || 1)})`,
+                      transform: `scale(${NATAL ? 0.65 : (config.logoZoom || 1)})`,
                       maxWidth: '180px',
                       maxHeight: '70px',
                       filter: liquidGlassPreview ? 'url(#flux-logo-black-key)' : undefined,
@@ -115,7 +118,7 @@ const HeaderBar = ({
                     alt={config.brandName}
                     fetchPriority="high"
                     style={{
-                      transform: `scale(${NATAL ? 1 : (config.logoZoom || 1)})`,
+                      transform: `scale(${NATAL ? 0.65 : (config.logoZoom || 1)})`,
                       transformOrigin: 'left center',
                       filter: liquidGlassPreview ? 'url(#flux-logo-black-key)' : undefined,
                       mixBlendMode: liquidGlassPreview ? 'normal' : undefined,
