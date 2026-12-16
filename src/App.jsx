@@ -2250,7 +2250,6 @@ function App() {
           {[
             { icon: <Zap size={13} />, label: 'Entrega no mesmo dia em Uberaba' },
             { icon: <MapPin size={13} />, label: 'Retire na loja' },
-            { icon: <Truck size={13} />, label: 'Frete grátis em Uberaba' },
             { icon: <CreditCard size={13} />, label: 'Até 4x sem juros' },
             { icon: <PixIcon size={13} />, label: '5% OFF no Pix' },
             { icon: <ShieldCheck size={13} />, label: 'Enviamos pra todo Brasil' },
@@ -2272,12 +2271,7 @@ function App() {
         <div className="flux-hero-overlay pointer-events-none">
           <div className="flux-hero-inner">
             <div className="min-w-0">
-              <p className="flux-hero-title">
-                Grife masculina<br/>em Uberaba
-              </p>
-              <p className="flux-hero-sub">
-                Entrega hoje na cidade · 5% OFF no Pix · até 4x sem juros
-              </p>
+              <p className="flux-hero-title">Grife masculina em Uberaba</p>
             </div>
             <button
               type="button"

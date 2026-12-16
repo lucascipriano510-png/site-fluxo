@@ -22,7 +22,7 @@ const InfoModal = ({ page, config, onClose }) => {
       sections: [
         { h: 'Quem somos', p: `A ${brand} é loja física de streetwear e peças premium em ${city}. Coleções limitadas, peça selecionada uma a uma — sem atacado de qualidade duvidosa.` },
         { h: 'Como funciona', p: 'Você escolhe no site e finaliza pelo WhatsApp, com atendimento humano antes e depois da compra.' },
-        { h: 'Entrega', p: `Entrega no mesmo dia em ${cityShort} (frete grátis), retirada na loja ou envio para todo o Brasil com frete combinado no atendimento.` },
+        { h: 'Entrega', p: `Entrega no mesmo dia em ${cityShort}, retirada na loja ou envio para todo o Brasil com frete combinado no atendimento.` },
       ],
     },
     trocas: {

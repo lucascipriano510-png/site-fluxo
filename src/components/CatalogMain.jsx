@@ -7,7 +7,7 @@ import StarRatingInline from './StarRatingInline';
 import SubBanner from './SubBanner';
 import WaterRippleFX from './WaterRippleFX';
 import LiquidMetalCheckoutButton from './LiquidMetalCheckoutButton';
-import { ArrowRight, ChevronLeft, Eye, Flame, Package, Plus, Search, Truck, X, Zap } from 'lucide-react';
+import { ArrowRight, ChevronLeft, CreditCard, Eye, Flame, Package, Plus, Search, Truck, X, Zap } from 'lucide-react';
 import SearchDropBar from './SearchDropBar';
 import { CAMPAIGN_LABELS, OFFER_CAMPAIGNS, isOfferLive, offerCampaign, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
 import { PRICE_RANGES, brandOfSubcategory, colorDot, pluralCat } from '../lib/catalogUi';
@@ -299,6 +299,10 @@ const CatalogMain = ({
         </div>
         )}
 
+        {/* Filtros reorganizados (2026-12-16): painel unico, ordem logica
+            Marca > Tamanho > Cor > Preco > Modelo, rotulos alinhados. */}
+        {!searchMode && !kitsOnly && (
+        <div className="flux-filters" data-testid="filters-panel">
         {/* Filtro de MARCA — visível já na home. Marca deriva da subcategoria
             (lista de marcas conhecidas); modelo (Jogador/Destroyed/Linho)
             não entra aqui, fica na barra de modelos abaixo. */}
@@ -309,54 +313,6 @@ const CatalogMain = ({
             {availableBrands.map(({ brand, count }) => (
               <button key={brand} onClick={() => setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand)} data-testid={`brand-filter-${brand}`} className={`flux-chip ${selectedBrand === brand ? 'flux-chip--active' : ''}`}>{brand} <span className="opacity-50">{count}</span></button>
             ))}
-          </div>
-        )}
-
-        {/* Filtro de PREÇO por faixa (a busca segue entendendo "até 100") */}
-        {!searchMode && !kitsOnly && (
-          <div className="flux-filter-bar" data-testid="price-bar">
-            <span className="flux-filter-label">Preço</span>
-            <button onClick={() => setPriceRange('TODOS')} data-testid="price-filter-TODOS" className={`flux-chip ${priceRange === 'TODOS' ? 'flux-chip--active' : ''}`}>Todos</button>
-            {PRICE_RANGES.map(r => (
-              <button key={r.key} onClick={() => setPriceRange(priceRange === r.key ? 'TODOS' : r.key)} data-testid={`price-filter-${r.key}`} className={`flux-chip ${priceRange === r.key ? 'flux-chip--active' : ''}`}>{r.label}</button>
-            ))}
-          </div>
-        )}
-
-        {/* Modelos da categoria (subcategorias que NÃO são marca) */}
-        {!searchMode && !kitsOnly && selectedCategory !== 'TODOS' && availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).length > 1 && (
-          <div className="flux-filter-bar" data-testid="subcategory-bar">
-            {availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).map(sub => (
-              <button key={sub} onClick={() => setSelectedSubcategory(sub)} data-testid={`subcategory-filter-${sub}`} className={`flux-chip ${selectedSubcategory === sub ? 'flux-chip--active' : ''}`}>{sub === 'TODOS' ? 'Todos os modelos' : sub}</button>
-            ))}
-          </div>
-        )}
-
-        {activeCollectionFilter && (
-          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in">
-            <div className="flex flex-col">
-              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Coleção Ativa</span>
-              <span className="text-xs font-black uppercase text-white">{activeCollectionFilter}</span>
-            </div>
-            <button onClick={() => setActiveCollectionFilter(null)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform"><X size={14}/></button>
-          </div>
-        )}
-        {selectionSkus && (
-          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in" data-testid="selection-chip">
-            <div className="flex flex-col">
-              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Seleção montada pra você</span>
-              <span className="text-xs font-black uppercase text-white">{selectionSkus.length} peça(s) escolhida(s)</span>
-            </div>
-            <button onClick={() => setSelectionSkus(null)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform" aria-label="Ver loja toda"><X size={14}/></button>
-          </div>
-        )}
-        {noveltyMode && (
-          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in">
-            <div className="flex flex-col">
-              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Filtro Ativo</span>
-              <span className="text-xs font-black uppercase text-white">🔥 Novidades</span>
-            </div>
-            <button onClick={() => setNoveltyMode(false)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform"><X size={14}/></button>
           </div>
         )}
 
@@ -388,6 +344,58 @@ const CatalogMain = ({
           </div>
         )}
 
+
+        {/* Filtro de PREÇO por faixa (a busca segue entendendo "até 100") */}
+        {!searchMode && !kitsOnly && (
+          <div className="flux-filter-bar" data-testid="price-bar">
+            <span className="flux-filter-label">Preço</span>
+            <button onClick={() => setPriceRange('TODOS')} data-testid="price-filter-TODOS" className={`flux-chip ${priceRange === 'TODOS' ? 'flux-chip--active' : ''}`}>Todos</button>
+            {PRICE_RANGES.map(r => (
+              <button key={r.key} onClick={() => setPriceRange(priceRange === r.key ? 'TODOS' : r.key)} data-testid={`price-filter-${r.key}`} className={`flux-chip ${priceRange === r.key ? 'flux-chip--active' : ''}`}>{r.label}</button>
+            ))}
+          </div>
+        )}
+
+        {/* Modelos da categoria (subcategorias que NÃO são marca) */}
+        {!searchMode && !kitsOnly && selectedCategory !== 'TODOS' && availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).length > 1 && (
+          <div className="flux-filter-bar" data-testid="subcategory-bar">
+            <span className="flux-filter-label">Modelo</span>
+            {availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).map(sub => (
+              <button key={sub} onClick={() => setSelectedSubcategory(sub)} data-testid={`subcategory-filter-${sub}`} className={`flux-chip ${selectedSubcategory === sub ? 'flux-chip--active' : ''}`}>{sub === 'TODOS' ? 'Todos os modelos' : sub}</button>
+            ))}
+          </div>
+        )}
+
+        </div>
+        )}
+
+        {activeCollectionFilter && (
+          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in">
+            <div className="flex flex-col">
+              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Coleção Ativa</span>
+              <span className="text-xs font-black uppercase text-white">{activeCollectionFilter}</span>
+            </div>
+            <button onClick={() => setActiveCollectionFilter(null)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform"><X size={14}/></button>
+          </div>
+        )}
+        {selectionSkus && (
+          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in" data-testid="selection-chip">
+            <div className="flex flex-col">
+              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Seleção montada pra você</span>
+              <span className="text-xs font-black uppercase text-white">{selectionSkus.length} peça(s) escolhida(s)</span>
+            </div>
+            <button onClick={() => setSelectionSkus(null)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform" aria-label="Ver loja toda"><X size={14}/></button>
+          </div>
+        )}
+        {noveltyMode && (
+          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in">
+            <div className="flex flex-col">
+              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Filtro Ativo</span>
+              <span className="text-xs font-black uppercase text-white">🔥 Novidades</span>
+            </div>
+            <button onClick={() => setNoveltyMode(false)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform"><X size={14}/></button>
+          </div>
+        )}
 
         {/* OFERTAS — carrosséis por campanha (Dia/Semana/Mês), na ordem do Setup */}
         {(() => {
@@ -482,7 +490,7 @@ const CatalogMain = ({
                               </div>
                               <div className="flex items-center gap-1.5 mt-1.5" style={{ color: 'var(--flux-signal-deep)' }}>
                                 <Truck size={10} strokeWidth={2.4} className="shrink-0" />
-                                <span style={{ fontSize: '8px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Frete grátis · {(config?.location || 'Uberaba').split(',')[0].trim()}</span>
+                                <span style={{ fontSize: '8px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Entrega hoje · {(config?.location || 'Uberaba').split(',')[0].trim()}</span>
                               </div>
                             </div>
                           </button>
@@ -979,6 +987,10 @@ const CatalogMain = ({
                                   <span style={{ color: '#A1A1AA', fontSize: '9.5px', fontWeight: 600, letterSpacing: '0.02em', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '4px' }}>
                                     <span style={{ color: '#32BCAD', display: 'inline-flex' }}><PixIcon size={11} /></span>
                                     {formatBRL((mainPrice || 0) * 0.95)} no Pix
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', marginLeft: 'auto', color: '#A1A1AA' }}>
+                                      <CreditCard size={11} strokeWidth={2.2} />
+                                      4x de {formatBRL((mainPrice || 0) / 4)}
+                                    </span>
                                   </span>
                                 ) : null}
                               </>
@@ -990,7 +1002,7 @@ const CatalogMain = ({
                             <div className="flex items-center gap-1.5 mb-1.5" style={{ color: 'var(--flux-signal-deep)' }}>
                               <Truck size={11} strokeWidth={2.4} className="shrink-0" />
                               <span style={{ fontSize: '8.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-                                Frete grátis · {(config?.location || 'Uberaba').split(',')[0].trim()}
+                                Entrega hoje · {(config?.location || 'Uberaba').split(',')[0].trim()}
                               </span>
                               {product.color && (
                                 <span className="ml-auto flex items-center gap-1 shrink-0" style={{ fontSize: '8.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#A1A1AA' }}>

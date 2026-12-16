@@ -1197,3 +1197,75 @@
     backdrop-filter: none;
   }
 }
+
+/* =====================================================================
+   CORREÇÃO PONTOS CRÍTICOS (Vitoria, 2026-12-16)
+   Azul só no CTA principal (sacola/finalizar). O COMPRAR do card vira
+   pill branca premium, texto preto centralizado com precisão.
+   ===================================================================== */
+.liquid-metal-button--card {
+  width: auto;
+  min-width: 92px;
+  min-height: 34px;
+  left: auto;
+  border-radius: 999px;
+  box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255,255,255,0.95);
+}
+.liquid-metal-button--card:hover,
+.liquid-metal-button--card:active {
+  box-shadow: 0 10px 22px -10px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255,255,255,0.95);
+}
+.liquid-metal-button--card .liquid-metal-button__refraction,
+.liquid-metal-checkout-control.is-ready .liquid-metal-button--card .liquid-metal-button__refraction {
+  background: linear-gradient(180deg, #ffffff 0%, #f4f4f5 55%, #e4e4e7 100%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.liquid-metal-button--card .liquid-metal-button__refraction::before { opacity: 0; }
+.liquid-metal-button--card .liquid-metal-button__glass {
+  background: linear-gradient(180deg, rgba(255,255,255,0.65), rgba(255,255,255,0) 55%);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.95),
+    inset 0 -1px 0 rgba(0,0,0,0.08),
+    0 0 0 1px rgba(255,255,255,0.65);
+}
+.liquid-metal-button--card .liquid-metal-button__caustic { opacity: 0; }
+.liquid-metal-button--card .liquid-metal-button__content,
+.liquid-metal-button--card .liquid-metal-button__content svg {
+  color: #09090b;
+}
+.liquid-metal-button--card .liquid-metal-button__content {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 5px;
+  padding: 0 14px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  text-shadow: none;
+}
+.liquid-metal-button--card .liquid-metal-button__content > span {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  padding-top: 1px;
+}
+.liquid-metal-button--card .liquid-metal-button__content svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .liquid-metal-button--card .liquid-metal-button__refraction {
+    background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-metal-button--card .liquid-metal-button__refraction {
+    background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+  }
+}
