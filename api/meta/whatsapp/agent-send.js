@@ -39,6 +39,16 @@
 // cliente, ou complementa uma resposta do agente enviada há até 10 min
 // (ex.: texto + foto do produto). A foto conta no limite diário junto
 // com os textos.
+//
+// Follow-up de quem sumiu (2026-12-17, ordem da Vitoria): o corpo aceita
+// { follow_up: true } com texto — UM toque pra quem parou depois de
+// preço/foto/tamanho, ainda dentro da janela de 24h. Travas no servidor:
+// janela aberta (trava 1), última mensagem da loja há pelo menos 2h
+// (silêncio real, não atropela conversa em andamento) e só texto. O
+// "um toque só por conversa" é controlado pelo log do agente de
+// follow-up (~/workspace/fluxooutlet/agencia/follow-up-log.md); aqui o
+// silêncio mínimo de 2h impede repetição imediata mesmo se quem chama
+// errar. Fora da janela continua proibido: só template aprovado.
 // =====================================================================
 import { getServerSupabaseConfig, sendJson } from '../../../server/whatsappAdmin.js';
 import {
@@ -60,6 +70,7 @@ import {
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const BUSINESS_WAIT_MS = 15 * 60 * 1000;
 const FOLLOW_UP_MS = 10 * 60 * 1000;
+const FOLLOW_UP_SILENCE_MS = 2 * 60 * 60 * 1000; // follow-up de quem sumiu: silêncio mínimo desde a última mensagem da loja
 const TEST_PHONES = new Set(['5534998827471', '5534997944272']); // Números de teste (Vitoria e Lucas): o agente responde na hora, sem esperar 15 min.
 const MAX_TEXT_LEN = 1000;
 const MAX_IMAGE_URL_LEN = 2000;
@@ -344,6 +355,14 @@ export default async function handler(req, res) {
       const lastIsFollowUp = last?.direction === 'outbound' && Number.isFinite(lastAt) && Date.now() - lastAt <= FOLLOW_UP_MS;
       if (!last || (last.direction !== 'inbound' && !lastIsFollowUp)) {
         return sendJson(res, 409, { error: 'A última mensagem não é do cliente; nada a responder.' });
+      }
+    } else if (body.follow_up === true) {
+      // Follow-up de quem sumiu: última mensagem é da loja e o cliente
+      // calou há pelo menos 2h, ainda dentro da janela de 24h (trava 1
+      // acima). Se o cliente voltou (última inbound), não é follow-up.
+      const lastAt = Date.parse(last?.message_at || '');
+      if (!last || last.direction !== 'outbound' || !Number.isFinite(lastAt) || Date.now() - lastAt < FOLLOW_UP_SILENCE_MS) {
+        return sendJson(res, 409, { error: 'Follow-up bloqueado: precisa de silêncio de pelo menos 2h desde a última mensagem da loja, dentro da janela de 24h.' });
       }
     } else if (!last || last.direction !== 'inbound') {
       return sendJson(res, 409, { error: 'A última mensagem não é do cliente; nada a responder.' });
