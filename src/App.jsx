@@ -1133,6 +1133,12 @@ function App() {
   useEffect(() => { iniciarAtencao(); }, []);
 
   // ── Pop-up de boas-vindas (bloco: abre no MOBILE, 1x por visitante) ──
+  // Auditoria 17/12: era o maior vazamento — cobria a peça em deep link
+  // (/p/sku, ?kits=1, ?busca=) e a 1ª tela da home em 2,6s. Agora: NUNCA em
+  // deep link (e sem marcar "visto", pra home limpa ainda poder mostrar) e,
+  // na home, só depois de engajamento real: rolou além da 1ª tela (>700px,
+  // já viu peça) ou 30s de permanência. Cupom é presente na sacola, não
+  // catraca na porta.
   const [showWelcome, setShowWelcome] = useState(false);
   useEffect(() => {
     if (isDesktopViewport) return;   // o bloco pede mobile; desktop fica de fora
@@ -1141,14 +1147,39 @@ function App() {
       if (localStorage.getItem('@fluxo-outlet:welcome-visto')) return;
       if (cupomJaUsado('NOVOFLUXO5')) return;
     } catch {}
-    // Respiro de 2,6s: pop-up na cara, antes da vitrine carregar, é rejeição.
-    const t = setTimeout(() => {
+    const emDeepLink = () => {
+      try {
+        if (/^\/p\//.test(window.location.pathname)) return true;
+        const sp = new URLSearchParams(window.location.search);
+        return ['produto', 'produto_id', 'kits', 'busca', 'categoria', 'sub', 'marca', 'tamanho', 'colecao', 'selecao', 'sacola']
+          .some((k) => sp.has(k));
+      } catch { return false; }
+    };
+    if (emDeepLink()) return;
+    let mostrado = false;
+    const root = document.getElementById('root');
+    const limpar = () => {
+      clearTimeout(t);
+      root?.removeEventListener('scroll', aoRolar);
+      window.removeEventListener('scroll', aoRolar);
+    };
+    const mostrar = () => {
+      if (mostrado || emDeepLink()) return; // abriu peça/busca no meio: não cobre
+      mostrado = true;
+      limpar();
       setShowWelcome(true);
       emitSignal('welcome_popup_visto', {});
       exposicaoElemento('cupom_boas_vindas');
       try { localStorage.setItem('@fluxo-outlet:welcome-visto', '1'); } catch {}
-    }, 2600);
-    return () => clearTimeout(t);
+    };
+    const aoRolar = () => {
+      const y = Math.max(root?.scrollTop || 0, window.scrollY || 0);
+      if (y > 700) mostrar();
+    };
+    const t = setTimeout(mostrar, 30000);
+    root?.addEventListener('scroll', aoRolar, { passive: true });
+    window.addEventListener('scroll', aoRolar, { passive: true });
+    return limpar;
     // só na montagem: girar o celular depois não deve reabrir
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
