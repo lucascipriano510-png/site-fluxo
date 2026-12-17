@@ -1690,7 +1690,7 @@ function App() {
   useEffect(() => {
     if (_scrolledToColecao.current || !productsLoaded || (!_initialUrlFilters.colecao && !_initialUrlFilters.selecao)) return;
     _scrolledToColecao.current = true;
-    setTimeout(() => document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
+    setTimeout(() => (document.getElementById('products-grid-anchor') || document.getElementById('catalog-section'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
   }, [productsLoaded]);
 
   // Sincroniza produto aberto com a URL (?produto=SKU) para deep linking.
@@ -2057,7 +2057,9 @@ function App() {
     if (!hasFilter) return;
     _didScrollToFiltered.current = true;
     setTimeout(() => {
-      document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      // Resultado, nao categorias: no modo busca a fileira some e o
+      // catalog-section nem existe — a ancora da grade e o alvo certo.
+      (document.getElementById('products-grid-anchor') || document.getElementById('catalog-section'))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 300);
   }, [products]);
 

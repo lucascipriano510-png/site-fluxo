@@ -130,6 +130,52 @@ const CatalogMain = ({
     .sort((a, b) => getProductRecencyTimestamp(b) - getProductRecencyTimestamp(a) || (Number(b.id) || 0) - (Number(a.id) || 0))
     .slice(0, 10), [products]);
   const newestIds = React.useMemo(() => new Set(newestProducts.map(p => p.id)), [newestProducts]);
+
+  // Beco sem saida vira venda: sugestoes tocaveis + WhatsApp ja com o termo
+  // buscado + limpar filtros. Antes era so "nenhum produto encontrado".
+  const renderEmptyState = () => {
+    const termo = String(searchQuery || '').trim();
+    const waText = termo
+      ? `Olá! Procurei por "${termo}" no site da Fluxo Outlet e não achei. Vocês têm algo parecido?`
+      : 'Olá! Estava vendo o site da Fluxo Outlet e não achei o que procurava. Podem me ajudar?';
+    const limpar = () => { setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setSelectedColor('TODOS'); setPriceRange('TODOS'); setKitsOnly(false); setSearchQuery(''); setActiveCollectionFilter(null); setSelectionSkus(null); setNoveltyMode(false); };
+    const sugerir = (t) => { setKitsOnly(false); setSearchQuery(t); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350); };
+    return (
+      <div className="text-center py-14 animate-in px-2">
+        <Package size={44} className="mx-auto mb-4 text-zinc-600" />
+        <h3 className="font-black uppercase text-sm tracking-widest text-zinc-300">
+          {termo ? `Não achamos "${termo}"` : 'Nenhum produto encontrado'}
+        </h3>
+        <p className="text-[11px] text-zinc-400 mt-2 leading-relaxed">
+          Pode ter esgotado — chama no WhatsApp que a gente confere na loja e te mostra parecidas.
+        </p>
+        <div className="flex flex-wrap justify-center gap-2 mt-5">
+          {['Lacoste', 'Prada', 'Boss', 'Calça jogador'].map((t) => (
+            <button key={t} type="button" onClick={() => sugerir(t)}
+              className="min-h-[44px] px-4 rounded-full border border-white/20 text-white text-[10px] font-black uppercase tracking-widest hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation">
+              {t}
+            </button>
+          ))}
+          <button type="button" onClick={() => { limpar(); setKitsOnly(true); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350); }}
+            className="min-h-[44px] px-4 rounded-full border border-white/20 text-white text-[10px] font-black uppercase tracking-widest hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation">
+            Ver kits
+          </button>
+        </div>
+        <div className="flex flex-col sm:flex-row justify-center gap-2.5 mt-4">
+          <a href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g, '')}?text=${encodeURIComponent(waText)}`}
+            target="_blank" rel="noopener noreferrer" data-testid="vazio-whatsapp"
+            onClick={() => { try { emitSignal('whatsapp_busca_vazia', { meta: { termo } }); } catch {} }}
+            className="inline-flex items-center justify-center min-h-[48px] px-6 rounded-full border border-[#25D366] text-[#25D366] text-[11px] font-black uppercase tracking-widest active:scale-95 transition-all touch-manipulation">
+            Perguntar no WhatsApp
+          </a>
+          <button type="button" onClick={limpar} data-testid="limpar-filtros"
+            className="inline-flex items-center justify-center min-h-[48px] px-6 rounded-full border border-white/25 text-white text-[11px] font-black uppercase tracking-widest hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation">
+            Limpar filtros
+          </button>
+        </div>
+      </div>
+    );
+  };
   const displayName = (product) => {
     const base = String(product?.name || '').trim();
     if (!base || (nameCounts.get(base.toLowerCase()) || 0) <= 1) return base;
@@ -156,6 +202,7 @@ const CatalogMain = ({
               className="w-full bg-transparent py-4 pl-14 pr-12 text-[16px] font-bold outline-none client-input"
               style={{ color: 'var(--text-primary)' }}
               value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onFocus={handleSearchFocus} onBlur={handleSearchBlur}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
             />
             {searchQuery && (
               <button onClick={() => { setSearchQuery(''); dropletRef.current?.wobble(); }} aria-label="Limpar busca" className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white bg-zinc-800/60 rounded-full p-1.5 touch-manipulation active:scale-90 transition-all"><X size={13} /></button>
@@ -789,19 +836,7 @@ const CatalogMain = ({
              ))}
            </div>
         ) : filteredProducts.length === 0 && !searchMode ? (
-           <div className="text-center py-20 opacity-50 animate-in">
-               <Package size={48} className="mx-auto mb-4 text-zinc-600"/>
-               <h3 className="font-black uppercase text-sm tracking-widest text-zinc-400">Nenhum produto encontrado</h3>
-               <p className="text-[10px] text-zinc-400 uppercase mt-2">Tente buscar por outro termo ou categoria.</p>
-               <button
-                 type="button"
-                 onClick={() => { setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setSelectedColor('TODOS'); setPriceRange('TODOS'); setKitsOnly(false); setSearchQuery(''); setActiveCollectionFilter(null); setSelectionSkus(null); setNoveltyMode(false); }}
-                 data-testid="limpar-filtros"
-                 className="mt-5 border border-white/25 text-white text-[10px] font-black uppercase tracking-widest px-5 py-2.5 rounded-full hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation"
-               >
-                 Limpar filtros
-               </button>
-           </div>
+           renderEmptyState()
         ) : (
            <>
            {/* `relative`: popLayout tira o card que SAI do fluxo com position
@@ -1108,13 +1143,7 @@ const CatalogMain = ({
 
            {/* No searchMode a grade fica montada mesmo zerada (os exits precisam
                rodar) — o aviso aparece ABAIXO dela, nunca no lugar dela. */}
-           {searchMode && filteredProducts.length === 0 && (
-             <div className="text-center py-16 opacity-50 animate-in">
-               <Package size={40} className="mx-auto mb-3 text-zinc-600"/>
-               <h3 className="font-black uppercase text-sm tracking-widest text-zinc-400">Nenhum produto encontrado</h3>
-               <p className="text-[10px] text-zinc-400 uppercase mt-2">Tente buscar por outro termo.</p>
-             </div>
-           )}
+           {searchMode && filteredProducts.length === 0 && renderEmptyState()}
 
            {!searchMode && totalPages > 1 && (
              <div className="flex items-center justify-center gap-1.5 pt-8 pb-2 animate-in flex-wrap" data-testid="pagination-controls">
