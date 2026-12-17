@@ -348,7 +348,17 @@ export default async function handler(req, res) {
     if (!Number.isFinite(lastInboundAt) || Date.now() - lastInboundAt > WINDOW_MS) {
       return sendJson(res, 409, { error: 'A janela de atendimento de 24 horas está fechada. Use um template aprovado pela Meta.' });
     }
-    if (imageUrl) {
+    if (body.rescue === true) {
+      // Resgate aprovado pela Vitoria (2026-12-17): corrigir erro do agente
+      // dentro da janela de 24h, sem esperar 2h de silencio do follow-up.
+      // Travas: janela aberta (acima), ultima mensagem da loja e silencio
+      // minimo de 5 min pra nao duplicar envio.
+      const lastAt = Date.parse(last?.message_at || '');
+      const complement = imageUrl && Number.isFinite(lastAt) && Date.now() - lastAt <= FOLLOW_UP_MS;
+      if (!last || last.direction !== 'outbound' || !Number.isFinite(lastAt) || (!complement && Date.now() - lastAt < 5 * 60 * 1000)) {
+        return sendJson(res, 409, { error: 'Resgate bloqueado: precisa de ultima mensagem da loja ha pelo menos 5 min, dentro da janela de 24h.' });
+      }
+    } else if (imageUrl) {
       // Foto: responde à pergunta do cliente, ou complementa uma resposta
       // do agente enviada há poucos minutos (ex.: texto + foto do produto).
       const lastAt = Date.parse(last?.message_at || '');
