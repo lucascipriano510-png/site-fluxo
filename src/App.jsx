@@ -103,7 +103,7 @@ import KitModal from './components/KitModal';
 // Seções do return extraídas (verbatim, estado continua no App):
 import HeaderBar from './components/HeaderBar';
 import CatalogMain from './components/CatalogMain';
-import storeWallBackground from './assets/admin-stock-liquid-glass-bg.png';
+import storeWallBackground from './assets/storeWallBackground.js';
 import TrustBadges from './components/TrustBadges';
 import StoreFooter from './components/StoreFooter';
 import ProductPageOverlay from './components/ProductPageOverlay';
