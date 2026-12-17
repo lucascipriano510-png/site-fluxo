@@ -65,7 +65,8 @@ const PriceExtras = ({ product }) => {
 // do catálogo (nome, SKU, categoria, preço e link /p/sku), com o tamanho
 // escolhido quando já houver um.
 const WhatsAppProductButton = ({ product, config, selectedSizes }) => {
-  const sizes = Object.keys(selectedSizes || {}).filter(k => selectedSizes[k] > 0);
+  const sizes = Object.keys(selectedSizes || {}).filter(k => selectedSizes[k] > 0)
+    .map(k => selectedSizes[k] > 1 ? `${k} (${selectedSizes[k]}x)` : k);
   const eff = effectivePrice(product);
   const priceLine = isOfferLive(product)
     ? `🔥 OFERTA DO DIA (-${offerPercent(product)}%): R$ ${eff.toFixed(2).replace('.', ',')} (de R$ ${(product.price || 0).toFixed(2).replace('.', ',')})`
@@ -219,7 +220,7 @@ const ProductPageOverlay = ({
         const renderBreadcrumb = (className) => (
           <nav
             aria-label="Caminho do produto"
-            className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${className || ''}`}
+            className={`flex flex-nowrap items-center gap-x-2 overflow-hidden ${className || ''}`}
             style={{ fontFamily: "'Archivo', sans-serif" }}
           >
             {crumbs.map((c, i) => (
@@ -228,10 +229,10 @@ const ProductPageOverlay = ({
                   <span className="text-[13px] font-black select-none leading-none" style={{ color: 'var(--text-muted)' }}>.</span>
                 )}
                 {c.current
-                  ? <span className="text-[13px] font-black uppercase tracking-[0.18em] max-w-[200px] truncate leading-none" style={{ color: 'var(--text-secondary)' }}>{c.label}</span>
+                  ? <span className="text-[13px] font-black uppercase tracking-[0.18em] max-w-[200px] truncate leading-none min-w-0" style={{ color: 'var(--text-secondary)' }}>{c.label}</span>
                   : <button
                       onClick={c.onClick}
-                      className="text-[13px] font-black uppercase tracking-[0.18em] leading-none transition-colors hover:text-white active:text-white touch-manipulation"
+                      className="text-[13px] font-black uppercase tracking-[0.18em] leading-none transition-colors hover:text-white active:text-white touch-manipulation shrink-0 whitespace-nowrap"
                       style={{ color: 'var(--text-secondary)' }}
                     >{c.label}</button>}
               </React.Fragment>
@@ -259,7 +260,7 @@ const ProductPageOverlay = ({
                 <button onClick={() => { setSelectedProduct(null); setSelectedSizes({}); }} className="absolute top-3 left-3 z-20 flex items-center gap-1 text-white bg-black/50 backdrop-blur-md rounded-full pl-2 pr-3 py-2 touch-manipulation border border-white/10 active:scale-90 transition-transform text-[10px] font-black uppercase tracking-widest"><ChevronLeft size={16}/> Voltar</button>
                 <button onClick={() => handleShareProduct(selectedProduct)} aria-label="Compartilhar" className="absolute top-3 right-3 z-20 flex items-center justify-center text-white bg-black/50 backdrop-blur-md rounded-full w-9 h-9 touch-manipulation border border-white/10 active:scale-90 transition-transform"><Share2 size={15}/></button>
                 <div
-                  className="relative w-full aspect-[4/5] overflow-hidden"
+                  className="relative w-full aspect-[10/11] overflow-hidden"
                   style={{ touchAction: 'pan-y' }}
                   onTouchStart={(e) => { const t = e.touches[0]; productSwipeRef.current = { x: t.clientX, y: t.clientY }; }}
                   onTouchEnd={(e) => {
@@ -332,10 +333,10 @@ const ProductPageOverlay = ({
               </div>
 
               {/* Body — scroll único, com ritmo de seções generoso (cara de site grande) */}
-              <div className="px-6 pt-7 pb-44 flex flex-col gap-8">
+              <div className="px-6 pt-5 pb-44 flex flex-col gap-8">
 
                 {/* ── CABEÇALHO ── nome é o herói; ref/rating subordinados; preço com respiro */}
-                <div className="flex flex-col gap-5">
+                <div className="flex flex-col gap-4">
                   {renderBreadcrumb()}
                   <div className="flex flex-col gap-3">
                     <h2 className="text-[30px] font-black text-white leading-[1.04] uppercase tracking-tight">{selectedProduct.name}</h2>
@@ -382,7 +383,7 @@ const ProductPageOverlay = ({
                   )}
                 </div>
 
-                <div className="-mt-4"><PriceExtras product={selectedProduct} /></div>
+                <div className="-mt-6"><PriceExtras product={selectedProduct} /></div>
 
                 {/* ── COMO ELA VESTE ── unidade explorável de caimento (só calça jogador);
                     vem ANTES do tamanho de propósito: desarma a dúvida, aí o cliente escolhe */}
