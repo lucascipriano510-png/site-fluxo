@@ -1,7 +1,6 @@
 // Telefone canônico BR no navegador: DDD + número (11 dígitos com o 9,
 // 10 no fixo). Espelho de server/phoneVerification.js — mudou lá, muda
-// aqui. Conta, pedido e checkout comparam SEMPRE nesta forma; o 55 só
-// aparece na hora de montar link wa.me.
+// aqui. Conta, pedido e checkout comparam SEMPRE nesta forma.
 export function canonicalPhoneBR(value) {
   let d = String(value ?? '').replace(/\D/g, '');
   if ((d.length === 12 || d.length === 13) && d.startsWith('55')) d = d.slice(2);
@@ -27,10 +26,3 @@ export function formatPhoneBR(value) {
   return String(value ?? '');
 }
 
-// Link wa.me da loja com texto pronto (verificação reversa: quem envia
-// é o cliente, do número dele — é isso que prova a posse).
-export function whatsappConfirmLink(storeWhatsapp, code) {
-  const loja = String(storeWhatsapp || '5534984148067').replace(/\D/g, '');
-  const texto = `Confirmar meu número: FLUXO-${String(code || '').toUpperCase()}`;
-  return `https://wa.me/${loja}?text=${encodeURIComponent(texto)}`;
-}

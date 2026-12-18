@@ -3,9 +3,9 @@ import { LogOut, MessageCircle, User, X } from 'lucide-react';
 import { formatBRL } from '../lib/format';
 import OrderPaymentBadge from './OrderPaymentBadge';
 import VerifyPhoneStep from './VerifyPhoneStep';
-import { formatPhoneBR, whatsappConfirmLink } from '../lib/phone';
+import { formatPhoneBR } from '../lib/phone';
 import { startWhatsappRecovery, finishWhatsappRecovery } from '../lib/account';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const UserDrawerOverlay = ({
@@ -42,24 +42,51 @@ const UserDrawerOverlay = ({
   viewportPanelMaxHeight,
 }) => {
   const [showVerify, setShowVerify] = useState(false);
-  // Recuperação por posse do número: { code, error, busy } | null
+  // Recuperação por posse do número: a loja envia o código pro WhatsApp
+  // do cliente e ele digita aqui. { sent, phone, codigo, error, busy,
+  // windowClosed, cooldownAte, expiresAt } | null
   const [recoverWA, setRecoverWA] = useState(null);
+  const [agora, setAgora] = useState(Date.now());
   const numeroConfirmado = !!accountProfile?.phone_verified_at;
 
+  useEffect(() => {
+    if (!recoverWA?.sent) return undefined;
+    const t = setInterval(() => setAgora(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [recoverWA?.sent]);
+
   const iniciarRecuperacaoWhats = async () => {
-    const phone = String(authForm.phone || '').replace(/\D/g, '');
+    const phone = String(recoverWA?.phone || authForm.phone || '').replace(/\D/g, '');
     if (phone.length < 10) { showToast('Informe seu WhatsApp com DDD primeiro.', 'error'); return; }
-    setRecoverWA({ busy: true, error: null, code: null });
+    setRecoverWA((r) => ({ ...(r || {}), busy: true, error: null, windowClosed: false, phone }));
     try {
       const data = await startWhatsappRecovery(phone);
-      setRecoverWA({ busy: false, error: null, code: data.code, phone });
+      setRecoverWA({
+        busy: false, error: null, sent: true, phone, codigo: '',
+        expiresAt: data.expires_at, cooldownAte: Date.now() + 60_000, windowClosed: false,
+      });
     } catch (e) {
-      setRecoverWA({ busy: false, error: e?.message || 'Não consegui gerar o código.', code: null });
+      if (e?.code === 'window_closed') {
+        setRecoverWA((r) => ({ ...(r || {}), busy: false, sent: false, windowClosed: true, phone, error: null }));
+        return;
+      }
+      if (e?.code === 'cooldown') {
+        setRecoverWA((r) => ({
+          ...(r || {}), busy: false, sent: true, phone, codigo: r?.codigo || '',
+          cooldownAte: Date.now() + (e.retry_after_seconds || 60) * 1000, error: e.message,
+        }));
+        return;
+      }
+      setRecoverWA((r) => ({ ...(r || {}), busy: false, error: e?.message || 'Não consegui enviar o código.', phone }));
     }
   };
 
   const finalizarRecuperacaoWhats = async () => {
-    if (!recoverWA?.code || recoverWA.busy) return;
+    if (!recoverWA?.sent || recoverWA.busy) return;
+    if (String(recoverWA.codigo || '').length !== 6) {
+      setRecoverWA((r) => ({ ...r, error: 'Digita os 6 dígitos do código que a loja enviou.' }));
+      return;
+    }
     if (String(authForm.password || '').length < 6) {
       setRecoverWA((r) => ({ ...r, error: 'Define a senha nova (mínimo 6) no campo acima.' }));
       return;
@@ -68,15 +95,28 @@ const UserDrawerOverlay = ({
     try {
       const data = await finishWhatsappRecovery({
         phone: recoverWA.phone,
-        code: recoverWA.code,
+        code: recoverWA.codigo,
         newPassword: authForm.password,
       });
       setRecoverWA(null);
       onWhatsappRecovered?.(data);
     } catch (e) {
-      setRecoverWA((r) => ({ ...r, busy: false, error: e?.message || 'Erro. Tenta de novo.' }));
+      setRecoverWA((r) => ({
+        ...r, busy: false, codigo: '',
+        error: e?.message || 'Erro. Tenta de novo.',
+        ...(['expired', 'already_used', 'invalidated', 'no_pending_code', 'too_many_attempts'].includes(e?.code)
+          ? { expiresAt: new Date(0).toISOString(), cooldownAte: 0 }
+          : {}),
+      }));
     }
   };
+
+  const recoverCooldown = recoverWA?.cooldownAte
+    ? Math.max(0, Math.ceil((recoverWA.cooldownAte - agora) / 1000))
+    : 0;
+  const recoverExpirado = recoverWA?.expiresAt
+    ? new Date(recoverWA.expiresAt).getTime() <= agora
+    : false;
 
   return (
 <AnimatePresence>
@@ -370,31 +410,70 @@ const UserDrawerOverlay = ({
                       )}
                       {authMode === 'recover' && (
                         <>
-                          {recoverWA?.code ? (
+                          {recoverWA?.sent ? (
                             <div className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900 p-4" data-testid="recover-wa-step">
                               <p className="text-zinc-300 text-[11px] font-bold leading-snug">
-                                Envia a mensagem pronta do seu WhatsApp {formatPhoneBR(recoverWA.phone)} pra loja,
-                                volta aqui e toca em redefinir com a senha nova do campo acima.
+                                A loja enviou um código de 6 dígitos pro seu WhatsApp {formatPhoneBR(recoverWA.phone)}.
+                                Digita ele aqui, com a senha nova do campo acima. Vale por 10 minutos.
                               </p>
-                              <p className="text-center text-lg font-black tracking-[0.12em] text-white">FLUXO-{recoverWA.code}</p>
-                              <a
-                                href={whatsappConfirmLink(config?.whatsapp, recoverWA.code)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center justify-center gap-2 w-full py-3.5 bg-whatsapp text-zinc-950 rounded-xl font-black text-[10px] uppercase tracking-widest touch-manipulation"
-                                data-testid="recover-wa-send"
-                              >
-                                <MessageCircle size={13} /> Enviar confirmação no WhatsApp
-                              </a>
+                              <input
+                                value={recoverWA.codigo || ''}
+                                onChange={(e) => setRecoverWA((r) => ({ ...r, codigo: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                placeholder="000000"
+                                disabled={recoverWA.busy || recoverExpirado}
+                                className="w-full py-3.5 bg-zinc-950 border border-white/10 rounded-xl text-center text-[24px] font-black tracking-[0.35em] text-white placeholder:text-zinc-700 outline-none focus:border-flux/50 disabled:opacity-50 client-input"
+                                data-testid="recover-wa-code-input"
+                                aria-label="Código de 6 dígitos recebido no WhatsApp"
+                              />
+                              {recoverExpirado && (
+                                <p className="text-amber-300 text-[11px] font-bold">O código venceu. Pede um novo aqui embaixo.</p>
+                              )}
                               {recoverWA.error && <p className="text-amber-300 text-[11px] font-bold">{recoverWA.error}</p>}
                               <button
                                 type="button"
                                 onClick={finalizarRecuperacaoWhats}
-                                disabled={recoverWA.busy}
-                                className="w-full py-3.5 bg-flux text-flux-ink rounded-xl font-black text-[10px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-60"
+                                disabled={recoverWA.busy || recoverExpirado || String(recoverWA.codigo || '').length !== 6}
+                                className="w-full py-3.5 bg-flux text-flux-ink rounded-xl font-black text-[10px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-50"
                                 data-testid="recover-wa-finish"
                               >
-                                {recoverWA.busy ? 'Conferindo...' : 'Já enviei — redefinir senha'}
+                                {recoverWA.busy ? 'Conferindo...' : 'Redefinir senha com o código'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={iniciarRecuperacaoWhats}
+                                disabled={recoverWA.busy || recoverCooldown > 0}
+                                className="w-full py-2 text-zinc-400 font-black text-[10px] uppercase tracking-widest touch-manipulation disabled:opacity-50"
+                                data-testid="recover-wa-resend"
+                              >
+                                {recoverCooldown > 0 ? `Reenviar código em ${recoverCooldown}s` : 'Não chegou — reenviar código'}
+                              </button>
+                            </div>
+                          ) : recoverWA?.windowClosed ? (
+                            <div className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900 p-4" data-testid="recover-wa-window-closed">
+                              <p className="text-zinc-300 text-[11px] font-bold leading-snug">
+                                Pra loja te mandar o código, vocês precisam ter conversado no
+                                WhatsApp nas últimas 24 horas. Chama a loja lá e depois pede
+                                o código de novo — ou usa o código de recuperação no campo acima.
+                              </p>
+                              <a
+                                href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g, '')}?text=${encodeURIComponent('Oi! Preciso recuperar o acesso da minha conta no site da Fluxo.')}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center justify-center gap-2 w-full py-3.5 bg-whatsapp text-zinc-950 rounded-xl font-black text-[10px] uppercase tracking-widest touch-manipulation"
+                                data-testid="recover-wa-open-whatsapp"
+                              >
+                                <MessageCircle size={13} /> Chamar a loja no WhatsApp
+                              </a>
+                              <button
+                                type="button"
+                                onClick={iniciarRecuperacaoWhats}
+                                disabled={recoverWA?.busy}
+                                className="w-full py-2 text-zinc-400 font-black text-[10px] uppercase tracking-widest touch-manipulation disabled:opacity-50"
+                                data-testid="recover-wa-retry"
+                              >
+                                Já chamei — pedir o código de novo
                               </button>
                             </div>
                           ) : (
@@ -406,7 +485,7 @@ const UserDrawerOverlay = ({
                                 className="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl border border-[#25D366] text-[#25D366] text-[10px] font-black uppercase tracking-widest touch-manipulation disabled:opacity-60"
                                 data-testid="recover-wa-start"
                               >
-                                <MessageCircle size={13} /> {recoverWA?.busy ? 'Gerando código...' : 'Recuperar pelo meu WhatsApp'}
+                                <MessageCircle size={13} /> {recoverWA?.busy ? 'Enviando código...' : 'Receber código no meu WhatsApp'}
                               </button>
                               {recoverWA?.error && <p className="text-amber-300 text-[11px] font-bold">{recoverWA.error}</p>}
                             </>

@@ -8,7 +8,7 @@
 //   'account'        criar conta / entrar reaproveitando nome+telefone
 //   'phone_mismatch' telefone do checkout != telefone da conta:
 //                    correção guiada (usar o da conta ou trocar de conta)
-//   'verify'         confirmar o número enviando o código no WhatsApp
+//   'verify'         confirmar o número digitando o código que a loja envia no WhatsApp
 import { canonicalPhoneBR, phonesMatchBR } from './phone.js';
 
 export function decidePaymentGate({ token, profile, leadPhone }) {
