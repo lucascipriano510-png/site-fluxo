@@ -19,3 +19,9 @@ verify_jwt = false
 # na API do MP antes de aplicar qualquer baixa.
 [functions.mercado-pago]
 verify_jwt = false
+
+# A Edge Function `site-account` é pública: conta telefone+senha com token
+# HMAC próprio (sem JWT do Supabase). Sem verify_jwt=false o gateway rejeita
+# a publishable key e login/verificação quebram no navegador.
+[functions.site-account]
+verify_jwt = false

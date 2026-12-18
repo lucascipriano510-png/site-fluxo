@@ -135,7 +135,7 @@ test('persiste mensagem inbound e envia callbacks de status ao RPC sem tratá-lo
 
     await webhookHandler(req, res);
     assert.equal(result.statusCode, 200);
-    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, statuses: 2 });
+    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, intercepted: 0, statuses: 2 });
     const contactUpserts = calls.filter((call) => call.method === 'POST' && call.url.includes('whatsapp_crm_contacts?'));
     assert.equal(contactUpserts.length, 2);
     assert.equal(contactUpserts[0].body[0].phone_digits, '5534999990000');
@@ -198,7 +198,7 @@ test('persiste echo como outbound sent e deduplica pelo WAMID usando apenas fixt
 
     await webhookHandler(req, res);
     assert.equal(result.statusCode, 200);
-    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, statuses: 0 });
+    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, intercepted: 0, statuses: 0 });
     const messageInsert = calls.find((call) => call.method === 'POST' && call.url.includes('whatsapp_crm_messages?'));
     assert.equal(messageInsert.body[0].meta_message_id, 'wamid.echo.persist.test');
     assert.equal(messageInsert.body[0].direction, 'outbound');
