@@ -7,7 +7,7 @@ import StarRatingInline from './StarRatingInline';
 import SubBanner from './SubBanner';
 import WaterRippleFX from './WaterRippleFX';
 import LiquidMetalCheckoutButton from './LiquidMetalCheckoutButton';
-import { ArrowRight, ChevronLeft, CreditCard, Eye, Flame, Package, Plus, Search, Truck, X, Zap } from 'lucide-react';
+import { ArrowRight, ChevronLeft, CreditCard, Eye, Flame, Gem, Package, Plus, Search, Truck, X, Zap } from 'lucide-react';
 import SearchDropBar from './SearchDropBar';
 import { CAMPAIGN_LABELS, OFFER_CAMPAIGNS, isOfferLive, offerCampaign, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
 import { PRICE_RANGES, brandOfSubcategory, colorDot, pluralCat } from '../lib/catalogUi';
@@ -1101,7 +1101,7 @@ const CatalogMain = ({
                               onClick={e => { e.stopPropagation(); emitSignal('whatsapp_produto', { product, meta: { via: 'card' } }); trackEvent('Lead', { value: isOfferLive(product) ? offerPrice(product) : (product.price || 0), content_name: product.name, content_ids: product.sku ? [String(product.sku)] : undefined, content_type: 'product' }); }}
                               className="flex items-center justify-center gap-1.5 w-full touch-manipulation transition-colors mb-1.5"
                               style={{
-                                minHeight: '34px', borderRadius: '999px',
+                                minHeight: '44px', borderRadius: '999px',
                                 border: '1px solid #25D366', color: '#25D366',
                                 fontSize: '10px', fontWeight: 700,
                                 letterSpacing: '0.06em', textTransform: 'uppercase',
@@ -1117,8 +1117,13 @@ const CatalogMain = ({
                             </a>
                           )}
 
-                          {/* Linha 4 — estrelas */}
-                          <div onClick={e => e.stopPropagation()}>
+                          {/* Linha 4 — escassez honesta + prova social (so quando existe) */}
+                          <div className="flex items-center gap-2 flex-wrap" onClick={e => e.stopPropagation()}>
+                            {!product.is_kit && Number(product.stock) === 1 && (
+                              <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase tracking-[0.14em] text-flux bg-flux/10 border border-flux/25 rounded-full px-2 py-1">
+                                <Gem size={9} /> Peça única
+                              </span>
+                            )}
                             <StarRatingInline
                               product={product}
                               ratingsMap={ratingsMap}

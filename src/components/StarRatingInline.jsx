@@ -23,6 +23,9 @@ const StarRatingInline = ({ product, ratingsMap, userProfile, setRatingsMap, set
   }, [product.id, userId]);
 
   const display = pending ?? hovered ?? (myRating || mode);
+  // Prova social so quando existe: estrela vazia + "0 avaliacoes" e prova
+  // social negativa (auditoria 17/12). Sem avaliacao, nada aparece.
+  if (count === 0 && !pending && !myRating) return null;
 
   const handleStarClick = (i) => {
     if (!userProfile) {
