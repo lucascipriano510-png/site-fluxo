@@ -7,10 +7,10 @@ import StarRatingInline from './StarRatingInline';
 import SubBanner from './SubBanner';
 import WaterRippleFX from './WaterRippleFX';
 import LiquidMetalCheckoutButton from './LiquidMetalCheckoutButton';
-import { ArrowRight, ChevronLeft, CreditCard, Eye, Flame, Package, Plus, Search, X, Zap } from 'lucide-react';
+import { ArrowRight, ChevronLeft, CreditCard, Eye, Flame, Package, Plus, Search, SlidersHorizontal, X, Zap } from 'lucide-react';
 import SearchDropBar from './SearchDropBar';
 import { CAMPAIGN_LABELS, OFFER_CAMPAIGNS, isOfferLive, offerCampaign, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
-import { PRICE_RANGES, brandOfSubcategory, colorDot, pluralCat } from '../lib/catalogUi';
+import { PRICE_RANGES, brandOf, brandOfSubcategory, colorDot, pluralCat } from '../lib/catalogUi';
 import { emitSignal } from '../lib/leadSignals';
 import { trackEvent } from '../lib/metaPixel';
 import { formatBRL } from '../lib/format';
@@ -156,6 +156,227 @@ const CatalogMain = ({
   // (dezenas de peças) o cap raramente ativa.
   const searchGridCap = isLowEndDevice() ? 40 : 120;
   const gridProducts = searchMode ? (sortedProducts || []).slice(0, searchGridCap) : paginatedProducts;
+  // SHEET DE FILTROS MOBILE (passo 3 atrito 18/12): as 4-5 barras empilhadas
+  // saem do caminho da grade no mobile e viram uma folha única (categoria/
+  // marca/tamanho/cor/preço/modelo/ordenar) com contagem por opção. A escolha
+  // é RASCUNHO: só aplica no "Ver X peças" (X = contagem real da combinação,
+  // facetada dos produtos já carregados); Limpar zera o rascunho. Desktop
+  // mantém o painel de barras como estava. Tiles de categoria ficam: são a
+  // vitrine de 1 fileira, não barra de filtro.
+  const [sheetOpen, setSheetOpen] = React.useState(false);
+  const [draft, setDraft] = React.useState(null);
+  const [dragY, setDragY] = React.useState(0);
+  const sheetRef = React.useRef(null);
+  const filtersBtnRef = React.useRef(null);
+  const dragRef = React.useRef(null);
+  const activeFilterCount = [
+    kitsOnly || selectedCategory !== 'TODOS',
+    selectedSubcategory !== 'TODOS',
+    selectedBrand !== 'TODOS',
+    !!selectedSize && selectedSize !== 'TODOS',
+    selectedColor !== 'TODOS',
+    priceRange !== 'TODOS',
+    sortMode !== 'relevancia',
+  ].filter(Boolean).length;
+  const openSheet = () => {
+    setDraft({
+      cat: kitsOnly ? '__KITS__' : selectedCategory,
+      sub: selectedSubcategory,
+      brand: selectedBrand,
+      size: selectedSize || 'TODOS',
+      color: selectedColor,
+      price: priceRange,
+      sort: sortMode,
+    });
+    setDragY(0);
+    setSheetOpen(true);
+  };
+  const closeSheet = () => {
+    setSheetOpen(false);
+    setTimeout(() => filtersBtnRef.current?.focus(), 60);
+  };
+  React.useEffect(() => {
+    if (!sheetOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const t = setTimeout(() => sheetRef.current?.querySelector('[data-testid="sheet-close"]')?.focus(), 80);
+    return () => { document.body.style.overflow = prevOverflow; clearTimeout(t); };
+  }, [sheetOpen]);
+  const sheetPool = React.useMemo(
+    () => (products || []).filter(p => !p.is_kit && p.is_active !== false && (p.stock || 0) > 0),
+    [products]
+  );
+  const kitsCount = React.useMemo(
+    () => (products || []).filter(p => p.is_kit && p.is_active !== false).length,
+    [products]
+  );
+  const effPriceOf = (p) => (isOfferLive(p) ? offerPrice(p)
+    : ((p.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p.price || 0)));
+  const matchesDraft = (p, d, except) => {
+    if (except !== 'cat' && d.cat !== 'TODOS' && d.cat !== '__KITS__' && p.category !== d.cat) return false;
+    if (except !== 'brand' && d.brand !== 'TODOS' && brandOf(p) !== d.brand) return false;
+    if (except !== 'sub' && d.sub !== 'TODOS' && (p.subcategory || '').toUpperCase() !== d.sub) return false;
+    if (except !== 'size' && d.size !== 'TODOS' && !(Array.isArray(p.sizes) && p.sizes.some(s => {
+      const sName = String((typeof s === 'string' ? s : s.size) || '').trim().toUpperCase();
+      const sStock = typeof s === 'string' ? (p.stock || 0) : Number(s.stock || 0);
+      return sName === d.size && sStock > 0;
+    }))) return false;
+    if (except !== 'color' && d.color !== 'TODOS'
+      && String(p.color || '').toLowerCase() !== d.color
+      && !(Array.isArray(p.secondary_colors) && p.secondary_colors.some(c => String(c || '').toLowerCase() === d.color))) return false;
+    if (except !== 'price' && d.price !== 'TODOS') {
+      const r = PRICE_RANGES.find(x => x.key === d.price);
+      if (r) {
+        const eff = effPriceOf(p);
+        if (r.min != null && eff < r.min) return false;
+        if (r.max != null && eff > r.max) return false;
+      }
+    }
+    return true;
+  };
+  // Opções + contagem facetada (cada dimensão conta contra as OUTRAS
+  // escolhas do rascunho — o número no chip é a grade que abre ao tocar).
+  const sheetFacets = React.useMemo(() => {
+    if (!draft) return null;
+    const countWhere = (except, pred) => sheetPool.filter(p => matchesDraft(p, draft, except) && pred(p)).length;
+    const tally = (except, valuesOf) => {
+      const map = new Map();
+      sheetPool.forEach(p => {
+        if (!matchesDraft(p, draft, except)) return;
+        valuesOf(p).forEach(v => { if (v) map.set(v, (map.get(v) || 0) + 1); });
+      });
+      return map;
+    };
+    const byCount = (map) => [...map.entries()].map(([value, count]) => ({ value, count }))
+      .sort((a, b) => b.count - a.count || String(a.value).localeCompare(String(b.value)));
+    const SIZE_ORDER = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG'];
+    const sizeRank = (s) => {
+      const i = SIZE_ORDER.indexOf(s);
+      if (i >= 0) return i;
+      const n = parseInt(s, 10);
+      return Number.isFinite(n) ? 100 + n : 500;
+    };
+    const realCats = (categories || []).filter(c => c !== 'TODOS');
+    return {
+      total: draft.cat === '__KITS__' ? kitsCount : sheetPool.filter(p => matchesDraft(p, draft, null)).length,
+      cats: [
+        { value: 'TODOS', label: 'Todas', count: countWhere('cat', () => true) },
+        ...realCats.map(c => ({ value: c, label: pluralCat(c), count: countWhere('cat', p => p.category === c) })),
+        ...(kitsCount > 0 ? [{ value: '__KITS__', label: 'Kits', count: kitsCount }] : []),
+      ],
+      brands: [
+        { value: 'TODOS', label: 'Todas', count: countWhere('brand', () => true) },
+        ...byCount(tally('brand', p => [brandOf(p)])).map(o => ({ ...o, label: o.value })),
+      ],
+      sizes: [
+        { value: 'TODOS', label: 'Todos', count: countWhere('size', () => true) },
+        ...[...tally('size', p => [...new Set((p.sizes || []).filter(s => {
+          const sStock = typeof s === 'string' ? (p.stock || 0) : Number(s.stock || 0);
+          return sStock > 0;
+        }).map(s => String((typeof s === 'string' ? s : s.size) || '').trim().toUpperCase()))]).entries()]
+          .map(([value, count]) => ({ value, label: value, count }))
+          .sort((a, b) => sizeRank(a.value) - sizeRank(b.value) || a.value.localeCompare(b.value)),
+      ],
+      colors: [
+        { value: 'TODOS', label: 'Todas', count: countWhere('color', () => true) },
+        ...byCount(tally('color', p => [...new Set([
+          String(p.color || '').toLowerCase(),
+          ...(Array.isArray(p.secondary_colors) ? p.secondary_colors.map(c => String(c || '').toLowerCase()) : []),
+        ])])).map(o => ({ ...o, label: o.value, dot: colorDot(o.value) })),
+      ],
+      prices: [
+        { value: 'TODOS', label: 'Todos', count: countWhere('price', () => true) },
+        ...PRICE_RANGES.map(r => ({
+          value: r.key, label: r.label,
+          count: countWhere('price', p => {
+            const eff = effPriceOf(p);
+            return (r.min == null || eff >= r.min) && (r.max == null || eff <= r.max);
+          }),
+        })),
+      ],
+      models: draft.cat !== 'TODOS' && draft.cat !== '__KITS__'
+        ? [
+          { value: 'TODOS', label: 'Todos', count: countWhere('sub', () => true) },
+          ...byCount(tally('sub', p => {
+            const sub = (p.subcategory || '').toString().trim().toUpperCase();
+            return sub && !brandOfSubcategory(sub) ? [sub] : [];
+          })).map(o => ({ ...o, label: o.value })),
+        ]
+        : [],
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft, sheetPool, kitsCount, categories]);
+  // Escolha que deixou de existir na nova combinação (ex.: marca sem peça na
+  // categoria nova) cai sozinha — filtro invisível prendendo a grade, nunca.
+  React.useEffect(() => {
+    if (!draft || !sheetFacets || draft.cat === '__KITS__') return;
+    const patch = {};
+    if (draft.brand !== 'TODOS' && !sheetFacets.brands.some(o => o.value === draft.brand)) patch.brand = 'TODOS';
+    if (draft.size !== 'TODOS' && !sheetFacets.sizes.some(o => o.value === draft.size)) patch.size = 'TODOS';
+    if (draft.color !== 'TODOS' && !sheetFacets.colors.some(o => o.value === draft.color)) patch.color = 'TODOS';
+    if (draft.sub !== 'TODOS' && !sheetFacets.models.some(o => o.value === draft.sub)) patch.sub = 'TODOS';
+    if (Object.keys(patch).length > 0) setDraft(d => ({ ...d, ...patch }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheetFacets]);
+  const applySheet = () => {
+    if (!draft) return;
+    const d = draft;
+    try { emitSignal('filtros_sheet_aplicar', { meta: { cat: d.cat, brand: d.brand, size: d.size, color: d.color, price: d.price, sort: d.sort } }); } catch {}
+    if (d.cat === '__KITS__') {
+      setKitsOnly(true);
+      setSelectedCategory('TODOS'); setSelectedSubcategory('TODOS'); setSelectedBrand('TODOS');
+      setSelectedSize('TODOS'); setSelectedColor('TODOS'); setPriceRange('TODOS');
+      setSortMode(d.sort);
+    } else {
+      setKitsOnly(false);
+      const catChanged = d.cat !== selectedCategory;
+      setSelectedCategory(d.cat);
+      setSelectedBrand(d.brand);
+      setSortMode(d.sort);
+      // Trocar de categoria dispara no App a limpeza de modelo/cor/preço —
+      // reaplica essas (e o tamanho, validado contra categoria+modelo) logo
+      // depois, senão o Aplicar perderia metade da combinação.
+      const rest = () => {
+        setSelectedSubcategory(d.sub); setSelectedSize(d.size);
+        setSelectedColor(d.color); setPriceRange(d.price);
+      };
+      if (catChanged) setTimeout(rest, 90); else rest();
+    }
+    setCurrentPage(1);
+    closeSheet();
+    setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 180);
+  };
+  const clearDraft = () => setDraft({ cat: 'TODOS', sub: 'TODOS', brand: 'TODOS', size: 'TODOS', color: 'TODOS', price: 'TODOS', sort: 'relevancia' });
+  const sheetKeyDown = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); closeSheet(); return; }
+    if (e.key !== 'Tab' || !sheetRef.current) return;
+    const focusables = [...sheetRef.current.querySelectorAll('button:not([disabled])')];
+    if (focusables.length === 0) return;
+    const first = focusables[0]; const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  const renderSheetSection = (title, key, options, value, onPick) => (
+    <div data-sheet-section={key}>
+      <p className="text-[10px] font-black uppercase tracking-[0.28em] text-zinc-400 mb-2.5">{title}</p>
+      <div className="flex flex-wrap gap-2">
+        {options.map(o => {
+          const active = value === o.value;
+          return (
+            <button key={o.value} type="button" aria-pressed={active}
+              data-testid={`sheet-opt-${key}-${o.value}`}
+              onClick={() => onPick(active && o.value !== 'TODOS' ? 'TODOS' : o.value)}
+              className={`flux-chip min-h-[44px] ${active ? 'flux-chip--active' : ''}`}>
+              {o.dot !== undefined && o.value !== 'TODOS' && (
+                <span className="w-2.5 h-2.5 rounded-full border border-white/20 shrink-0" style={o.dot ? { background: o.dot } : { background: 'conic-gradient(from 0deg,#f87171,#fbbf24,#34d399,#60a5fa,#c084fc,#f87171)' }} />
+              )}
+              {o.label} <span className="opacity-50">{o.count}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
   // GRADE COM RITMO EDITORIAL + PAGINACAO DE VERDADE (correcao 18/12):
   // a dona pediu mudar a ORDEM da grade, nao trocar paginacao por pagina
   // infinita. Mobile home limpa: cada pagina tem 20 pecas em dois blocos
@@ -765,6 +986,112 @@ const CatalogMain = ({
         </div>
         )}
 
+        {/* Botão FILTROS (mobile): substitui as barras empilhadas; contagem
+            de ativos no próprio botão. Desktop segue com o painel abaixo. */}
+        {!isDesktopViewport && !searchMode && (
+          <div className="flex items-center gap-2" data-testid="filters-button-row">
+            <button type="button" ref={filtersBtnRef} onClick={openSheet}
+              data-testid="open-filters-sheet" aria-haspopup="dialog" aria-expanded={sheetOpen}
+              className={`inline-flex items-center gap-2 min-h-[48px] px-5 rounded-full text-[11px] font-black uppercase tracking-widest touch-manipulation active:scale-95 transition-transform border ${activeFilterCount > 0 ? 'bg-white text-zinc-950 border-white' : 'bg-white/5 text-white border-white/20'}`}>
+              <SlidersHorizontal size={15} strokeWidth={2.5} />
+              Filtros
+              {activeFilterCount > 0 && (
+                <span data-testid="filters-active-count" className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full bg-zinc-950 text-white text-[10px] font-black">{activeFilterCount}</span>
+              )}
+            </button>
+            {activeFilterCount > 0 && (
+              <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">
+                {filteredProducts.length} {filteredProducts.length === 1 ? 'peça' : 'peças'}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* SHEET DE FILTROS (mobile) */}
+        <AnimatePresence>
+          {sheetOpen && draft && sheetFacets && (
+            <div className="fixed inset-0 z-[160]" role="dialog" aria-modal="true" aria-label="Filtros" data-testid="filters-sheet-wrap">
+              <motion.div className="absolute inset-0 bg-black/70" data-testid="sheet-backdrop"
+                initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                onClick={closeSheet} />
+              <motion.div ref={sheetRef} data-testid="filters-sheet" onKeyDown={sheetKeyDown}
+                className="absolute inset-x-0 bottom-0 max-h-[88dvh] flex flex-col rounded-t-[28px] border-t border-white/10 shadow-[0_-24px_60px_rgba(0,0,0,0.65)]"
+                style={{ background: 'linear-gradient(180deg,#141417,#0b0b0d)', transform: dragY > 0 ? `translateY(${dragY}px)` : undefined }}
+                initial={prefersReducedMotion ? { opacity: 0 } : { y: '100%' }}
+                animate={prefersReducedMotion ? { opacity: 1 } : { y: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { y: '100%' }}
+                transition={{ type: 'spring', damping: 32, stiffness: 320 }}>
+                <div className="shrink-0 px-5 pt-2.5 pb-3" style={{ touchAction: 'none' }}
+                  onPointerDown={(e) => { dragRef.current = { startY: e.clientY }; e.currentTarget.setPointerCapture?.(e.pointerId); }}
+                  onPointerMove={(e) => { if (dragRef.current) setDragY(Math.max(0, e.clientY - dragRef.current.startY)); }}
+                  onPointerUp={() => { const y = dragY; dragRef.current = null; setDragY(0); if (y > 90) closeSheet(); }}
+                  onPointerCancel={() => { dragRef.current = null; setDragY(0); }}>
+                  <div className="mx-auto w-10 h-1 rounded-full bg-white/25 mb-3" aria-hidden="true" />
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-black uppercase tracking-[0.2em] text-white">Filtros</h2>
+                    <button type="button" onClick={closeSheet} data-testid="sheet-close" aria-label="Fechar filtros"
+                      className="inline-flex items-center justify-center w-11 h-11 -mr-2 rounded-full bg-white/5 border border-white/10 text-white touch-manipulation active:scale-90 transition-transform">
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+                <div className="overflow-y-auto px-5 pb-5 space-y-6">
+                  {renderSheetSection('Categoria', 'cat', sheetFacets.cats, draft.cat,
+                    (v) => setDraft(d => ({ ...d, cat: v, sub: 'TODOS' })))}
+                  {draft.cat === '__KITS__' ? (
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">Kits são conjuntos prontos — marca, tamanho, cor e preço não se aplicam a eles.</p>
+                  ) : (
+                    <>
+                      {sheetFacets.brands.length > 2 && renderSheetSection('Marca', 'brand', sheetFacets.brands, draft.brand,
+                        (v) => setDraft(d => ({ ...d, brand: v })))}
+                      {sheetFacets.sizes.length > 2 && renderSheetSection('Tamanho', 'size', sheetFacets.sizes, draft.size,
+                        (v) => setDraft(d => ({ ...d, size: v })))}
+                      {sheetFacets.colors.length > 2 && renderSheetSection('Cor', 'color', sheetFacets.colors, draft.color,
+                        (v) => setDraft(d => ({ ...d, color: v })))}
+                      {renderSheetSection('Preço', 'price', sheetFacets.prices, draft.price,
+                        (v) => setDraft(d => ({ ...d, price: v })))}
+                      {sheetFacets.models.length > 2 && renderSheetSection('Modelo', 'sub', sheetFacets.models, draft.sub,
+                        (v) => setDraft(d => ({ ...d, sub: v })))}
+                    </>
+                  )}
+                  <div data-sheet-section="sort">
+                    <p className="text-[10px] font-black uppercase tracking-[0.28em] text-zinc-400 mb-2.5">Ordenar</p>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { value: 'relevancia', label: 'Padrão da loja' },
+                        { value: 'novidades', label: 'Novidades' },
+                        { value: 'menor_preco', label: 'Menor preço' },
+                        { value: 'maior_preco', label: 'Maior preço' },
+                      ].map(o => (
+                        <button key={o.value} type="button" aria-pressed={draft.sort === o.value}
+                          data-testid={`sheet-opt-sort-${o.value}`}
+                          onClick={() => setDraft(d => ({ ...d, sort: o.value }))}
+                          className={`flux-chip min-h-[44px] ${draft.sort === o.value ? 'flux-chip--active' : ''}`}>
+                          {o.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="shrink-0 flex items-center gap-3 px-5 pt-3 border-t border-white/10"
+                  style={{ paddingBottom: 'calc(14px + env(safe-area-inset-bottom))', background: 'rgba(11,11,13,0.96)' }}>
+                  <button type="button" onClick={clearDraft} data-testid="sheet-clear"
+                    className="inline-flex items-center justify-center min-h-[52px] px-5 rounded-full border border-white/25 text-white text-[11px] font-black uppercase tracking-widest underline underline-offset-4 touch-manipulation active:scale-95 transition-transform">
+                    Limpar
+                  </button>
+                  <button type="button" onClick={applySheet} data-testid="sheet-apply"
+                    disabled={sheetFacets.total === 0}
+                    className="flex-1 inline-flex items-center justify-center min-h-[52px] px-5 rounded-full bg-white text-zinc-950 text-[12px] font-black uppercase tracking-widest touch-manipulation active:scale-[0.98] transition-transform disabled:opacity-40">
+                    {sheetFacets.total === 0
+                      ? 'Sem peças nessa combinação'
+                      : `Ver ${sheetFacets.total} ${sheetFacets.total === 1 ? 'peça' : 'peças'}`}
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
         {/* FILTROS ATIVOS (18/12): o que esta marcado aparece com X pra
             desmarcar um a um + Limpar tudo visivel. Padrao das grandes
             (Baymard/Algolia): filtro sem saida obvia prende o cliente. */}
@@ -800,9 +1127,11 @@ const CatalogMain = ({
         })()}
 
         {/* Filtros reorganizados (2026-12-16): painel unico, ordem logica
-            Marca > Tamanho > Cor > Preco > Modelo, rotulos alinhados. */}
-        {!searchMode && !kitsOnly && (
-        <div className="flux-filters min-h-[186px] lg:min-h-0" data-testid="filters-panel">
+            Marca > Tamanho > Cor > Preco > Modelo, rotulos alinhados.
+            DESKTOP apenas (passo 3): no mobile quem filtra é o sheet —
+            painel + sheet juntos seria redundância. */}
+        {isDesktopViewport && !searchMode && !kitsOnly && (
+        <div className="flux-filters" data-testid="filters-panel">
         {/* Filtro de MARCA — visível já na home. Marca deriva da subcategoria
             (lista de marcas conhecidas); modelo (Jogador/Destroyed/Linho)
             não entra aqui, fica na barra de modelos abaixo. */}
@@ -1258,7 +1587,7 @@ const CatalogMain = ({
                 value={sortMode}
                 onChange={(e) => { setSortMode(e.target.value); setCurrentPage(1); }}
                 aria-label="Ordenar"
-                className="bg-gunmetal border border-white/10 rounded-lg text-[10px] font-black uppercase tracking-wider text-zinc-200 px-2.5 py-1.5 outline-none focus:border-flux/60 cursor-pointer appearance-none w-[132px] lg:w-auto truncate"
+                className="hidden lg:block bg-gunmetal border border-white/10 rounded-lg text-[10px] font-black uppercase tracking-wider text-zinc-200 px-2.5 py-1.5 outline-none focus:border-flux/60 cursor-pointer appearance-none w-[132px] lg:w-auto truncate"
                 style={{ backgroundImage: 'none' }}
               >
                 <option value="relevancia">Ordenar: Padrão da loja</option>
