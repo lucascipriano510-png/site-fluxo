@@ -135,7 +135,7 @@ test('persiste mensagem inbound e envia callbacks de status ao RPC sem tratá-lo
 
     await webhookHandler(req, res);
     assert.equal(result.statusCode, 200);
-    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, intercepted: 0, statuses: 2 });
+    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, statuses: 2 });
     const contactUpserts = calls.filter((call) => call.method === 'POST' && call.url.includes('whatsapp_crm_contacts?'));
     assert.equal(contactUpserts.length, 2);
     assert.equal(contactUpserts[0].body[0].phone_digits, '5534999990000');
@@ -198,7 +198,7 @@ test('persiste echo como outbound sent e deduplica pelo WAMID usando apenas fixt
 
     await webhookHandler(req, res);
     assert.equal(result.statusCode, 200);
-    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, intercepted: 0, statuses: 0 });
+    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, statuses: 0 });
     const messageInsert = calls.find((call) => call.method === 'POST' && call.url.includes('whatsapp_crm_messages?'));
     assert.equal(messageInsert.body[0].meta_message_id, 'wamid.echo.persist.test');
     assert.equal(messageInsert.body[0].direction, 'outbound');
@@ -207,6 +207,53 @@ test('persiste echo como outbound sent e deduplica pelo WAMID usando apenas fixt
     assert.equal(messageInsert.prefer, 'resolution=ignore-duplicates,return=minimal');
     assert.equal(calls.some((call) => call.url.includes('/rpc/whatsapp_crm_record_message_status')), false);
     assert.equal(calls.some((call) => call.url.includes('/orders')), false);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('código de confirmação NÃO é interceptado: cliente não manda código pra loja', async () => {
+  // Correção 2026-12-18: a loja envia o código e o cliente digita no
+  // site. Se ele responder o código no WhatsApp, é conversa normal —
+  // persiste no CRM e a equipe/agente vê (nada é engolido).
+  const raw = Buffer.from(JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'messages', value: {
+      contacts: [{ wa_id: '5534999990000', profile: { name: 'Cliente sintético' } }],
+      messages: [{ from: '5534999990000', id: 'wamid.codigo.test', timestamp: '1795636800', type: 'text', text: { body: '123456' } }],
+    } }] }],
+  }));
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  process.env.META_APP_SECRET = APP_SECRET;
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null });
+    const isContactLookup = String(url).includes('whatsapp_crm_contacts?select=id');
+    return {
+      ok: true,
+      status: 200,
+      json: async () => isContactLookup ? [{ id: '00000000-0000-4000-8000-000000000001', phone_digits: '5534999990000' }] : [],
+    };
+  };
+  try {
+    const req = Readable.from([raw]);
+    req.method = 'POST';
+    req.headers = { 'x-hub-signature-256': signature(raw) };
+    req.url = '/api/meta/whatsapp/webhook';
+    const result = { statusCode: null, payload: null };
+    const res = {
+      setHeader() { return this; },
+      status(code) { result.statusCode = code; return this; },
+      json(body) { result.payload = body; return this; },
+      send(body) { result.payload = body; return this; },
+    };
+    await webhookHandler(req, res);
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(result.payload, { ok: true, received: 1, stored: 1, statuses: 0 });
+    const messageInsert = calls.find((call) => call.method === 'POST' && call.url.includes('whatsapp_crm_messages?'));
+    assert.equal(messageInsert.body[0].content, '123456');
+    assert.equal(messageInsert.body[0].direction, 'inbound');
+    assert.equal(calls.some((call) => call.url.includes('site_phone_verifications')), false);
   } finally {
     globalThis.fetch = oldFetch;
   }

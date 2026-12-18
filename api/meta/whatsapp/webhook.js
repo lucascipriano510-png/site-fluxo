@@ -1,6 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { canonicalPhone } from '../../../server/whatsappCrmStore.js';
-import { processVerificationMessage } from '../../../server/phoneVerification.js';
 
 export const config = { api: { bodyParser: false, sizeLimit: '4mb' } };
 
@@ -303,72 +302,6 @@ async function persistMessageStatuses(statuses) {
   return { statuses: statuses.length };
 }
 
-// ---------------------------------------------------------------------
-// Verificação reversa de telefone (pré-pagamento): mensagem
-// "Confirmar meu número: FLUXO-XXXXXX" é interceptada ANTES de virar
-// conversa no CRM — o agente não acorda, a equipe não vê código.
-// Só intercepta código NOSSO (achado pelo hash); código desconhecido
-// ou tabela ainda sem migration = fluxo normal, WhatsApp nunca quebra.
-// ---------------------------------------------------------------------
-const verificationStore = {
-  async findByLookup(lookupHash) {
-    const response = await postgrest(
-      `site_phone_verifications?select=id,account_id,phone,purpose,code_hash,attempts,expires_at,consumed_at,invalidated_at&code_lookup=eq.${encodeURIComponent(lookupHash)}&order=created_at.desc&limit=1`,
-      { method: 'GET' },
-    );
-    const rows = await response.json();
-    return Array.isArray(rows) && rows.length ? rows[0] : null;
-  },
-  async consumeRow(id, senderCanonical, nowIso) {
-    // Atômico: só consome se ainda pendente e dentro da validade —
-    // webhook duplicado da Meta não consome duas vezes.
-    const response = await postgrest(
-      `site_phone_verifications?id=eq.${encodeURIComponent(id)}&consumed_at=is.null&invalidated_at=is.null&expires_at=gt.${encodeURIComponent(nowIso)}`,
-      {
-        method: 'PATCH',
-        headers: { Prefer: 'return=representation' },
-        body: JSON.stringify({ consumed_at: nowIso, consumed_sender: senderCanonical }),
-      },
-    );
-    const rows = await response.json().catch(() => []);
-    return Array.isArray(rows) && rows.length > 0;
-  },
-  async bumpAttempts(id, attempts, invalidate) {
-    await postgrest(`site_phone_verifications?id=eq.${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        attempts,
-        ...(invalidate ? { invalidated_at: new Date().toISOString() } : {}),
-      }),
-    });
-  },
-  async markAccountVerified(accountId, nowIso) {
-    await postgrest(`site_accounts?id=eq.${encodeURIComponent(accountId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ phone_verified_at: nowIso, updated_at: nowIso }),
-    });
-  },
-};
-
-export async function interceptVerificationMessages(messages, store = verificationStore) {
-  const rest = [];
-  let intercepted = 0;
-  for (const message of messages) {
-    if (message.message_type !== 'text' || !message.content) {
-      rest.push(message);
-      continue;
-    }
-    const result = await processVerificationMessage({
-      content: message.content,
-      senderPhone: message.phone_digits,
-      store,
-    });
-    if (result.intercepted) intercepted += 1;
-    else rest.push(message);
-  }
-  return { messages: rest, intercepted };
-}
-
 function queryOf(req) {
   if (req.query && Object.keys(req.query).length) return req.query;
   return Object.fromEntries(new URL(req.url || '/', 'https://localhost').searchParams.entries());
@@ -410,17 +343,16 @@ export default async function handler(req, res) {
   const echoes = extractOutboundEchoes(payload);
   const statuses = extractMessageStatuses(payload);
   try {
-    // Código de confirmação de número não vira conversa (nem acorda o
-    // agente): é prova de posse pro pagamento online, resolvida aqui.
-    const { messages, intercepted } = await interceptVerificationMessages(extracted);
-    const inboundResult = await persistConversationMessages(messages, 'inbound');
+    // Confirmação de número NÃO passa pelo webhook: a loja envia o
+    // código pro WhatsApp do cliente e ele digita no site. Mensagem
+    // recebida aqui é conversa normal, sempre.
+    const inboundResult = await persistConversationMessages(extracted, 'inbound');
     const echoResult = await persistConversationMessages(echoes, 'outbound');
     await persistMessageStatuses(statuses);
     return res.status(200).json({
       ok: true,
       received: inboundResult.received + echoResult.received,
       stored: inboundResult.stored + echoResult.stored,
-      intercepted,
       statuses: statuses.length,
     });
   } catch {

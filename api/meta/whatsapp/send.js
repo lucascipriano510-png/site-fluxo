@@ -20,6 +20,14 @@ import {
   safeText,
   updateMessage,
 } from '../../../server/whatsappCrmStore.js';
+import {
+  VERIFICATION_CRM_CONTENT,
+  canonicalPhoneBR,
+  normalizeVerificationCode,
+  sendVerificationCode,
+  verificationSendIdempotencyKey,
+  verifyVerificationSendSignature,
+} from '../../../server/phoneVerification.js';
 
 const COMPLETED_ORDER_STATUSES = '(CONCLUÍDO,CONCLUIDO,CONFIRMED)';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -431,9 +439,127 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
   }
 }
 
+// ---------------------------------------------------------------------
+// Modo interno: código de confirmação que a LOJA envia pro WhatsApp do
+// cliente (ele digita no site). Quem chama é a Edge Function
+// site-account, com assinatura HMAC derivada da service key (headers
+// x-fluxo-verify-timestamp / x-fluxo-verify-signature) — navegador não
+// tem a chave e não alcança este modo; admin do CRM não é o chamador.
+// O corpo NÃO aceita texto livre: só {phone, purpose, code} e o texto é
+// montado no servidor. Dentro da janela de 24h envia; fora, responde
+// window_closed/template_required sem enviar nada (regra da Meta).
+// O código nunca é logado, gravado no CRM (registro redigido) nem
+// devolvido na resposta.
+// ---------------------------------------------------------------------
+async function handleVerificationCodeSend(req, res) {
+  const phone = canonicalPhoneBR(req.body?.phone);
+  const purpose = String(req.body?.purpose || '');
+  const code = normalizeVerificationCode(req.body?.code);
+  if (phone.length < 10 || phone.length > 11 || !['verify', 'recover'].includes(purpose) || !code) {
+    return sendJson(res, 400, { ok: false, error: 'invalid_request' });
+  }
+  const { serviceRoleKey } = getServerSupabaseConfig();
+  if (!serviceRoleKey) {
+    return sendJson(res, 503, { ok: false, error: 'verification_send_not_configured' });
+  }
+  const signature = String(req.headers['x-fluxo-verify-signature'] || '');
+  const autorizado = verifyVerificationSendSignature({
+    serviceRoleKey,
+    timestamp: req.headers['x-fluxo-verify-timestamp'],
+    phone,
+    purpose,
+    code,
+    signature,
+  });
+  if (!autorizado) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+
+  try {
+    const { baseUrl, serviceRoleKey: crmKey } = getCrmStoreConfig();
+    const phone55 = `55${phone}`;
+    const store = {
+      findContact: (p) => getContactByPhone(baseUrl, crmKey, p),
+      lastInboundAt: async (contactId) => {
+        const { data } = await crmStoreRequest(baseUrl, crmKey, 'whatsapp_crm_messages', {
+          params: {
+            select: 'message_at',
+            contact_id: `eq.${contactId}`,
+            direction: 'eq.inbound',
+            order: 'message_at.desc',
+            limit: 1,
+          },
+        });
+        return data?.[0]?.message_at || null;
+      },
+      findExistingSend: (key) => findExistingRequest(baseUrl, crmKey, key),
+      recordPending: async ({ contactId, idempotencyKey, phoneNumberId }) => {
+        const { data } = await crmStoreRequest(baseUrl, crmKey, 'whatsapp_crm_messages', {
+          method: 'POST',
+          params: { select: 'id,delivery_status,idempotency_key' },
+          body: {
+            contact_id: contactId,
+            idempotency_key: idempotencyKey,
+            direction: 'outbound',
+            message_type: 'text',
+            content: VERIFICATION_CRM_CONTENT,
+            message_at: new Date().toISOString(),
+            phone_number_id: phoneNumberId,
+            delivery_status: 'pending',
+          },
+          prefer: 'return=representation',
+        });
+        return data?.[0] || null;
+      },
+      markSent: async (key, wamid) => {
+        await linkMetaMessageId(baseUrl, crmKey, key, wamid);
+        await updateMessage(baseUrl, crmKey, key, {
+          delivery_status: 'sent',
+          delivery_status_at: new Date().toISOString(),
+        });
+      },
+      markFailed: (key, error) => updateMessage(baseUrl, crmKey, key, {
+        delivery_status: 'failed',
+        delivery_status_at: new Date().toISOString(),
+        error_code: error?.code ? String(error.code).slice(0, 80) : null,
+        // Sem o texto da mensagem: erro da Meta não pode carregar código.
+        error_detail: 'Envio do código de confirmação recusado pela Meta.',
+      }),
+    };
+    const result = await sendVerificationCode({
+      phone: phone55,
+      purpose,
+      code,
+      idempotencyKey: verificationSendIdempotencyKey(signature),
+      store,
+      // Conexão só abre se a janela estiver aberta e for enviar mesmo:
+      // janela fechada responde window_closed sem tocar na Meta.
+      sendText: async (to, text) => {
+        const connection = await loadConnectedWhatsApp();
+        return metaMessageId(await sendWhatsAppText(connection, { to, text }));
+      },
+    });
+    if (!result.ok) {
+      return sendJson(res, result.status, { ok: false, error: result.error, code: result.code });
+    }
+    return sendJson(res, 200, { ok: true, sent: true, ...(result.duplicate ? { duplicate: true } : {}) });
+  } catch (error) {
+    // Nunca logar corpo/headers daqui: o código mora neles.
+    console.error('[whatsapp-send] verification-code failed', {
+      status: error?.status || null,
+      code: error?.code || null,
+    });
+    if (error instanceof WhatsAppCloudError && error.status === 503) {
+      return sendJson(res, 503, { ok: false, error: 'verification_send_not_configured' });
+    }
+    return sendJson(res, 502, { ok: false, error: 'whatsapp_send_failed' });
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
   if (!['GET', 'POST'].includes(req.method)) return sendJson(res, 405, { error: 'Method not allowed.' });
+  if (req.method === 'POST' && req.body?.type === 'verification-code') {
+    return handleVerificationCodeSend(req, res);
+  }
   const admin = await requireMetaAdmin(req);
   if (!admin.ok) return sendJson(res, admin.status, { error: admin.error });
 

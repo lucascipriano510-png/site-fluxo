@@ -1,27 +1,39 @@
 // =====================================================================
-// FLUXO OUTLET — Verificação reversa de telefone pelo WhatsApp
-// (terreno pré-pagamento, 2026-12-18)
+// FLUXO OUTLET — Confirmação de número pelo WhatsApp (2026-12-18,
+// correção da Vitoria: quem envia o código é a LOJA)
 //
-// O cliente prova que o número é dele ENVIANDO uma mensagem pra loja:
-// o site gera um código curto de uso único (10 min) e um botão wa.me
-// com o texto "Confirmar meu número: FLUXO-XXXXXX" já preenchido.
-// O webhook do WhatsApp intercepta ANTES do agente, casa código +
-// remetente == telefone da conta e marca phone_verified_at.
-// Sem template Meta, sem custo, sem configuração na Meta: quem inicia
-// a conversa é o cliente, dentro da janela normal.
+// A loja envia um código numérico de 6 dígitos pro WhatsApp do cliente
+// e ele DIGITA o código no site. Nunca o contrário: cliente não manda
+// código pra loja, webhook não intercepta nada.
+//
+// Arquitetura (sem api/ novo, sem segredo novo):
+//   site -> Edge Function site-account (emite o código, guarda só o
+//           HMAC no banco, NUNCA devolve o código ao navegador)
+//        -> POST assinado (HMAC derivado da SUPABASE_SERVICE_ROLE_KEY,
+//           que os dois lados já têm) pro endpoint EXISTENTE
+//           api/meta/whatsapp/send.js, modo type=verification-code
+//        -> send.js confere a janela de 24h no CRM e, só dentro dela,
+//           envia texto livre via WhatsApp Cloud API oficial
+//           (server/whatsappCloudApi.js, conexão criptografada com
+//           META_TOKEN_ENCRYPTION_KEY da Vercel).
+//   Fora da janela: NÃO envia texto livre (regra da Meta) — responde
+//   window_closed/template_required e a UI oferece fechar pelo
+//   WhatsApp (a mensagem do cliente abre a janela) ou o código de
+//   recuperação. Template de autenticação aprovado resolveria fora da
+//   janela, mas submeter template exige o sim da Vitoria — nada foi
+//   submetido e nenhum template é inventado aqui.
 //
 // Este módulo é a fonte da verdade da lógica pura (Node/Vercel).
-// As Edge Functions (Deno, arquivo único pra colar no painel) espelham
-// canonicalPhoneBR/hash/decisões — mudou aqui, muda lá:
+// A Edge Function (Deno, arquivo único) espelha canonicalPhoneBR,
+// hash, assinatura e decisões — mudou aqui, muda lá:
 //   supabase/functions/site-account/index.ts
-//   supabase/functions/mercado-pago/index.ts
 // =====================================================================
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 // ---------------------------------------------------------------------
 // Telefone canônico BR: DDD + número (11 dígitos com o 9, 10 no fixo).
 // Aceita com/sem 55, com/sem o 9º dígito (a Meta tira o 9 do wa_id).
-// É A forma de comparar/gravar telefone em conta, pedido e webhook.
+// É A forma de comparar/gravar telefone em conta, pedido e CRM.
 // ---------------------------------------------------------------------
 export function canonicalPhoneBR(value) {
   let d = String(value ?? '').replace(/\D/g, '');
@@ -56,113 +68,208 @@ export function phonesMatchBR(a, b) {
 }
 
 // ---------------------------------------------------------------------
-// Código FLUXO-XXXXXX: 6 chars sem 0/O/1/I/L (cliente lê e confere).
-// No banco vai só hash: lookup (acha a linha) + hash ligado à conta e
-// ao propósito (confere). Código cru nunca é gravado nem logado.
+// Código: 6 dígitos numéricos, uso único, 10 min. No banco vai só o
+// HMAC ligado à conta e ao propósito, com chave derivada da service
+// key — vazar a tabela não revela código nenhum (6 dígitos em sha256
+// puro seriam força-brutáveis offline em segundos).
 // ---------------------------------------------------------------------
-export const VERIFY_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const VERIFY_TTL_MINUTES = 10;
 export const VERIFY_MAX_ATTEMPTS = 5;
 export const VERIFY_COOLDOWN_SECONDS = 60;
 export const VERIFY_MAX_PER_HOUR = 5;
+export const WHATSAPP_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-const sha256Hex = (input) => createHash('sha256').update(String(input)).digest('hex');
-
-export function verificationLookupHash(code) {
-  return sha256Hex(`fluxo-verify:${String(code || '').toUpperCase()}`);
+export function normalizeVerificationCode(value) {
+  const d = String(value ?? '').replace(/\D/g, '');
+  return d.length === 6 ? d : null;
 }
 
-export function verificationCodeHash(code, accountId, purpose) {
-  return sha256Hex(`${String(code || '').toUpperCase()}:${accountId}:${purpose}`);
+const derivedKey = (serviceRoleKey, label) =>
+  createHash('sha256').update(`${serviceRoleKey}::${label}`).digest();
+
+export function verificationCodeHash(code, accountId, purpose, serviceRoleKey) {
+  return createHmac('sha256', derivedKey(serviceRoleKey, 'site-account-verify-code-v1'))
+    .update(`${code}:${accountId}:${purpose}`)
+    .digest('hex');
 }
 
-// Extrai o código de uma mensagem recebida. Só o formato exato conta;
-// texto livre com "fluxo" no meio não intercepta conversa de cliente.
-const CODE_RE = /\bFLUXO-([A-HJ-KM-NP-Z2-9]{6})\b/i;
-export function extractVerificationCode(content) {
-  const m = CODE_RE.exec(String(content || ''));
-  return m ? m[1].toUpperCase() : null;
+function safeEqHex(a, b) {
+  const ba = Buffer.from(String(a || ''), 'hex');
+  const bb = Buffer.from(String(b || ''), 'hex');
+  return ba.length > 0 && ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
 // ---------------------------------------------------------------------
-// Decisão pura do webhook diante de uma mensagem com código.
-// row = linha de site_phone_verifications achada pelo lookup (ou null).
-//   ignore  -> não é código nosso (desconhecido): fluxo normal, o
-//              agente/equipe vê a mensagem e pode ajudar.
-//   consume -> código + remetente conferem: consome e verifica.
-//   reject  -> código nosso mas inválido (expirado/reuso/remetente
-//              divergente/tentativas): engole a mensagem (agente não
-//              acorda), conta tentativa quando faz sentido.
+// Emissão: cooldown de 60s entre códigos ENVIADOS (o cliente já tem um
+// código vivo no WhatsApp — reenviar antes só confunde) e teto de 5
+// emissões/hora por conta+propósito contando TODAS as tentativas
+// (inclusive janela fechada/falha de envio: é a trava anti-abuso do
+// recover_whatsapp_start, que não exige login).
+// rows = emissões da última hora, mais recente primeiro,
+//        { created_at, sent_at }.
 // ---------------------------------------------------------------------
-export function decideVerification({ row, code, senderPhone, now = Date.now() }) {
-  if (!row) return { action: 'ignore', reason: 'unknown_code' };
-  if (row.consumed_at) return { action: 'reject', reason: 'already_used', swallow: true };
-  if (row.invalidated_at) return { action: 'reject', reason: 'invalidated', swallow: true };
-  if (new Date(row.expires_at).getTime() <= now) {
-    return { action: 'reject', reason: 'expired', swallow: true };
+export function decideCodeEmission({ rows, now = Date.now() }) {
+  const lista = Array.isArray(rows) ? rows : [];
+  if (lista.length >= VERIFY_MAX_PER_HOUR) {
+    const maisAntiga = new Date(lista[lista.length - 1].created_at).getTime();
+    const retry = Math.max(1, Math.ceil((maisAntiga + 3600_000 - now) / 1000));
+    return { ok: false, reason: 'rate_limited', retry_after_seconds: retry };
   }
-  if (Number(row.attempts || 0) >= VERIFY_MAX_ATTEMPTS) {
-    return { action: 'reject', reason: 'too_many_attempts', swallow: true };
-  }
-  if (verificationCodeHash(code, row.account_id, row.purpose) !== row.code_hash) {
-    return { action: 'reject', reason: 'wrong_code', swallow: true, bumpAttempts: true };
-  }
-  if (!phonesMatchBR(senderPhone, row.phone)) {
-    return { action: 'reject', reason: 'sender_mismatch', swallow: true, bumpAttempts: true };
-  }
-  return { action: 'consume', reason: 'ok', swallow: true };
-}
-
-// Consome via store injetável (webhook liga no PostgREST; teste usa fake).
-// store: findByLookup(hash)->row|null
-//        consumeRow(id, senderCanonical, nowIso)->bool (atômico: só
-//          consome se ainda pendente e dentro da validade)
-//        bumpAttempts(id, attempts, invalidate)->void
-//        markAccountVerified(accountId, nowIso)->void
-// Retorna { intercepted, verified, reason } — intercepted=true significa
-// "não persistir no CRM / não acordar o agente".
-export async function processVerificationMessage({ content, senderPhone, store, now = Date.now() }) {
-  const code = extractVerificationCode(content);
-  if (!code) return { intercepted: false, verified: false, reason: 'no_code' };
-
-  let row;
-  try {
-    row = await store.findByLookup(verificationLookupHash(code));
-  } catch {
-    // Tabela ainda não existe (migration não rodou) ou banco fora:
-    // NUNCA quebrar o WhatsApp por causa da verificação.
-    return { intercepted: false, verified: false, reason: 'store_unavailable' };
-  }
-
-  const decision = decideVerification({ row, code, senderPhone, now });
-  if (decision.action === 'ignore') return { intercepted: false, verified: false, reason: decision.reason };
-
-  if (decision.action === 'reject') {
-    if (decision.bumpAttempts && row) {
-      const attempts = Number(row.attempts || 0) + 1;
-      try {
-        await store.bumpAttempts(row.id, attempts, attempts >= VERIFY_MAX_ATTEMPTS);
-      } catch { /* tentativa não registrada não muda o destino da mensagem */ }
+  const ultimoEnviado = lista.find((r) => r.sent_at);
+  if (ultimoEnviado) {
+    const desde = now - new Date(ultimoEnviado.sent_at).getTime();
+    if (desde < VERIFY_COOLDOWN_SECONDS * 1000) {
+      return {
+        ok: false,
+        reason: 'cooldown',
+        retry_after_seconds: Math.ceil((VERIFY_COOLDOWN_SECONDS * 1000 - desde) / 1000),
+      };
     }
-    return { intercepted: true, verified: false, reason: decision.reason };
+  }
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------
+// Confirmação: o cliente digita o código no site. row = emissão mais
+// recente da conta+propósito (ou null). Código errado conta tentativa;
+// na 5ª o código morre. Expirado/usado/invalidado não conta tentativa
+// (já está morto — punir digitação em código morto não protege nada).
+// ---------------------------------------------------------------------
+export function decideCodeConfirmation({ row, codeHash, now = Date.now() }) {
+  if (!row) return { ok: false, reason: 'no_pending_code' };
+  const hashOk = safeEqHex(codeHash, row.code_hash);
+  if (row.consumed_at) return { ok: false, reason: hashOk ? 'already_used' : 'wrong_code' };
+  if (row.invalidated_at) return { ok: false, reason: hashOk ? 'invalidated' : 'wrong_code' };
+  if (new Date(row.expires_at).getTime() <= now) return { ok: false, reason: 'expired' };
+  if (Number(row.attempts || 0) >= VERIFY_MAX_ATTEMPTS) {
+    return { ok: false, reason: 'too_many_attempts', invalidate: true };
+  }
+  if (!hashOk) {
+    const attempts = Number(row.attempts || 0) + 1;
+    return {
+      ok: false,
+      reason: 'wrong_code',
+      bumpAttempts: attempts,
+      invalidate: attempts >= VERIFY_MAX_ATTEMPTS,
+      attempts_left: Math.max(0, VERIFY_MAX_ATTEMPTS - attempts),
+    };
+  }
+  return { ok: true, reason: 'ok' };
+}
+
+// ---------------------------------------------------------------------
+// Janela de 24h da Meta: texto livre só se a última mensagem RECEBIDA
+// do cliente no CRM tem menos de 24h. Sem contato/sem inbound = fechada
+// (nunca conversou com a loja). Tolerância de 5 min pro relógio da Meta
+// vir levemente à frente — mensagem que "chegou agora" abre a janela.
+// ---------------------------------------------------------------------
+export function isWhatsAppWindowOpen({ lastInboundAt, now = Date.now() }) {
+  const t = lastInboundAt ? new Date(lastInboundAt).getTime() : NaN;
+  if (!Number.isFinite(t)) return false;
+  if (t > now + 5 * 60_000) return false;
+  return now - t < WHATSAPP_WINDOW_MS;
+}
+
+// Texto que a LOJA envia. O código só existe aqui, na mensagem e na
+// memória do processo — nunca em log, CRM ou resposta ao navegador.
+export function verificationMessageText({ code, purpose }) {
+  const acao = purpose === 'recover'
+    ? 'recuperar a senha da sua conta'
+    : 'confirmar seu número';
+  return `Fluxo Outlet: seu código pra ${acao} é ${code}. ` +
+    'Digita ele no site — vale por 10 minutos e só uma vez. ' +
+    'Não compartilha com ninguém: a loja nunca pede esse código por aqui.';
+}
+
+// Registro no CRM é REDIGIDO: a equipe/agente vê que um código saiu,
+// nunca qual. (Gravar o texto real vazaria o código pra tela do CRM.)
+export const VERIFICATION_CRM_CONTENT = '[código de confirmação enviado pelo site]';
+
+// ---------------------------------------------------------------------
+// Assinatura interna Edge Function -> api/meta/whatsapp/send.js.
+// Chave derivada da SUPABASE_SERVICE_ROLE_KEY (os dois lados já a têm:
+// injetada na Edge, env na Vercel) — nenhum segredo novo. A assinatura
+// cobre timestamp+telefone+propósito+código e vale 5 min; o replay
+// dentro da janela cai na idempotência do CRM (mesma assinatura =
+// mesmo idempotency_key = não reenvia).
+// ---------------------------------------------------------------------
+export function verificationSendSignature({ serviceRoleKey, timestamp, phone, purpose, code }) {
+  return createHmac('sha256', derivedKey(serviceRoleKey, 'site-account-verify-send-v1'))
+    .update(`${timestamp}.${phone}.${purpose}.${code}`)
+    .digest('hex');
+}
+
+export function verifyVerificationSendSignature({
+  serviceRoleKey, timestamp, phone, purpose, code, signature, now = Date.now(),
+}) {
+  const ts = Number(timestamp);
+  if (!serviceRoleKey || !Number.isFinite(ts)) return false;
+  if (Math.abs(now - ts) > 5 * 60_000) return false;
+  const expected = verificationSendSignature({ serviceRoleKey, timestamp: ts, phone, purpose, code });
+  return safeEqHex(signature, expected);
+}
+
+export function verificationSendIdempotencyKey(signature) {
+  return `verify-send:${createHash('sha256').update(String(signature || '')).digest('hex')}`;
+}
+
+// ---------------------------------------------------------------------
+// Núcleo do envio (send.js liga no CRM/Cloud API reais; teste usa fake).
+// store: findContact(phone55) -> contato|null
+//        lastInboundAt(contactId) -> ISO|null
+//        findExistingSend(idempotencyKey) -> mensagem|null
+//        recordPending({contactId, idempotencyKey, phoneNumberId})
+//          -> mensagem (lança com code 23505 se já há texto pendente)
+//        markSent(idempotencyKey, wamid) / markFailed(idempotencyKey, erro)
+// sendText(phone55, texto) -> wamid (lança se a Meta recusar)
+// Retorna { ok, sent?, duplicate? } ou { ok:false, status, error, code }.
+// O código NUNCA aparece no retorno nem no registro do CRM.
+// ---------------------------------------------------------------------
+export async function sendVerificationCode({
+  phone, purpose, code, idempotencyKey, store, sendText, phoneNumberId = null, now = Date.now(),
+}) {
+  const existente = await store.findExistingSend(idempotencyKey);
+  if (existente) {
+    if (existente.delivery_status === 'failed') {
+      return { ok: false, status: 409, error: 'whatsapp_send_failed', code: 'duplicate_failed' };
+    }
+    return { ok: true, sent: true, duplicate: true };
   }
 
-  const nowIso = new Date(now).toISOString();
-  let consumed = false;
-  try {
-    consumed = await store.consumeRow(row.id, canonicalPhoneBR(senderPhone), nowIso);
-  } catch {
-    return { intercepted: false, verified: false, reason: 'store_unavailable' };
+  const contato = await store.findContact(phone);
+  const lastInboundAt = contato ? await store.lastInboundAt(contato.id) : null;
+  if (!isWhatsAppWindowOpen({ lastInboundAt, now })) {
+    // Fora da janela NÃO se envia texto livre. Quem resolve é o cliente
+    // chamando a loja no WhatsApp (abre a janela) — ou, no futuro, um
+    // template de autenticação aprovado (exige o sim da Vitoria).
+    return { ok: false, status: 409, error: 'window_closed', code: 'template_required' };
   }
-  if (!consumed) {
-    // Corrida (webhook duplicado da Meta) ou expirou entre ler e gravar:
-    // a outra entrega já resolveu; engole pra não acordar o agente.
-    return { intercepted: true, verified: false, reason: 'already_used' };
-  }
+
+  let pendente;
   try {
-    await store.markAccountVerified(row.account_id, nowIso);
-  } catch { /* código consumido é a prova; phone_verified_at é carimbo */ }
-  return { intercepted: true, verified: true, reason: 'ok', purpose: row.purpose, accountId: row.account_id };
+    pendente = await store.recordPending({ contactId: contato.id, idempotencyKey, phoneNumberId });
+  } catch (error) {
+    if (String(error?.code || '').includes('23505')) {
+      return { ok: false, status: 409, error: 'send_in_progress', code: 'send_pending' };
+    }
+    throw error;
+  }
+  if (!pendente?.id) throw new Error('Não foi possível registrar o envio do código.');
+
+  try {
+    const wamid = await sendText(phone, verificationMessageText({ code, purpose }));
+    if (!wamid) throw new Error('A Meta não confirmou o identificador da mensagem.');
+    await store.markSent(idempotencyKey, wamid);
+    return { ok: true, sent: true };
+  } catch (error) {
+    await store.markFailed(idempotencyKey, error).catch(() => null);
+    return {
+      ok: false,
+      status: 502,
+      error: 'whatsapp_send_failed',
+      code: error?.code ? String(error.code) : 'meta_send_failed',
+    };
+  }
 }
 
 // ---------------------------------------------------------------------
