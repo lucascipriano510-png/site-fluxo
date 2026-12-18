@@ -1815,6 +1815,7 @@ function App() {
       // honesto — sem perder pedido nem sacola.
       if (finalizeVia !== 'whatsapp') {
         let initPoint = '';
+        let paymentFailure = null;
         try {
           const data = await createPaymentPreference({
             orderNumber: orderNum,
@@ -1824,6 +1825,7 @@ function App() {
           });
           initPoint = String(data?.init_point || '');
         } catch (paymentError) {
+          paymentFailure = paymentError;
           console.warn('[pagamento] create_preference falhou:', paymentError?.code || paymentError?.message || paymentError);
           // Erro de conta/verificação NÃO vira aviso genérico: reabre o
           // gate inline no passo certo. O retry reusa request_id+número
@@ -1862,9 +1864,19 @@ function App() {
           window.location.assign(initPoint);
           return;
         }
-        setCheckoutPaymentNotice('O pagamento online ainda não foi liberado — mas seu pedido já está registrado e sua sacola continua guardada. Envia no WhatsApp que a gente fecha por lá.');
+        // Motivo real, nunca aviso genérico: peça reservada/esgotada,
+        // preço mudou etc. vêm do servidor com mensagem própria. Só
+        // falta de configuração vira "ainda não liberado".
+        const failureCode = paymentFailure?.code || '';
+        const failureMessage = String(paymentFailure?.message || '').trim();
+        const notice = failureCode === 'insufficient_stock'
+          ? 'Uma peça da sacola acabou ou está reservada pra outro pagamento agora — seu pedido ficou registrado e sua sacola continua guardada. Tenta de novo em alguns minutos ou envia no WhatsApp que a gente fecha por lá.'
+          : (failureMessage && !['payment_not_configured', 'verification_not_configured'].includes(failureCode))
+            ? `${failureMessage} Seu pedido ficou registrado e sua sacola continua guardada. Envia no WhatsApp que a gente fecha por lá.`
+            : 'O pagamento online ainda não foi liberado — mas seu pedido já está registrado e sua sacola continua guardada. Envia no WhatsApp que a gente fecha por lá.';
+        setCheckoutPaymentNotice(notice);
         setCheckoutSuccess(true);
-        showToast('Pedido registrado! Pagamento online ainda não liberado.', 'error', 5000);
+        showToast('Pedido registrado! Pagamento online não concluído.', 'error', 5000);
         return;
       }
 
