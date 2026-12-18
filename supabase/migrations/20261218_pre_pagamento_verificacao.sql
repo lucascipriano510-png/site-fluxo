@@ -1,13 +1,15 @@
 -- =====================================================================
--- FLUXO OUTLET — Terreno pré-pagamento: verificação reversa WhatsApp
--- 2026-12-18
+-- FLUXO OUTLET — Terreno pré-pagamento: confirmação de número WhatsApp
+-- 2026-12-18 (correção da Vitoria: quem envia o código é a LOJA)
 --
 -- O que entra (SÓ aditivo e idempotente — pode rodar de novo):
 --   1. site_accounts.phone_verified_at — carimbo de posse do número,
---      provada pelo cliente enviando "Confirmar meu número: FLUXO-XXXXXX"
---      pra loja no WhatsApp (webhook intercepta antes do agente).
+--      provada pelo cliente DIGITANDO no site o código numérico de 6
+--      dígitos que a loja enviou pro WhatsApp dele (dentro da janela
+--      de 24h da Meta; fora dela nada é enviado sem template de
+--      autenticação aprovado — submissão exige o sim da Vitoria).
 --   2. site_phone_verifications — códigos de uso único (10 min), só
---      hash no banco, tentativas/cooldown/rate-limit na aplicação.
+--      HMAC no banco, tentativas/cooldown/rate-limit na aplicação.
 --   3. orders.account_id — pedido pago online carimbado com a conta
 --      dona (server-side, antes da reserva). Pedido legado continua
 --      legível pelo telefone (account_id OR telefone).
@@ -33,14 +35,16 @@ ALTER TABLE public.site_accounts
   ADD COLUMN IF NOT EXISTS phone_verified_at timestamptz;
 
 -- ---------------------------------------------------------------------
--- 2. Códigos de verificação (uso único, expira em 10 min)
+-- 2. Códigos de confirmação (uso único, expira em 10 min)
 --    purpose: 'verify' (provar posse p/ pagar online)
 --             'recover' (recuperar senha de conta já verificada)
---    code_lookup = sha256('fluxo-verify:'||codigo)  -> acha a linha
---    code_hash   = sha256(codigo||':'||account_id||':'||purpose)
---    O código cru nunca é gravado. O lookup é força-brutável offline
---    em teoria, mas o código morre em 10 min, é uso único e só vale
---    vindo do remetente certo — quem lê o banco já passou do ponto.
+--    code_hash = HMAC-SHA256(chave derivada da service key,
+--                codigo||':'||account_id||':'||purpose)
+--    O código cru nunca é gravado e vazar a tabela não revela código
+--    (6 dígitos em hash puro seriam força-brutáveis offline).
+--    sent_at = quando a loja conseguiu enviar no WhatsApp (cooldown
+--    de 60s conta daí; tentativa com janela fechada não gera cooldown,
+--    mas conta no teto de 5 emissões/hora).
 -- ---------------------------------------------------------------------
 DO $$
 DECLARE
@@ -64,14 +68,12 @@ BEGIN
       phone text NOT NULL,               -- canônico DDD+número
       purpose text NOT NULL DEFAULT 'verify'
         CHECK (purpose IN ('verify', 'recover')),
-      code_lookup text NOT NULL,
       code_hash text NOT NULL,
       attempts integer NOT NULL DEFAULT 0,
       expires_at timestamptz NOT NULL,
-      consumed_at timestamptz,
-      consumed_sender text,              -- remetente canônico que provou
-      invalidated_at timestamptz,        -- substituído / tentativas estouradas
-      password_reset_at timestamptz,     -- purpose=recover já virou senha nova
+      sent_at timestamptz,               -- loja enviou no WhatsApp
+      consumed_at timestamptz,           -- cliente digitou certo no site
+      invalidated_at timestamptz,        -- substituído / tentativas / não enviado
       created_at timestamptz NOT NULL DEFAULT now()
     )
   $ddl$, v_id_type);
@@ -95,10 +97,22 @@ BEGIN
   END;
 END $$;
 
-CREATE INDEX IF NOT EXISTS site_phone_verifications_lookup_idx
-  ON public.site_phone_verifications (code_lookup, created_at DESC);
+-- Se uma versão anterior desta migration chegou a rodar (fluxo
+-- reverso, descartado), remove as colunas/índice que não existem mais.
+ALTER TABLE public.site_phone_verifications
+  DROP COLUMN IF EXISTS code_lookup,
+  DROP COLUMN IF EXISTS consumed_sender,
+  DROP COLUMN IF EXISTS password_reset_at,
+  ADD COLUMN IF NOT EXISTS sent_at timestamptz;
+DROP INDEX IF EXISTS public.site_phone_verifications_lookup_idx;
+
 CREATE INDEX IF NOT EXISTS site_phone_verifications_account_idx
   ON public.site_phone_verifications (account_id, purpose, created_at DESC);
+-- Um código vivo por conta+propósito: emissão nova invalida a anterior
+-- antes de inserir; a corrida de dois cliques não cria dois vivos.
+CREATE UNIQUE INDEX IF NOT EXISTS site_phone_verifications_one_pending_idx
+  ON public.site_phone_verifications (account_id, purpose)
+  WHERE consumed_at IS NULL AND invalidated_at IS NULL;
 CREATE INDEX IF NOT EXISTS orders_account_id_idx
   ON public.orders (account_id, created_at DESC)
   WHERE account_id IS NOT NULL;
