@@ -34,7 +34,7 @@ const HeroVideo = () => {
     <section className="flux-hero-stage">
       <div className="flux-hero relative w-full overflow-hidden bg-[var(--flux-void)] select-none">
         {reduce ? (
-          <img src="/hero-poster.jpg" alt="Fluxo Outlet" className="flux-hero__media w-full aspect-video lg:aspect-auto lg:h-[580px] object-cover" draggable={false} />
+          <img src="/hero-poster.jpg" alt="Fluxo Outlet" className="flux-hero__media w-full h-[168px] lg:aspect-auto lg:h-[580px] object-cover" draggable={false} />
         ) : (
           <video
             src={videoReady ? '/hero-brand.mp4' : undefined}
@@ -45,7 +45,7 @@ const HeroVideo = () => {
             playsInline
             preload="none"
             aria-label="Fluxo Outlet"
-            className="flux-hero__media w-full aspect-video lg:aspect-auto lg:h-[580px] object-cover"
+            className="flux-hero__media w-full h-[168px] lg:aspect-auto lg:h-[580px] object-cover"
           />
         )}
       </div>

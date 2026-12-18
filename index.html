@@ -8,7 +8,8 @@
       /* BOOT SHELL = réplica estática do 1º viewport (ordem 17/12: nada
          carrega na frente do cliente; ele abre e se depara com o site
          montado). Mesmas alturas do App mobile: faixa 35 + header 80 +
-         benefícios 40 + hero 243 + natal 179 + busca 58. Se o layout do
+         hero 192 (vídeo 168) + trilho Peças em alta + natal 179 + busca 58
+         (benefícios só no desktop desde o P0.3). Se o layout do
          App mudar, esta réplica muda junto — protocolo no livro do site. */
       #boot-shell { display: none; position: fixed; inset: 0; z-index: 10000; overflow: hidden; color: #e5e7eb; font-family: Archivo, Arial, sans-serif; opacity: 1;
         background:
@@ -24,15 +25,24 @@
       .boot-logo { display: block; height: 64px; width: 128px; object-fit: cover; object-position: center 46%; mix-blend-mode: screen; }
       .boot-header-right { display: flex; align-items: center; gap: 8px; }
       .boot-avatar { width: 40px; height: 40px; border-radius: 999px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.05); display: flex; align-items: center; justify-content: center; }
-      .boot-benefits { height: 40px; display: flex; align-items: center; gap: 24px; overflow: hidden; padding: 0 24px; border-bottom: 1px solid rgba(255,255,255,.08); color: #c9cdd6; background: rgba(18,20,24,.5); font-size: 12px; font-weight: 600; white-space: nowrap; }
-      .boot-hero { position: relative; height: 243px; overflow: hidden; }
-      .boot-hero img { display: block; width: 100%; height: 219px; object-fit: cover; filter: saturate(.62) contrast(1.08) brightness(.86);
+      .boot-benefits { height: 40px; display: none; align-items: center; gap: 24px; overflow: hidden; padding: 0 24px; border-bottom: 1px solid rgba(255,255,255,.08); color: #c9cdd6; background: rgba(18,20,24,.5); font-size: 12px; font-weight: 600; white-space: nowrap; }
+      .boot-hero { position: relative; height: 192px; overflow: hidden; }
+      .boot-hero img { display: block; width: 100%; height: 168px; object-fit: cover; filter: saturate(.62) contrast(1.08) brightness(.86);
         -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 9%, #000 86%, transparent 100%);
         mask-image: linear-gradient(to bottom, transparent 0%, #000 9%, #000 86%, transparent 100%); }
-      .boot-hero-overlay { position: absolute; inset-inline: 0; bottom: 0; display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; padding: 72px 24px 26px;
+      .boot-hero-overlay { position: absolute; inset-inline: 0; bottom: 0; display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; padding: 34px 24px 26px;
         background: linear-gradient(to top, rgba(0,0,0,.82) 0%, rgba(0,0,0,.38) 55%, transparent 100%); }
       .boot-hero-title { color: #fff; font-size: 17px; font-weight: 900; text-transform: uppercase; line-height: 1.12; letter-spacing: -.01em; text-shadow: 0 2px 18px rgba(0,0,0,.7); }
       .boot-hero-cta { flex: none; padding: 11px 18px; border-radius: 999px; background: #f4f4f5; color: #09090b; font-size: 9.5px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
+      .boot-rail { padding-top: 16px; }
+      .boot-rail-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 24px; }
+      .boot-rail-title { font-size: 11px; font-weight: 900; letter-spacing: .25em; color: #d4d4d8; text-transform: uppercase; }
+      .boot-rail-pix { font-size: 10px; font-weight: 700; color: #71717a; }
+      .boot-rail-cards { display: flex; gap: 12px; margin-top: 12px; padding: 0 24px 4px; overflow: hidden; }
+      .boot-rail-card { flex: none; width: 132px; }
+      .boot-rail-img { height: 176px; border-radius: 16px; border: 1px solid rgba(255,255,255,.05); background: linear-gradient(180deg, #26262b, #101013); }
+      .boot-rail-name { margin-top: 8px; height: 12px; width: 70%; border-radius: 4px; background: rgba(255,255,255,.14); }
+      .boot-rail-price { margin-top: 6px; height: 14px; width: 45%; border-radius: 4px; background: rgba(255,255,255,.22); }
       .boot-natal-wrap { padding: 22px 24px 0; }
       .boot-natal { height: 179px; box-sizing: border-box; padding: 20px 22px; border-radius: 20px; border: 1px solid rgba(255,255,255,.1);
         background: radial-gradient(90% 160% at 0% 0%, rgba(185,28,28,.22), transparent 55%), radial-gradient(70% 140% at 100% 100%, rgba(37,99,235,.16), transparent 60%), #17181d;
@@ -48,7 +58,8 @@
       .boot-cat span { position: absolute; left: 10px; right: 10px; bottom: 10px; font-size: 10px; font-weight: 900; letter-spacing: .08em; color: #fff; text-transform: uppercase; }
       @media (min-width: 1024px) {
         .boot-header { padding: 0 max(40px, calc((100vw - 1280px) / 2)); }
-        .boot-benefits { justify-content: center; }
+        .boot-benefits { display: flex; justify-content: center; }
+        .boot-rail { display: none; }
         .boot-hero { height: 644px; }
         .boot-hero img { height: 580px; }
         .boot-hero-overlay { padding: 110px 40px 40px; }
@@ -193,6 +204,14 @@
         <img src="/hero-poster.jpg" alt="" fetchpriority="high" />
         <div class="boot-hero-overlay"><div class="boot-hero-title">Grife masculina<br />em Uberaba</div><span class="boot-hero-cta">Ver categorias</span></div>
       </main>
+      <div class="boot-rail">
+        <div class="boot-rail-head"><span class="boot-rail-title">Peças em alta</span><span class="boot-rail-pix">5% OFF no Pix</span></div>
+        <div class="boot-rail-cards">
+          <div class="boot-rail-card"><div class="boot-rail-img"></div><div class="boot-rail-name"></div><div class="boot-rail-price"></div></div>
+          <div class="boot-rail-card"><div class="boot-rail-img"></div><div class="boot-rail-name"></div><div class="boot-rail-price"></div></div>
+          <div class="boot-rail-card"><div class="boot-rail-img"></div><div class="boot-rail-name"></div><div class="boot-rail-price"></div></div>
+        </div>
+      </div>
       <div class="boot-natal-wrap" id="boot-natal"><div class="boot-natal">
         <div class="boot-natal-eyebrow">NATAL NA FLUXO</div>
         <div class="boot-natal-text">Presente com troca de tamanho ou cor em até 7 dias — entrega no mesmo dia em Uberaba, 5% OFF no Pix ou até 4x sem juros.</div>
