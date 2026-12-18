@@ -5,6 +5,8 @@
 // Rotas (uma função só, verify_jwt = false no config.toml):
 //   GET  /functions/v1/mercado-pago
 //        -> health: { ok, configured } (nunca expõe segredo)
+//   GET  /functions/v1/mercado-pago?installments=1
+//        -> diagnóstico: 1x/2x de R$119,90 na conta + interest_free_2x
 //   POST /functions/v1/mercado-pago  { action: "create_preference",
 //                                      order_number, phone, method,
 //                                      account_token }
@@ -63,7 +65,18 @@ const FN_NAME = 'mercado-pago';
 const MP_API = 'https://api.mercadopago.com';
 const RESERVATION_MINUTES = 30;
 const PIX_DISCOUNT = 0.05; // 5% off só no Pix
-const MAX_INSTALLMENTS = 2; // cartão de crédito até 2x
+// Cartão de crédito online até 2x. A preferência do Checkout Pro só
+// define o TETO de parcelas (payment_methods.installments); quem define
+// se o 2x é SEM JUROS é a conta do Mercado Pago (painel: Seu negócio >
+// Custos > Configure os parcelamentos > Venda com parcelamento sem
+// juros > Código QR e pagamentos on-line, ativar até 2x). Sem essa
+// ativação o MP oferece o 2x com juros do comprador (medido 2026-12-18
+// em conta de teste: R$119,90 em 2x de R$65,73, total R$131,46).
+// Parcelas acima de 2x no online não são oferecidas de propósito:
+// acima disso a loja fecha pelo WhatsApp/loja (até 4x sem juros lá).
+// Valor mínimo por parcela (~R$5 no padrão do MP): pedido de R$1,00
+// (produto teste SKU 9999) só tem 1x — não é bug, é o mínimo.
+const MAX_INSTALLMENTS = 2;
 // O pedido nasce no navegador (INSERT anon), então o valor gravado não é
 // confiável sozinho: ele precisa caber na soma real dos itens. Para baixo,
 // a tolerância cobre cupom (NOVOFLUXO5 = 5%; recompra pode chegar a 15%):
@@ -536,7 +549,9 @@ async function createPreference(body: any) {
     statement_descriptor: 'FLUXO OUTLET',
     payment_methods: {
       excluded_payment_types: excludedTypes.map((id) => ({ id })),
-      ...(method === 'card' ? { installments: MAX_INSTALLMENTS } : {}),
+      ...(method === 'card'
+        ? { installments: MAX_INSTALLMENTS, default_installments: 1 }
+        : {}),
     },
     expires: true,
     expiration_date_from: mpDate(now),
@@ -947,12 +962,72 @@ async function handleWebhook(req: Request, url: URL, body: any) {
 }
 
 // ---------------------------------------------------------------------
+// Diagnóstico de parcelas (GET ?installments=1): consulta a tabela de
+// parcelas da CONTA (token dos secrets) para um valor fixo de referência
+// e devolve só 1x/2x + se o 2x está sem juros. É a prova de que a
+// ativação "parcelas sem juros até 2x" do painel do MP está valendo em
+// produção — a preferência sozinha não garante isso. Valor/bandeira
+// fixos (sem entrada do chamador), cache de 10 min por isolate e
+// nenhum segredo/PII na resposta: taxa de parcela é o que qualquer
+// comprador vê no checkout.
+let installmentsCache: { at: number; body: any } | null = null;
+async function installmentsDiagnostic() {
+  const accessToken = Deno.env.get('MP_ACCESS_TOKEN') || '';
+  if (!accessToken) return json({ error: 'payment_not_configured' }, 503);
+  if (installmentsCache && Date.now() - installmentsCache.at < 10 * 60 * 1000) {
+    return json(installmentsCache.body);
+  }
+  const amount = 119.9;
+  try {
+    const query = new URLSearchParams({
+      amount: String(amount),
+      payment_method_id: 'visa',
+    });
+    const response = await fetch(
+      `${MP_API}/v1/payment_methods/installments?${query}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+    if (!response.ok) {
+      console.error('[mercado-pago] diagnóstico de parcelas recusado', response.status);
+      return json({ error: 'mp_installments_failed' }, 502);
+    }
+    const data: any = await response.json().catch(() => null);
+    const costs = Array.isArray(data?.[0]?.payer_costs) ? data[0].payer_costs : [];
+    const options = costs
+      .filter((c: any) => Number(c?.installments) <= MAX_INSTALLMENTS)
+      .map((c: any) => ({
+        installments: Number(c.installments),
+        installment_amount: round2(c.installment_amount),
+        total_amount: round2(c.total_amount),
+        installment_rate: Number(c.installment_rate || 0),
+      }));
+    const two = options.find((o: any) => o.installments === MAX_INSTALLMENTS);
+    const body = {
+      ok: true,
+      reference_amount: amount,
+      max_installments: MAX_INSTALLMENTS,
+      options,
+      interest_free_2x: !!two && two.installment_rate === 0 &&
+        Math.abs(two.total_amount - amount) <= 0.01,
+    };
+    installmentsCache = { at: Date.now(), body };
+    return json(body);
+  } catch (err) {
+    console.error('[mercado-pago] diagnóstico de parcelas falhou', String(err));
+    return json({ error: 'mp_unreachable' }, 502);
+  }
+}
+
+// ---------------------------------------------------------------------
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
 
   const url = new URL(req.url);
 
   if (req.method === 'GET') {
+    if (url.searchParams.get('installments') === '1') {
+      return await installmentsDiagnostic();
+    }
     // Health: só diz se está configurado, nunca expõe segredo.
     return json({
       ok: true,

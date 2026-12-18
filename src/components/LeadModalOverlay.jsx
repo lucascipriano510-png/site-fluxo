@@ -33,6 +33,10 @@ const LeadModalOverlay = ({
   whatsappLink,
 }) => {
   const pixTemDesconto = Number(totalCheio) - Number(totalPix) > 0.01;
+  // O MP tem valor mínimo por parcela (~R$5 no padrão): abaixo de R$10
+  // o 2x não existe no checkout dele (ex.: produto teste de R$1 só tem
+  // 1x). Não prometer parcela que a tela do MP não vai mostrar.
+  const podeParcelar2x = Number(totalCheio) >= 10;
   const opcoes = [
     {
       mode: 'pix',
@@ -49,9 +53,11 @@ const LeadModalOverlay = ({
     {
       mode: 'card',
       testId: 'checkout-card',
-      titulo: 'Cartão em até 2x sem juros',
+      titulo: podeParcelar2x ? 'Cartão em até 2x sem juros' : 'Cartão de crédito',
       badge: null,
-      sub: `Retirada na loja · 2x de ${formatBRL((Number(totalCheio) || 0) / 2)}`,
+      sub: podeParcelar2x
+        ? `Retirada na loja · 2x de ${formatBRL((Number(totalCheio) || 0) / 2)}`
+        : 'Retirada na loja',
       preco: totalCheio,
       precoSub: 'no cartão',
       carregando: 'Gerando pagamento...',
