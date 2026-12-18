@@ -5,11 +5,19 @@ export { supabase };
 
 // ===== PRODUTOS =====
 
+// Colunas que a vitrine/painel realmente leem. Fora ficam colunas mortas
+// (bot_instructions, atualizado_em, campos de serviço/agendamento, tags,
+// variations, image_url...): select=* custava 301 KB por visita e a cada
+// polling de 60s; enxuto, 229 KB. bot_description/description/search_tags
+// FICAM: busca usa e editar no painel sem elas apagaria o dado no upsert.
+// Mesma lista no fetch adiantado do index.html — manter as duas iguais.
+export const PRODUCT_COLUMNS = 'id,sku,name,price,category,image,stock,sales,sizes,featured,updated_at,collection_name,subcategory,is_kit,gallery,is_active,color,secondary_colors,product_type,material,search_tags,bot_description,promotional_price,description,featured_order,offer_active,offer_discount_percent,offer_ends_at,offer_campaign,offer_order,video_url';
+
 // Busca todos os produtos (sem cache travado).
 export async function fetchProducts() {
   const { data, error } = await supabase
     .from('products')
-    .select('*')
+    .select(PRODUCT_COLUMNS)
     .order('id', { ascending: true });
   if (error) throw error;
   return data || [];
