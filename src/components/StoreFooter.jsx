@@ -1,5 +1,5 @@
 import PixIcon from './PixIcon';
-import { Award, Globe, Instagram, Lock, MapPin, Phone, ShieldCheck } from 'lucide-react';
+import { Award, Clock, Globe, Instagram, Lock, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { optimizeImage } from '../lib/images';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
@@ -38,6 +38,12 @@ const StoreFooter = ({
               <span className="flex items-center gap-2">
                 <MapPin size={11} className="text-flux-deep" />
                 <span>Orlando Rodrigues da Cunha, 2396 — Abadia, Uberaba/MG</span>
+              </span>
+              {/* Horário de fim de ano (Vitoria, 2026-12-18) — sem dias da
+                  semana: ela passou só o horário. */}
+              <span className="flex items-center gap-2">
+                <Clock size={11} className="text-flux-deep" />
+                <span>Fim de ano: 10h às 20h</span>
               </span>
               <a href={`https://wa.me/${(config.whatsapp || '5534984148067').replace(/\D/g,'')}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 hover:text-white transition-colors">
                 <Phone size={11} className="text-flux-deep" />

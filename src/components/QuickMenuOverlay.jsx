@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronDown, ChevronRight, Flame, MapPin, MessageCircle, Package, Search, Star, X, Zap } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Clock, Flame, MapPin, MessageCircle, Package, Search, Star, X, Zap } from 'lucide-react';
 import { brandOf } from '../lib/catalogUi';
 import { optimizeImage } from '../lib/images';
 
@@ -210,10 +210,16 @@ const QuickMenuOverlay = ({
               </div>
               {/* Rodapé fixo — WhatsApp sempre visível, sem rolar 11 categorias */}
               <div className="shrink-0 border-t border-white/10 px-5 pt-3" style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}>
-                <a href="https://www.google.com/maps/search/?api=1&query=Orlando+Rodrigues+da+Cunha+2396+Abadia+Uberaba+MG" target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 pb-3 touch-manipulation">
+                <a href="https://www.google.com/maps/search/?api=1&query=Orlando+Rodrigues+da+Cunha+2396+Abadia+Uberaba+MG" target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 pb-1.5 touch-manipulation">
                   <MapPin size={13} className="text-zinc-500 shrink-0" />
                   <span className="text-[10px] font-bold text-zinc-400">Orlando Rodrigues da Cunha, 2396 — Abadia, Uberaba/MG</span>
                 </a>
+                {/* Horário de fim de ano (Vitoria, 2026-12-18) — sem dias da
+                    semana: ela passou só o horário. */}
+                <div className="flex items-center gap-2 pb-3">
+                  <Clock size={13} className="text-zinc-500 shrink-0" />
+                  <span className="text-[10px] font-bold text-zinc-400">Fim de ano: 10h às 20h</span>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <a
                     href={`https://wa.me/${config.whatsapp}?text=${encodeURIComponent('Oi! Tô no site da Fluxo com uma dúvida antes de comprar.')}`}
