@@ -69,6 +69,10 @@ import {
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const BUSINESS_WAIT_MS = 15 * 60 * 1000;
+// Venda e lead de anúncio acordam em 6 min (regra da Vitoria, 2026-12-16/17):
+// lead de anúncio esperando 15 min sumiu 2x em 17/12 porque a regra dos 6 min
+// existia só no prompt e o agente nem era acordado antes dos 15.
+const SALES_WAIT_MS = 6 * 60 * 1000;
 const FOLLOW_UP_MS = 10 * 60 * 1000;
 const FOLLOW_UP_SILENCE_MS = 2 * 60 * 60 * 1000; // follow-up de quem sumiu: silêncio mínimo desde a última mensagem da loja
 const TEST_PHONES = new Set(['5534998827471', '5534997944272']); // Números de teste (Vitoria e Lucas): o agente responde na hora, sem esperar 15 min.
@@ -90,8 +94,9 @@ function isReactionOnly(text) {
   // reação (risada, só emoji, "ok", "valeu") não precisa de resposta —
   // responder seria reengajar um fio já encerrado (risco de loop de
   // boa-noite). Mensagem sem texto (áudio, foto, vídeo) NÃO é reação:
-  // o agente precisa avisar que não conseguiu ouvir/ver e pedir por
-  // escrito. "Boa noite"/"tchau" NÃO entram aqui (podem ser saudação);
+  // é sinal de compra — o agente conduz pelo contexto/transcrição,
+  // nunca pede escrito (ordem da Vitoria, 2026-12-17).
+  // "Boa noite"/"tchau" NÃO entram aqui (podem ser saudação);
   // esse caso continua no prompt do worker.
   if (text == null) return false;
   const t = String(text).trim().toLowerCase();
@@ -108,6 +113,42 @@ function isReactionOnly(text) {
   return false;
 }
 
+// Lead de anúncio: referral gravado pelo webhook na mensagem que veio do
+// clique (source_type/source_id/ctwa_clid). Vale qualquer inbound do contato
+// na janela de 24h — o referral vem só na primeira mensagem, a segunda já
+// não traz, e o lead continua quente.
+function hasAdReferral(referral) {
+  if (!referral || typeof referral !== 'object') return false;
+  return Boolean(referral.ctwa_clid || referral.source_id || referral.source_type);
+}
+
+// Assunto de venda (6 min) x saudação/informação geral (15 min), mesma
+// distinção do prompt do agente: peça, tamanho, foto, preço, escolha,
+// pagamento/entrega. Mídia (áudio/foto) é sinal de compra. Na dúvida de
+// texto curto sem palavra de venda, fica nos 15 — o agente, ao acordar,
+// ainda aplica as regras dele antes de responder.
+const SALES_WORDS = [
+  'preco', 'quanto', 'valor', 'tamanho', 'camisa', 'camiseta', 'calca',
+  'bermuda', 'kit', 'conjunto', 'bone', 'tenis', 'bag', 'oculos',
+  'relogio', 'cinto', 'chinelo', 'foto', 'manda', 'quero', 'separa',
+  'entrega', 'retir', 'pix', 'parcela', 'desconto', 'informacoes sobre isso',
+  'tem essa', 'tem esse', 'tem no', 'tem na', 'estoque', 'disponivel',
+  'lacoste', 'prada', 'boss', 'gucci', 'armani', 'balmain', 'jogador',
+];
+function isSalesIntent(row) {
+  const type = String(row?.message_type || '').toLowerCase();
+  if (['image', 'audio', 'video', 'document'].includes(type)) return true;
+  const text = String(row?.content || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (!text.trim()) return false;
+  if (text.includes('[midia') || text.includes('[analise')) return true;
+  if (SALES_WORDS.some((word) => text.includes(word))) return true;
+  // Tamanho solto ("G", "42", "gg") é resposta de venda, não saudação.
+  return /\b(p|m|g|gg|g1|3[6-9]|4[0-9])\b/.test(text);
+}
+
 async function handlePending(res) {
   try {
     const { url, serviceRoleKey } = getServerSupabaseConfig();
@@ -115,7 +156,7 @@ async function handlePending(res) {
     const since = new Date(Date.now() - WINDOW_MS).toISOString();
     const { data } = await crmStoreRequest(url, serviceRoleKey, 'whatsapp_crm_messages', {
       params: {
-        select: 'contact_id,direction,message_at,sender,content',
+        select: 'contact_id,direction,message_at,sender,content,message_type,referral',
         message_at: `gte.${since}`,
         order: 'message_at.desc',
         limit: 500,
@@ -128,8 +169,12 @@ async function handlePending(res) {
     // marca sender='agent'; a humana não). Se o agente já estava
     // atendendo a conversa, ele continua sem esperar os 15 min.
     const lastOutboundSenderByContact = new Map();
+    const adLeadByContact = new Set();
     for (const row of data || []) {
       if (!latestByContact.has(row.contact_id)) latestByContact.set(row.contact_id, row);
+      if (row.direction === 'inbound' && hasAdReferral(row.referral)) {
+        adLeadByContact.add(row.contact_id);
+      }
       if (row.direction === 'outbound' && !lastOutboundSenderByContact.has(row.contact_id)) {
         lastOutboundSenderByContact.set(row.contact_id, row.sender || null);
       }
@@ -165,7 +210,12 @@ async function handlePending(res) {
       // foi dele), ele continua na hora, sem esperar 15 min — a espera
       // só existe para dar chance à humana de atender primeiro.
       const agentOwned = lastOutboundSenderByContact.get(row.contact_id) === 'agent';
-      const due = overnight || ageMs >= BUSINESS_WAIT_MS || isTest || agentOwned;
+      // Lead de anúncio (referral) ou assunto de venda: 6 min. Saudação
+      // solta/informação geral sem sinal de compra: 15 min.
+      const waitMs = adLeadByContact.has(row.contact_id) || isSalesIntent(row)
+        ? SALES_WAIT_MS
+        : BUSINESS_WAIT_MS;
+      const due = overnight || ageMs >= waitMs || isTest || agentOwned;
       if (!due) continue;
       count += 1;
       oldestWaitMin = Math.max(oldestWaitMin, Math.floor(ageMs / 60000));
@@ -187,8 +237,9 @@ const MAX_MEDIA_BYTES = 4 * 1024 * 1024; // Teto do proxy de mídia (resposta da
 // não envia nada, não enfraquece nenhuma trava — é só leitura da mídia
 // que o cliente mandou, para o agente poder ver a foto / ouvir o áudio
 // em vez de dizer que não viu. Teto de 4 MB (foto de WhatsApp e áudio
-// de voz ficam bem abaixo disso); acima disso, cai no comportamento
-// atual (pedir por escrito) sem quebrar o atendimento.
+// de voz ficam bem abaixo disso); acima disso, o agente conduz pelo
+// contexto da conversa (nunca pede escrito — ordem da Vitoria,
+// 2026-12-17) sem quebrar o atendimento.
 async function handleMediaDownload(req, res) {
   if ((req.headers['x-webhook-secret'] || '') !== agentSecret()) {
     return sendJson(res, 401, { error: 'Unauthorized.' });
