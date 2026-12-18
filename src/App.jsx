@@ -116,6 +116,7 @@ import ProductPageOverlay from './components/ProductPageOverlay';
 import CartOverlay from './components/CartOverlay';
 import LeadModalOverlay from './components/LeadModalOverlay';
 import MyOrdersOverlay from './components/MyOrdersOverlay';
+import PaymentReceiptOverlay from './components/PaymentReceiptOverlay';
 import UserDrawerOverlay from './components/UserDrawerOverlay';
 import QuickMenuOverlay from './components/QuickMenuOverlay';
 import GlobalStyles from './components/GlobalStyles';
@@ -988,30 +989,109 @@ function App() {
     toastTimerRef.current = setTimeout(() => setToast(null), opts.duration || 3000);
   };
 
-  // Retorno do Mercado Pago (?pagamento=sucesso|pendente|falha): toast claro,
-  // limpa o parâmetro da URL e só esvazia a sacola se o pagamento aprovou —
-  // pendente/falha mantêm os itens pra não perder a compra.
+  // Retorno do Mercado Pago (?pagamento=sucesso|pendente|falha&pedido=N):
+  // a URL NÃO é prova de pagamento. Abre o recibo, consulta o status
+  // AUTENTICADO com polling curto e só limpa a sacola com paid
+  // confirmado pelo servidor. Pendente/falha/indisponível mantêm a
+  // sacola e dizem a verdade.
+  const [paymentReceipt, setPaymentReceipt] = useState(null);
+  const [resumingOrder, setResumingOrder] = useState(null);
   const pagamentoRetornoRef = useRef(false);
   useEffect(() => {
     if (pagamentoRetornoRef.current) return;
     pagamentoRetornoRef.current = true;
-    try {
-      const url = new URL(window.location.href);
-      const retorno = String(url.searchParams.get('pagamento') || '').toLowerCase();
-      if (!['sucesso', 'pendente', 'falha'].includes(retorno)) return;
-      url.searchParams.delete('pagamento');
-      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-      if (retorno === 'sucesso') {
-        setCart([]);
-        showToast('Pagamento aprovado! A loja te chama no WhatsApp pra combinar a retirada.', 'success', 6000);
-      } else if (retorno === 'pendente') {
-        showToast('Pagamento pendente — assim que confirmar, a loja te chama no WhatsApp. Não precisa pagar de novo.', 'success', 6000);
-      } else {
-        showToast('Pagamento não concluído. Sua sacola continua aqui — tenta de novo ou finaliza pelo WhatsApp.', 'error', 6000);
-      }
-    } catch { /* URL inválida: nada a fazer */ }
+    let cancelado = false;
+    (async () => {
+      try {
+        const url = new URL(window.location.href);
+        const retorno = String(url.searchParams.get('pagamento') || '').toLowerCase();
+        if (!['sucesso', 'pendente', 'falha'].includes(retorno)) return;
+        let pendente = null;
+        try { pendente = JSON.parse(sessionStorage.getItem('@fluxo-outlet:pending-payment') || 'null'); } catch {}
+        const orderNumber = String(url.searchParams.get('pedido') || pendente?.order_number || '');
+        url.searchParams.delete('pagamento');
+        url.searchParams.delete('pedido');
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+        if (retorno === 'falha') {
+          setPaymentReceipt({ status: 'failed', orderNumber });
+          return;
+        }
+        if (!orderNumber || !getSessionToken()) {
+          setPaymentReceipt({ status: 'unavailable', orderNumber });
+          return;
+        }
+        setPaymentReceipt({ status: 'confirming', orderNumber });
+        const tentativas = retorno === 'sucesso' ? 8 : 4;
+        for (let i = 0; i < tentativas && !cancelado; i += 1) {
+          try {
+            const data = await fetchPaymentStatus({
+              orderNumber,
+              phone: pendente?.phone || accountProfile?.phone || userProfile?.phone || '',
+              accountToken: getSessionToken(),
+            });
+            if (data?.paid) {
+              try { sessionStorage.removeItem('@fluxo-outlet:pending-payment'); } catch {}
+              setCart([]);
+              setPaymentReceipt({ status: 'paid', orderNumber, data });
+              return;
+            }
+            if (i === tentativas - 1) {
+              setPaymentReceipt({ status: 'pending', orderNumber, data });
+              return;
+            }
+          } catch (e) {
+            if (e?.status === 401 || e?.status === 404) {
+              setPaymentReceipt({ status: 'unavailable', orderNumber });
+              return;
+            }
+            if (i === tentativas - 1) {
+              setPaymentReceipt({ status: 'unavailable', orderNumber });
+              return;
+            }
+          }
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      } catch { /* URL inválida: nada a fazer */ }
+    })();
+    return () => { cancelado = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Retomar pagamento de reserva viva (Meus Pedidos/drawer): mesma
+  // preferência server-side, com a trava de conta verificada valendo.
+  const handleResumePayment = async (order) => {
+    if (!order?.order_number || resumingOrder) return;
+    setResumingOrder(order.order_number);
+    try {
+      const data = await createPaymentPreference({
+        orderNumber: order.order_number,
+        phone: accountProfile?.phone || userProfile?.phone || '',
+        method: order.payment_method === 'card' ? 'card' : 'pix',
+        accountToken: getSessionToken(),
+      });
+      const initPoint = String(data?.init_point || '');
+      let ok = false;
+      try { ok = new URL(initPoint).protocol === 'https:'; } catch { ok = false; }
+      if (!ok) throw new Error('sem init_point');
+      try {
+        sessionStorage.setItem('@fluxo-outlet:pending-payment', JSON.stringify({
+          order_number: order.order_number,
+          phone: accountProfile?.phone || userProfile?.phone || '',
+          method: order.payment_method || 'pix',
+        }));
+      } catch {}
+      window.location.assign(initPoint);
+    } catch (e) {
+      console.warn('[pagamento] retomar falhou:', e?.code || e?.message);
+      showToast(
+        e?.code === 'phone_not_verified'
+          ? 'Confirma seu número na conta pra pagar online.'
+          : 'Pagamento online ainda não liberado — fecha pelo WhatsApp que a gente resolve.',
+        'error', 5000,
+      );
+      setResumingOrder(null);
+    }
+  };
 
   const handleSecretDoubleTap = async (e) => {
     e.preventDefault();
@@ -3160,9 +3240,10 @@ function App() {
 
       <LeadModalOverlay {...{ cart, checkoutOrderNumber, checkoutPaymentNotice, checkoutSuccess, currentLead, finalizeMode, handleFinalize, isLoading, paymentGate: paymentGateProps, storeWhatsapp: config?.whatsapp, onCloseSuccess: () => { if (!checkoutPaymentNotice) setCart([]); setCheckoutPaymentNotice(null); }, setCheckoutSuccess, setCurrentLead, setShowLeadModal, showLeadModal, showToast, totalCheio: Math.max(0, subtotal - cupomDiscount), totalPix: totalComPix, viewportOverlayStyle, whatsappLink }} />
 
-      <MyOrdersOverlay {...{ accountToken, myOrdersResults, setAuthForm, setAuthMode, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setShowMyOrders, setShowUserDrawer, showMyOrders, userProfile, viewportOverlayStyle }} />
+      <MyOrdersOverlay {...{ accountToken, myOrdersResults, onResumePayment: handleResumePayment, resumingOrder, setAuthForm, setAuthMode, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setShowMyOrders, setShowUserDrawer, showMyOrders, userProfile, viewportOverlayStyle }} />
+      <PaymentReceiptOverlay receipt={paymentReceipt} onClose={() => setPaymentReceipt(null)} storeWhatsapp={config?.whatsapp} viewportOverlayStyle={viewportOverlayStyle} />
 
-      <UserDrawerOverlay {...{ accountToken, authForm, authLoading, authMode, config, drawerTab, handleAuthSubmit, handleSearchMyOrders, myOrdersLoading, myOrdersResults, recoveryToShow, sairDaConta, saveUserProfile, setAuthForm, setAuthMode, setCurrentLead, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setRecoveryToShow, setShowUserDrawer, showToast, showUserDrawer, userProfile, viewportOverlayStyle, viewportPanelMaxHeight }} />
+      <UserDrawerOverlay {...{ accountProfile, accountToken, authForm, onAccountVerified: (data) => setAccountProfile(data?.profile || { ...(accountProfile || {}), phone_verified_at: data?.phone_verified_at || new Date().toISOString() }), onResumePayment: handleResumePayment, onWhatsappRecovered: (data) => { entrarNaConta(data); setRecoveryToShow(data.recovery); showToast('Senha redefinida!', 'success'); }, resumingOrder, authLoading, authMode, config, drawerTab, handleAuthSubmit, handleSearchMyOrders, myOrdersLoading, myOrdersResults, recoveryToShow, sairDaConta, saveUserProfile, setAuthForm, setAuthMode, setCurrentLead, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setRecoveryToShow, setShowUserDrawer, showToast, showUserDrawer, userProfile, viewportOverlayStyle, viewportPanelMaxHeight }} />
 
       {/* ── Quick Menu Drawer ── */}
       <QuickMenuOverlay {...{ resetCatalog, categories, categorySizesMap, config, expandedSizeCategory, handleOpenUserDrawer, kitsOnly, noveltyMode, products, searchQuery, selectedBrand, selectedCategory, selectedSize, setExpandedSizeCategory, setKitsOnly, setNoveltyMode, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedSize, setSelectedSubcategory, setShowQuickMenu, setShowSizeFilter, showQuickMenu, showSizeFilter }} />

@@ -1,9 +1,15 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { LogOut, MessageCircle, User, X } from 'lucide-react';
 import { formatBRL } from '../lib/format';
+import OrderPaymentBadge from './OrderPaymentBadge';
+import VerifyPhoneStep from './VerifyPhoneStep';
+import { formatPhoneBR, whatsappConfirmLink } from '../lib/phone';
+import { startWhatsappRecovery, finishWhatsappRecovery } from '../lib/account';
+import { useState } from 'react';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const UserDrawerOverlay = ({
+  accountProfile,
   accountToken,
   authForm,
   authLoading,
@@ -14,7 +20,11 @@ const UserDrawerOverlay = ({
   handleSearchMyOrders,
   myOrdersLoading,
   myOrdersResults,
+  onAccountVerified,
+  onResumePayment,
+  onWhatsappRecovered,
   recoveryToShow,
+  resumingOrder,
   sairDaConta,
   saveUserProfile,
   setAuthForm,
@@ -30,7 +40,45 @@ const UserDrawerOverlay = ({
   userProfile,
   viewportOverlayStyle,
   viewportPanelMaxHeight,
-}) => (
+}) => {
+  const [showVerify, setShowVerify] = useState(false);
+  // Recuperação por posse do número: { code, error, busy } | null
+  const [recoverWA, setRecoverWA] = useState(null);
+  const numeroConfirmado = !!accountProfile?.phone_verified_at;
+
+  const iniciarRecuperacaoWhats = async () => {
+    const phone = String(authForm.phone || '').replace(/\D/g, '');
+    if (phone.length < 10) { showToast('Informe seu WhatsApp com DDD primeiro.', 'error'); return; }
+    setRecoverWA({ busy: true, error: null, code: null });
+    try {
+      const data = await startWhatsappRecovery(phone);
+      setRecoverWA({ busy: false, error: null, code: data.code, phone });
+    } catch (e) {
+      setRecoverWA({ busy: false, error: e?.message || 'Não consegui gerar o código.', code: null });
+    }
+  };
+
+  const finalizarRecuperacaoWhats = async () => {
+    if (!recoverWA?.code || recoverWA.busy) return;
+    if (String(authForm.password || '').length < 6) {
+      setRecoverWA((r) => ({ ...r, error: 'Define a senha nova (mínimo 6) no campo acima.' }));
+      return;
+    }
+    setRecoverWA((r) => ({ ...r, busy: true, error: null }));
+    try {
+      const data = await finishWhatsappRecovery({
+        phone: recoverWA.phone,
+        code: recoverWA.code,
+        newPassword: authForm.password,
+      });
+      setRecoverWA(null);
+      onWhatsappRecovered?.(data);
+    } catch (e) {
+      setRecoverWA((r) => ({ ...r, busy: false, error: e?.message || 'Erro. Tenta de novo.' }));
+    }
+  };
+
+  return (
 <AnimatePresence>
       {showUserDrawer && (
         <motion.div
@@ -178,6 +226,35 @@ const UserDrawerOverlay = ({
                             title="O WhatsApp é a identidade da conta — pra trocar, fale com a loja."
                           />
                         </div>
+                        {numeroConfirmado ? (
+                          <p className="text-[10px] font-black uppercase tracking-widest text-flux" data-testid="account-verified-badge">
+                            Número confirmado — pagamento online liberado
+                          </p>
+                        ) : showVerify ? (
+                          <VerifyPhoneStep
+                            accountToken={accountToken}
+                            phone={userProfile.phone}
+                            storeWhatsapp={config?.whatsapp}
+                            onVerified={(data) => {
+                              setShowVerify(false);
+                              onAccountVerified?.(data);
+                              showToast('Número confirmado!', 'success');
+                            }}
+                            onUnavailable={() => {
+                              setShowVerify(false);
+                              showToast('A confirmação de número ainda não foi liberada.', 'error');
+                            }}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setShowVerify(true)}
+                            className="w-full py-3.5 bg-zinc-900 border border-white/10 text-white rounded-xl font-black text-[10px] uppercase tracking-widest active:scale-95 touch-manipulation"
+                            data-testid="account-verify-btn"
+                          >
+                            Confirmar meu número pra pagar online
+                          </button>
+                        )}
                       </div>
                       <button
                         onClick={() => {
@@ -293,6 +370,47 @@ const UserDrawerOverlay = ({
                       )}
                       {authMode === 'recover' && (
                         <>
+                          {recoverWA?.code ? (
+                            <div className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900 p-4" data-testid="recover-wa-step">
+                              <p className="text-zinc-300 text-[11px] font-bold leading-snug">
+                                Envia a mensagem pronta do seu WhatsApp {formatPhoneBR(recoverWA.phone)} pra loja,
+                                volta aqui e toca em redefinir com a senha nova do campo acima.
+                              </p>
+                              <p className="text-center text-lg font-black tracking-[0.12em] text-white">FLUXO-{recoverWA.code}</p>
+                              <a
+                                href={whatsappConfirmLink(config?.whatsapp, recoverWA.code)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center justify-center gap-2 w-full py-3.5 bg-whatsapp text-zinc-950 rounded-xl font-black text-[10px] uppercase tracking-widest touch-manipulation"
+                                data-testid="recover-wa-send"
+                              >
+                                <MessageCircle size={13} /> Enviar confirmação no WhatsApp
+                              </a>
+                              {recoverWA.error && <p className="text-amber-300 text-[11px] font-bold">{recoverWA.error}</p>}
+                              <button
+                                type="button"
+                                onClick={finalizarRecuperacaoWhats}
+                                disabled={recoverWA.busy}
+                                className="w-full py-3.5 bg-flux text-flux-ink rounded-xl font-black text-[10px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-60"
+                                data-testid="recover-wa-finish"
+                              >
+                                {recoverWA.busy ? 'Conferindo...' : 'Já enviei — redefinir senha'}
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={iniciarRecuperacaoWhats}
+                                disabled={recoverWA?.busy}
+                                className="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl border border-[#25D366] text-[#25D366] text-[10px] font-black uppercase tracking-widest touch-manipulation disabled:opacity-60"
+                                data-testid="recover-wa-start"
+                              >
+                                <MessageCircle size={13} /> {recoverWA?.busy ? 'Gerando código...' : 'Recuperar pelo meu WhatsApp'}
+                              </button>
+                              {recoverWA?.error && <p className="text-amber-300 text-[11px] font-bold">{recoverWA.error}</p>}
+                            </>
+                          )}
                           <a
                             href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g, '')}?text=${encodeURIComponent('Oi! Perdi o acesso da minha conta no site da Fluxo (esqueci a senha e o código de recuperação). Podem me ajudar a recuperar?')}`}
                             target="_blank"
@@ -364,6 +482,7 @@ const UserDrawerOverlay = ({
                           <span className="text-[9px] text-zinc-500 font-black uppercase">Total</span>
                           <span className="text-[13px] font-black text-flux">{formatBRL(row.value || 0)}</span>
                         </div>
+                        <OrderPaymentBadge order={row} onResumePayment={onResumePayment} resuming={resumingOrder === row.order_number} />
                       </div>
                     );
                   })}
@@ -374,6 +493,7 @@ const UserDrawerOverlay = ({
         </motion.div>
       )}
       </AnimatePresence>
-);
+  );
+};
 
 export default UserDrawerOverlay;

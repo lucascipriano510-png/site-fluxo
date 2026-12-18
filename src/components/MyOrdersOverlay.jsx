@@ -1,11 +1,14 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { ClipboardList, X } from 'lucide-react';
 import { formatBRL } from '../lib/format';
+import OrderPaymentBadge from './OrderPaymentBadge';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const MyOrdersOverlay = ({
   accountToken,
   myOrdersResults,
+  onResumePayment,
+  resumingOrder,
   setAuthForm,
   setAuthMode,
   setDrawerTab,
@@ -93,6 +96,7 @@ const MyOrdersOverlay = ({
 	                        <span className="text-[9px] text-zinc-500 font-black uppercase">Total</span>
 	                        <span className="text-[13px] font-black text-flux">{formatBRL(row.value || 0)}</span>
 	                      </div>
+                      <OrderPaymentBadge order={row} onResumePayment={onResumePayment} resuming={resumingOrder === row.order_number} />
 	                    </div>
 	                  );
 	                })
