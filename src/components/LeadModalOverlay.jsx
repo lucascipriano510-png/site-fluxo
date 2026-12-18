@@ -7,9 +7,10 @@ import VerifyPhoneStep from './VerifyPhoneStep';
 import { formatPhoneBR } from '../lib/phone';
 
 // Checkout: dados do cliente + 3 caminhos claros de fechamento.
-// Pix (5% OFF) e cartão (até 2x sem juros) são pagamento online pra RETIRADA
-// na loja; entrega/frete só combinando pelo WhatsApp. Sem frete grátis e sem
-// promessa de parcelamento acima de 2x no online.
+// Pix (5% OFF) e cartão são pagamento online pra RETIRADA na loja;
+// entrega/frete só combinando pelo WhatsApp. Cartão parcela em até 2x
+// sem juros só em compra a partir de R$50; abaixo disso é 1x, sem
+// promessa de parcela. Sem frete grátis e sem parcelamento acima de 2x.
 const LeadModalOverlay = ({
   cart,
   checkoutOrderNumber,
@@ -33,10 +34,10 @@ const LeadModalOverlay = ({
   whatsappLink,
 }) => {
   const pixTemDesconto = Number(totalCheio) - Number(totalPix) > 0.01;
-  // O MP tem valor mínimo por parcela (~R$5 no padrão): abaixo de R$10
-  // o 2x não existe no checkout dele (ex.: produto teste de R$1 só tem
-  // 1x). Não prometer parcela que a tela do MP não vai mostrar.
-  const podeParcelar2x = Number(totalCheio) >= 10;
+  // Regra esclarecida pela Vitoria em 2026-12-18: o mínimo de R$50 é da
+  // COMPRA pra parcelar (não por parcela). Abaixo de R$50 o cartão é 1x
+  // e o checkout não promete 2x que o Mercado Pago não vai oferecer.
+  const podeParcelar2x = Number(totalCheio) >= 50;
   const opcoes = [
     {
       mode: 'pix',
@@ -57,9 +58,9 @@ const LeadModalOverlay = ({
       badge: null,
       sub: podeParcelar2x
         ? `Retirada na loja · 2x de ${formatBRL((Number(totalCheio) || 0) / 2)}`
-        : 'Retirada na loja',
+        : 'Retirada na loja · 1x no cartão',
       preco: totalCheio,
-      precoSub: 'no cartão',
+      precoSub: podeParcelar2x ? 'em até 2x' : '1x no cartão',
       carregando: 'Gerando pagamento...',
       className: 'border-white/10 bg-zinc-900 active:bg-zinc-800',
       icon: <span className="w-10 h-10 shrink-0 rounded-xl bg-white text-zinc-950 flex items-center justify-center"><CreditCard size={20} /></span>,

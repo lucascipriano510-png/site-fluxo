@@ -1,8 +1,8 @@
-// Parcelas no cartão (2026-12-18): "não oferece parcelas" era o valor
-// mínimo por parcela do MP (~R$5) no produto teste de R$1 — só 1x.
-// Contrato: preferência com teto 2x + default 1x, sem débito/boleto na
-// opção cartão, diagnóstico ?installments=1 pra provar o "sem juros"
-// da conta, e checkout sem prometer 2x abaixo do mínimo.
+// Parcelas no cartão (2026-12-18): a Vitoria esclareceu que o mínimo
+// de R$50 é da COMPRA pra parcelar, não por parcela.
+// Contrato: compra >= R$50 com teto 2x + default 1x; abaixo de R$50,
+// teto 1x e checkout sem promessa de parcela. Sem débito/boleto na
+// opção cartão e diagnóstico ?installments=1 pra provar o "sem juros".
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -20,11 +20,16 @@ const docs = await readFile(
   'utf8',
 );
 
-test('teto de parcelas online é 2x, com default 1x na preferência', () => {
+test('2x só em compra a partir de R$50; abaixo disso, teto 1x', () => {
   assert.match(edge, /const MAX_INSTALLMENTS = 2;/);
+  assert.match(edge, /const MIN_PURCHASE_FOR_INSTALLMENTS = 50;/);
   assert.match(
     edge,
-    /installments: MAX_INSTALLMENTS, default_installments: 1/,
+    /amount >= MIN_PURCHASE_FOR_INSTALLMENTS \? MAX_INSTALLMENTS : 1/,
+  );
+  assert.match(
+    edge,
+    /installments: maxInstallments, default_installments: 1/,
   );
 });
 
@@ -43,13 +48,15 @@ test('diagnóstico de parcelas prova o sem-juros da conta sem expor segredo', ()
   assert.match(edge, /const amount = 119\.9;/);
 });
 
-test('checkout não promete 2x abaixo do mínimo por parcela', () => {
-  assert.match(leadModal, /const podeParcelar2x = Number\(totalCheio\) >= 10;/);
+test('checkout promete 2x só a partir de R$50 e mostra 1x abaixo', () => {
+  assert.match(leadModal, /const podeParcelar2x = Number\(totalCheio\) >= 50;/);
   assert.match(leadModal, /podeParcelar2x \? 'Cartão em até 2x sem juros' : 'Cartão de crédito'/);
+  assert.match(leadModal, /'Retirada na loja · 1x no cartão'/);
+  assert.doesNotMatch(leadModal, /totalCheio\) >= 10/);
 });
 
-test('docs registram causa (R$1) e o passo do painel sem-juros', () => {
-  assert.match(docs, /valor mínimo\s*\n?por parcela/);
+test('docs registram mínimo da compra e o passo do painel sem-juros', () => {
+  assert.match(docs, /mínimo de R\$50 é da compra/);
   assert.match(docs, /Venda com parcelamento sem juros/);
   assert.match(docs, /interest_free_2x/);
 });

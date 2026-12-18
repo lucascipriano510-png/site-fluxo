@@ -15,7 +15,7 @@
 //        carimba orders.account_id ANTES da reserva. Sem isso, 401/403
 //        e nenhuma cobrança nasce. WhatsApp não passa por aqui.
 //        method: "pix" (5% off sobre o valor do pedido) | "card"
-//                (crédito em até 2x, sem prometer acima disso)
+//                (crédito em até 2x só em compra >= R$50; abaixo, 1x)
 //        -> { ok, init_point, preference_id, amount, method,
 //             reserved_until, order_number }
 //   POST /functions/v1/mercado-pago  { action: "status",
@@ -74,9 +74,11 @@ const PIX_DISCOUNT = 0.05; // 5% off só no Pix
 // em conta de teste: R$119,90 em 2x de R$65,73, total R$131,46).
 // Parcelas acima de 2x no online não são oferecidas de propósito:
 // acima disso a loja fecha pelo WhatsApp/loja (até 4x sem juros lá).
-// Valor mínimo por parcela (~R$5 no padrão do MP): pedido de R$1,00
-// (produto teste SKU 9999) só tem 1x — não é bug, é o mínimo.
+// Regra esclarecida pela Vitoria em 2026-12-18: o mínimo de R$50 é da
+// COMPRA pra parcelar, não por parcela. Compra abaixo de R$50 vai com
+// teto de 1x na preferência; a partir de R$50, teto de 2x.
 const MAX_INSTALLMENTS = 2;
+const MIN_PURCHASE_FOR_INSTALLMENTS = 50;
 // O pedido nasce no navegador (INSERT anon), então o valor gravado não é
 // confiável sozinho: ele precisa caber na soma real dos itens. Para baixo,
 // a tolerância cobre cupom (NOVOFLUXO5 = 5%; recompra pode chegar a 15%):
@@ -531,6 +533,8 @@ async function createPreference(body: any) {
     method === 'pix'
       ? ['credit_card', 'debit_card', 'ticket', 'prepaid_card']
       : ['bank_transfer', 'debit_card', 'ticket', 'prepaid_card'];
+  const maxInstallments =
+    amount >= MIN_PURCHASE_FOR_INSTALLMENTS ? MAX_INSTALLMENTS : 1;
 
   const phoneDigits = phoneKey(order.phone || phone);
   const preference: any = {
@@ -550,7 +554,7 @@ async function createPreference(body: any) {
     payment_methods: {
       excluded_payment_types: excludedTypes.map((id) => ({ id })),
       ...(method === 'card'
-        ? { installments: MAX_INSTALLMENTS, default_installments: 1 }
+        ? { installments: maxInstallments, default_installments: 1 }
         : {}),
     },
     expires: true,

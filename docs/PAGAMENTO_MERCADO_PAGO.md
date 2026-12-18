@@ -91,7 +91,8 @@ pagaria sem a trava de verificação — por isso a ordem importa.
    então o valor gravado não é confiável sozinho), reserva as peças por
    **~30 minutos** e cria a preferência no Mercado Pago.
    - Pix: **5% off** sobre o valor do pedido.
-   - Cartão de crédito: valor cheio, **até 2x** (`installments: 2`).
+   - Cartão de crédito: valor cheio, **até 2x só em compra a partir de
+     R$50**; abaixo de R$50, **1x** (`installments: 1`).
    - Retirada na loja. Sem frete, sem boleto, sem débito.
    - Exceção da API do MP: "dinheiro em conta" (saldo MP) não pode ser
      excluído e pode aparecer nas duas opções.
@@ -140,15 +141,15 @@ where payment_status in ('pending','in_process')
 
 ## Parcelas no cartão (diagnóstico 2026-12-18)
 
-"Não tá oferecendo parcelas" nos testes de 18/12 era o **valor mínimo
-por parcela** do Mercado Pago (~R$5 no padrão): todos os pedidos de
-cartão testados eram do produto teste de **R$1,00**, e R$1 só tem 1x.
-Medido na API do MP (`GET /v1/payment_methods/installments`, conta de
-teste): R$1 e R$2 → só 1x; R$10 → já aparece 2x; R$119,90 e R$599,50 →
-parcelas normalmente. Preferência criada com o mesmo formato da Edge
-Function ecoou `payment_methods.installments: 2` +
-`default_installments: 1` e os tipos excluídos (sem débito, sem
-boleto, sem Pix na opção cartão).
+"Não tá oferecendo parcelas" nos testes de 18/12 começou no produto
+teste de **R$1,00**, que só tem 1x. A Vitoria esclareceu no mesmo dia:
+o **mínimo de R$50 é da compra** pra parcelar, não por parcela.
+Regra implantada no site e na Edge Function: compra **a partir de
+R$50** pode ir em até **2x sem juros**; compra **abaixo de R$50** vai
+em **1x no cartão**, sem promessa de parcela no checkout e com teto
+`installments: 1` na preferência. A partir de R$50, o teto é
+`installments: 2`, sempre com `default_installments: 1` e os tipos
+excluídos (sem débito, sem boleto, sem Pix na opção cartão).
 
 Dois pontos que o código **não** resolve sozinho:
 
@@ -157,24 +158,24 @@ Dois pontos que o código **não** resolve sozinho:
    2x sai sem juros (loja assume o custo) ou com juros do comprador é
    o painel do Mercado Pago: **Seu negócio > Custos > Configure os
    parcelamentos > Venda com parcelamento sem juros > Código QR e
-   pagamentos on-line → ativar até 2x** (e conferir o valor mínimo por
-   parcela na mesma área). Sem ativar, o cliente vê 2x **com** juros —
+   pagamentos on-line → ativar até 2x**, com compra mínima de R$50.
+   Sem ativar, o cliente vê 2x **com** juros —
    na conta de teste, R$119,90 virava 2x de R$65,73 (total R$131,46,
    +9,64%). Com a ativação, tem que ser 2x de R$59,95.
 2. **Acima de 2x no online continua não existindo, de propósito.** O
    MP até diferenciaria (sem juros até X no painel + resto com juros
    do comprador se o teto da preferência subisse), mas a fundação
-   publicada é: online até 2x sem juros pra retirada; acima disso,
-   WhatsApp/loja (até 4x sem juros lá). Subir o teto é decisão da
-   Vitoria, não correção de bug.
+   publicada é: online até 2x sem juros pra retirada em compra a partir
+   de R$50; abaixo disso, 1x. Acima de 2x, WhatsApp/loja (até 4x sem
+   juros lá). Subir o teto é decisão da Vitoria, não correção de bug.
 
 Como conferir em produção, sem cobrar nada:
 `GET /functions/v1/mercado-pago?installments=1` consulta a tabela de
 parcelas da conta com o token dos secrets e devolve 1x/2x de R$119,90
 + `interest_free_2x` (true = painel ativado e valendo). Ou no teste
 manual: produto real de R$119,90 → cartão → na tela do MP o 2x tem
-que ser R$59,95. O checkout do site também não promete 2x em total
-abaixo de R$10 (abaixo do mínimo por parcela).
+que ser R$59,95. O checkout do site não promete 2x em compra abaixo
+de R$50: mostra cartão em 1x, e a preferência nasce com teto 1x.
 
 ## Arquivos
 
