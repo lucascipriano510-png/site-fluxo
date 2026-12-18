@@ -198,8 +198,8 @@ const CatalogMain = ({
           <SearchDropBar ref={dropletRef} focused={searchFocused}>
             <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" size={18} />
             <input
-              id="search-input" placeholder="Busque por peça, cor, tamanho ou preço…" data-testid="input-search"
-              className="w-full bg-transparent py-4 pl-14 pr-12 text-[16px] font-bold outline-none client-input"
+              id="search-input" placeholder="Busque peça, cor, tamanho, preço" data-testid="input-search"
+              className={`w-full bg-transparent py-4 pl-12 ${searchQuery ? 'pr-12' : 'pr-5'} text-[16px] font-bold outline-none client-input`}
               style={{ color: 'var(--text-primary)' }}
               value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onFocus={handleSearchFocus} onBlur={handleSearchBlur}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
