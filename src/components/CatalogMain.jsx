@@ -47,6 +47,7 @@ const CatalogMain = ({
   priceRange,
   products,
   productsLoaded,
+  quickAddToCart,
   ratingsMap,
   recentlyViewedProducts,
   searchActive,
@@ -329,36 +330,66 @@ const CatalogMain = ({
                            const meuIdx = meuNum ? avail.findIndex(s => s.name === meuNum) : -1;
                            const visible = meuIdx >= 4 ? [...avail.slice(0, 3), avail[meuIdx]] : avail.slice(0, 4);
                            const extra = avail.length - visible.length;
+                           // QUICK-SHOP (passo 1 da fila de atrito, 18/12): a faixa de
+                           // tamanhos que ja existia vira a acao — tocar o tamanho poe
+                           // a peca na sacola sem abrir a pagina dela. Nao e um terceiro
+                           // CTA: e o mesmo elemento, agora tocavel (34px, fundo solido
+                           // pra ler como botao sobre a foto). Kit fica so informativo:
+                           // kit se monta no KitModal, nao por tamanho solto.
+                           const quickShop = !product.is_kit && typeof quickAddToCart === 'function';
+                           const chipBase = 'relative h-[34px] flex items-center justify-center border-r border-white/15 last:border-r-0 whitespace-nowrap leading-none';
+                           const chipTouch = quickShop ? 'touch-manipulation cursor-pointer transition-colors hover:bg-white hover:text-zinc-950 active:bg-white active:text-zinc-950' : '';
+                           const tocarTamanho = (e, s) => {
+                             e.stopPropagation();
+                             const foto = e.currentTarget.closest('[data-testid^="product-card-"]')?.querySelector('img');
+                             quickAddToCart(product, s.name, s.stock, foto);
+                           };
                             return (
                                <div
-                                 className="absolute bottom-0 left-0 z-10 flex overflow-hidden bg-white/10 backdrop-blur-md border-t border-r border-white/20 rounded-tr-md shadow-[0_4px_20px_rgba(0,0,0,0.3)]"
+                                 className="absolute bottom-0 left-0 z-10 flex overflow-hidden bg-zinc-950/70 backdrop-blur-md border-t border-r border-white/25 rounded-tr-lg shadow-[0_4px_20px_rgba(0,0,0,0.35)]"
                                  data-testid={`product-sizes-${product.id}`}
                                >
-                                 {visible.map(s => (s.name === meuNum ? (
-                                   <span
-                                     key={s.name}
-                                     ref={marcarMeuNumeroExposto}
-                                     className="relative h-[22px] px-2 flex items-center justify-center leading-none text-[9px] font-black uppercase tracking-wide bg-white/[0.07] text-white/95 border-r border-white/10 last:border-r-0 whitespace-nowrap"
+                                 {visible.map(s => {
+                                   const rotulo = s.name === meuNum ? `Seu ${s.name}` : s.name;
+                                   // Nome longo (PADRAO de bone/cinto/oculos): chip cresce
+                                   // com o texto, sem mudar o visual dos curtos (M, G, 42...).
+                                   const chipClass = `${chipBase} ${chipTouch} ${s.name === meuNum ? 'px-2.5 text-[10px] font-black uppercase tracking-wide bg-white/[0.08] text-white' : String(s.name).length > 2 ? 'min-w-[34px] px-2 text-[10px] font-black uppercase tracking-wide text-white/95' : 'min-w-[34px] px-1 text-[11px] font-bold text-white/95'}`;
+                                   return quickShop ? (
+                                     <button
+                                       key={s.name}
+                                       type="button"
+                                       ref={s.name === meuNum ? marcarMeuNumeroExposto : undefined}
+                                       onClick={(e) => tocarTamanho(e, s)}
+                                       data-testid={`quick-size-${product.id}-${s.name}`}
+                                       aria-label={`Adicionar tamanho ${s.name} à sacola`}
+                                       title={`Adicionar tamanho ${s.name} à sacola`}
+                                       className={`${chipClass} gap-0.5`}
+                                     >
+                                       <Plus size={11} strokeWidth={3} aria-hidden="true" />
+                                       {rotulo}
+                                     </button>
+                                   ) : (
+                                     <span key={s.name} ref={s.name === meuNum ? marcarMeuNumeroExposto : undefined} className={chipClass}>
+                                       {rotulo}
+                                     </span>
+                                   );
+                                 })}
+                                 {extra > 0 && (quickShop ? (
+                                   <button
+                                     type="button"
+                                     onClick={(e) => { e.stopPropagation(); handleProductClick(product); }}
+                                     data-testid={`quick-size-mais-${product.id}`}
+                                     aria-label="Ver todos os tamanhos"
+                                     title="Ver todos os tamanhos"
+                                     className={`${chipBase} ${chipTouch} min-w-[34px] px-1 text-[11px] font-bold text-white/95`}
                                    >
-                                     Seu {s.name}
-                                   </span>
+                                     +{extra}
+                                   </button>
                                  ) : (
-                                   <span
-                                     key={s.name}
-                                     // Nome longo (PADRAO de bone/cinto/oculos) nao cabe nos
-                                     // 22px fixos e o overflow-hidden do selo cortava as
-                                     // pontas ("ADRA"): chip cresce com o texto, sem mudar
-                                     // o visual dos tamanhos curtos (M, G, 42...).
-                                     className={`relative h-[22px] flex items-center justify-center text-white/95 border-r border-white/10 last:border-r-0 whitespace-nowrap ${String(s.name).length > 2 ? 'min-w-[22px] px-2 text-[9px] font-black uppercase tracking-wide leading-none' : 'w-[22px] text-[10px] font-bold leading-none'}`}
-                                   >
-                                     {s.name}
-                                   </span>
-                                 )))}
-                                 {extra > 0 && (
-                                   <span className="relative w-[22px] h-[22px] flex items-center justify-center leading-none text-[10px] font-bold text-white/95">
+                                   <span className={`${chipBase} min-w-[34px] px-1 text-[11px] font-bold text-white/95`}>
                                      +{extra}
                                    </span>
-                                 )}
+                                 ))}
                                </div>
                             );
                          })()}

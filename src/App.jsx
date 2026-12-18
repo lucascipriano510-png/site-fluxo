@@ -1287,23 +1287,20 @@ function App() {
     });
   };
 
-  const handleCommitToCart = () => {
-    if (!selectedProduct) return;
-    const entries = Object.entries(selectedSizes || {}).filter(([, qty]) => Number(qty) > 0);
-    if (entries.length === 0) {
-      showToast('Escolha um tamanho primeiro.', 'error');
-      return;
-    }
+  // Nucleo unico de entrada na sacola: pagina da peca (handleCommitToCart) e
+  // quick-shop do card (quickAddToCart) passam pelo MESMO caminho — preco de
+  // oferta, sinal, Pixel/CAPI e modal identicos, sem divergencia entre os dois.
+  const addEntriesToCart = (product, entries, sourceEl) => {
     hapticTick(18); // confirmação tátil: peça entrando na sacola
-    rememberMySize(selectedProduct, selectedSizes); // vitrine aprende o número (lib/mySize)
-    limparRetorno(selectedProduct.id); // entrou na sacola = sai da mira do motor
+    rememberMySize(product, Object.fromEntries(entries)); // vitrine aprende o número (lib/mySize)
+    limparRetorno(product.id); // entrou na sacola = sai da mira do motor
 
     // A PEÇA VOA PRA SACOLA: clona a foto ativa do hero e anima até o ícone
     // do header (WAAPI, só transform/opacity no compositor). Decorativo puro:
     // qualquer falha é engolida e a compra segue.
     try {
       const reduzido = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-      const heroEl = document.querySelector('img[style*="produto-hero"]');
+      const heroEl = sourceEl || document.querySelector('img[style*="produto-hero"]');
       const alvo = document.querySelector('[data-testid="btn-header-cart"]');
       if (!reduzido && heroEl && alvo) {
         const a = heroEl.getBoundingClientRect();
@@ -1354,8 +1351,8 @@ function App() {
     let updatedCart = [...cart];
     entries.forEach(([sizeName, qty]) => {
       const quantity = Number(qty) || 1;
-      emitSignal('carrinho_add', { product: selectedProduct, size: sizeName || 'U', qty: quantity }); // sinal com detalhe (cor/tam/marca)
-      const itemKey = `${selectedProduct.id}-${sizeName || 'U'}`;
+      emitSignal('carrinho_add', { product, size: sizeName || 'U', qty: quantity }); // sinal com detalhe (cor/tam/marca)
+      const itemKey = `${product.id}-${sizeName || 'U'}`;
       const existingIdx = updatedCart.findIndex(item => item.itemKey === itemKey);
       if (existingIdx >= 0) {
         updatedCart[existingIdx] = {
@@ -1363,10 +1360,10 @@ function App() {
           quantity: updatedCart[existingIdx].quantity + quantity,
         };
       } else {
-        const live = isOfferLive(selectedProduct);
+        const live = isOfferLive(product);
         updatedCart.push({
-          ...selectedProduct,
-          price: live ? offerPrice(selectedProduct) : selectedProduct.price,
+          ...product,
+          price: live ? offerPrice(product) : product.price,
           offer_applied: live,
           size: sizeName || 'U',
           quantity,
@@ -1384,11 +1381,11 @@ function App() {
     try {
       // Valor do evento = preço EFETIVAMENTE cobrado no carrinho (oferta viva usa
       // o preço com desconto) — antes ia o preço cheio e inflava o funil vs Purchase.
-      const unitPrice = isOfferLive(selectedProduct) ? offerPrice(selectedProduct) : Number(selectedProduct.price || 0);
+      const unitPrice = isOfferLive(product) ? offerPrice(product) : Number(product.price || 0);
       const addedValue = entries.reduce((acc, [, qty]) => acc + (unitPrice * Number(qty || 0)), 0);
       const event_id = createMetaEventId();
       const catalogData = getMetaCatalogEventData(entries.map(([sizeName, qty]) => ({
-        ...selectedProduct,
+        ...product,
         size: sizeName || 'U',
         quantity: Number(qty || 0),
         price: unitPrice,
@@ -1397,12 +1394,34 @@ function App() {
         event_id,
         value: addedValue,
         currency: 'BRL',
-        content_name: selectedProduct.name,
+        content_name: product.name,
         ...catalogData,
       });
     } catch (e) { /* ignore */ }
+  };
+
+  const handleCommitToCart = () => {
+    if (!selectedProduct) return;
+    const entries = Object.entries(selectedSizes || {}).filter(([, qty]) => Number(qty) > 0);
+    if (entries.length === 0) {
+      showToast('Escolha um tamanho primeiro.', 'error');
+      return;
+    }
+    addEntriesToCart(selectedProduct, entries);
     setSelectedProduct(null);
     setSelectedSizes({});
+  };
+
+  // QUICK-SHOP DO CARD (passo 1 da fila de atrito, 18/12): tocar o tamanho na
+  // faixa do card poe a peca na sacola sem abrir a pagina dela — mesmo nucleo,
+  // mesmo modal "Adicionado". Trava de estoque igual a da pagina: o que ja
+  // esta na sacola conta contra o estoque daquele tamanho.
+  const quickAddToCart = (product, sizeName, maxStock, sourceEl) => {
+    if (!product || product.is_kit || !sizeName) return;
+    const itemKey = `${product.id}-${sizeName}`;
+    const qtyInCart = (cart || []).find(i => i.itemKey === itemKey)?.quantity || 0;
+    if (qtyInCart + 1 > maxStock) { showToast('Estoque máximo!', 'error'); return; }
+    addEntriesToCart(product, [[sizeName, 1]], sourceEl);
   };
 
   const handleFinalize = async () => {
@@ -2607,7 +2626,7 @@ function App() {
         );
       })()}
 
-      <CatalogMain {...{ resetCatalog, activeCollectionFilter, availableBrands, availableColors, availableSizes, availableSubcategories, bumpOffers, catRailRef, categories, config, currentPage, filteredProducts, handleProductClick, isDesktopViewport, kitsOnly, midBanner, navigateToSubcategory, noveltyMode, onCatRailScroll, paginatedProducts, prefersReducedMotion, priceRange, products, productsLoaded, ratingsMap, recentlyViewedProducts, searchActive, searchIntent, searchQuery, selectedBrand, selectedCategory, selectedColor, selectedProduct, selectedSize, selectedSubcategory, selectionSkus, setActiveCollectionFilter, setCurrentPage, setDrawerTab, setKitsOnly, setNoveltyMode, setPriceRange, setRatingsMap, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedColor, setSelectedProduct, setSelectedSize, setSelectedSizes, setSelectedSubcategory, setSelectionSkus, setShowUserDrawer, setSortMode, showToast, sortMode, sortedProducts, totalPages, userProfile }} />
+      <CatalogMain {...{ resetCatalog, activeCollectionFilter, availableBrands, availableColors, availableSizes, availableSubcategories, bumpOffers, catRailRef, categories, config, currentPage, filteredProducts, handleProductClick, isDesktopViewport, quickAddToCart, kitsOnly, midBanner, navigateToSubcategory, noveltyMode, onCatRailScroll, paginatedProducts, prefersReducedMotion, priceRange, products, productsLoaded, ratingsMap, recentlyViewedProducts, searchActive, searchIntent, searchQuery, selectedBrand, selectedCategory, selectedColor, selectedProduct, selectedSize, selectedSubcategory, selectionSkus, setActiveCollectionFilter, setCurrentPage, setDrawerTab, setKitsOnly, setNoveltyMode, setPriceRange, setRatingsMap, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedColor, setSelectedProduct, setSelectedSize, setSelectedSizes, setSelectedSubcategory, setSelectionSkus, setShowUserDrawer, setSortMode, showToast, sortMode, sortedProducts, totalPages, userProfile }} />
 
       {/* ── BLOCO DE CONFIANÇA — loja real e local (reforço antes do rodapé) ── */}
       <TrustBadges {...{ config }} />
