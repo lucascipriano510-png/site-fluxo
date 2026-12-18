@@ -4,6 +4,7 @@ import { Flame, MapPin, Minus, Plus, Share2, ShoppingBag, Ticket, Trash2, Truck,
 import { cartSnapshot, emitSignal } from '../lib/leadSignals';
 import { formatBRL } from '../lib/format';
 import { optimizeImage } from '../lib/images';
+import { isHighlightExcluded } from '../lib/highlights';
 import LiquidMetalCheckoutButton from './LiquidMetalCheckoutButton';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
@@ -72,7 +73,7 @@ const CartOverlay = ({
                     // Sacola vazia não é beco sem saída: mostra 4 peças (destaques
                     // primeiro) pra puxar a visita de volta pro catálogo.
                     const sugestoes = (products || [])
-                      .filter(p => !p.is_kit && p.is_active !== false && p.stock > 0)
+                      .filter(p => !p.is_kit && p.is_active !== false && p.stock > 0 && !isHighlightExcluded(p))
                       .sort((a, b) => (b.featured === true) - (a.featured === true))
                       .slice(0, 4);
                     return (

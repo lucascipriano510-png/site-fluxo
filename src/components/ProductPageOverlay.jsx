@@ -17,6 +17,7 @@ import { buildMobileSrcSet, buildSrcSet, optimizeImage, supabaseTransform, warmI
 import PixIcon from './PixIcon';
 import { emitSignal } from '../lib/leadSignals';
 import { trackEvent } from '../lib/metaPixel';
+import { isHighlightExcluded } from '../lib/highlights';
 
 // Exclusividade implicita (Vitoria 2026-12-17): sem selo de peca unica;
 // escassez uma vez, no tamanho escolhido (SizeRowSelector). Redundancia zero.
@@ -181,7 +182,7 @@ const ProductPageOverlay = ({
         const relatedProducts = [
           ...linkedKits,
           ...(products || []).filter(p =>
-            p.id !== selectedProduct.id && !p.is_kit && p.stock > 0 &&
+            p.id !== selectedProduct.id && !p.is_kit && p.stock > 0 && !isHighlightExcluded(p) &&
             (p.category === selectedProduct.category || p.featured)
           ),
         ].slice(0, 4);

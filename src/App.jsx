@@ -26,6 +26,7 @@ import { hapticTick } from './lib/haptics';
 import { rememberMySize, tocouCardComMeuNumero } from './lib/mySize';
 import { aplicarMotor, getProductRecencyTimestamp, limparRetorno, notarProdutoVisto, ordenarGradePadrao, tocouPecaImpulsionada } from './lib/intentEngine';
 import { isLowEndDevice } from './lib/deviceTier';
+import { isHighlightExcluded } from './lib/highlights';
 import { fetchOrders } from './lib/orders';
 import { requestStockAlert, fetchStockAlerts } from './lib/stockAlerts';
 import { buildSizeGrid } from './lib/sizeGrid';
@@ -2342,7 +2343,7 @@ function App() {
           catálogo não chega, skeleton com a MESMA altura (CLS zero e o boot
           shell do index.html replica esta mesma geometria). */}
       {(() => {
-        const emAlta = (products || []).filter(p => p && !p.is_kit && (p.stock || 0) > 0 && p.is_active !== false)
+        const emAlta = (products || []).filter(p => p && !p.is_kit && (p.stock || 0) > 0 && p.is_active !== false && !isHighlightExcluded(p))
           .sort((x, y) => (y.featured ? 1 : 0) - (x.featured ? 1 : 0) || (y.sales || 0) - (x.sales || 0))
           .slice(0, 8);
         if (productsLoaded && emAlta.length === 0) return null;
@@ -2407,7 +2408,7 @@ function App() {
       {produtoIndisponivel && !productPageOpen && (() => {
         const found = produtoIndisponivel.found;
         const parecidas = (products || [])
-          .filter((p) => p && !p.is_kit && (p.stock || 0) > 0 && p.id !== found?.id && !/brasil/i.test(p.name || ''))
+          .filter((p) => p && !p.is_kit && (p.stock || 0) > 0 && p.id !== found?.id && !isHighlightExcluded(p))
           .sort((a, b) => {
             const score = (p) => (found && p.subcategory && p.subcategory === found.subcategory ? 2 : 0)
               + (found && p.category === found.category ? 1 : 0) + (p.featured ? 0.5 : 0);

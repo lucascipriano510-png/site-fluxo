@@ -19,6 +19,7 @@ import { hasMyNumber, marcarMeuNumeroExposto } from '../lib/mySize';
 import { estaNaMira, getProductRecencyTimestamp } from '../lib/intentEngine';
 import { AnimatePresence, motion } from 'framer-motion';
 import { isLowEndDevice } from '../lib/deviceTier';
+import { isHighlightExcluded } from '../lib/highlights';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const CatalogMain = ({
@@ -126,7 +127,7 @@ const CatalogMain = ({
   // NOVIDADES: peças mais recentes do catálogo (created_at, senão id) com
   // estoque — alimentam a seção Novidades e o selo NOVO no card da grade.
   const newestProducts = React.useMemo(() => (products || [])
-    .filter(p => !p.is_kit && p.is_active !== false && (p.stock || 0) > 0)
+    .filter(p => !p.is_kit && p.is_active !== false && (p.stock || 0) > 0 && !isHighlightExcluded(p))
     .sort((a, b) => getProductRecencyTimestamp(b) - getProductRecencyTimestamp(a) || (Number(b.id) || 0) - (Number(a.id) || 0))
     .slice(0, 10), [products]);
   const newestIds = React.useMemo(() => new Set(newestProducts.map(p => p.id)), [newestProducts]);
@@ -556,7 +557,7 @@ const CatalogMain = ({
           const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
           if (!isDefaultView) return null;
           const featured = (products || [])
-            .filter(p => p.featured && (p.is_kit || (p.stock || 0) > 0))
+            .filter(p => p.featured && !isHighlightExcluded(p) && (p.is_kit || (p.stock || 0) > 0))
             .sort((a, b) => (a.featured_order ?? 999) - (b.featured_order ?? 999));
           if (featured.length === 0) return null;
           return (
