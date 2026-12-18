@@ -13,12 +13,17 @@ const callAccount = async (body) => {
   if (error) {
     // supabase-js embrulha respostas não-2xx: o motivo real está no corpo
     let msg = 'Erro de conexão. Tenta de novo em instantes.';
+    let code = null;
     try {
       const j = await error.context?.json();
       if (j?.error) msg = j.error;
+      // Erros de máquina (verification_not_configured, not_consumed...)
+      // vêm em `code` ou no próprio `error` em snake_case.
+      code = j?.code || (/^[a-z_]+$/.test(String(j?.error || '')) ? j.error : null);
     } catch {}
     const e = new Error(msg);
     e.status = error.context?.status;
+    e.code = code;
     throw e;
   }
   return data;
@@ -50,3 +55,21 @@ export const fetchAccountOrders = (token) =>
 
 export const fetchAccountProfile = (token) =>
   callAccount({ action: 'me', token });
+
+// Verificação reversa: código de uso único que o cliente ENVIA pra loja
+// no WhatsApp (botão wa.me pronto). Polling em verify_status até o
+// webhook marcar phone_verified_at.
+export const startPhoneVerification = (token) =>
+  callAccount({ action: 'verify_start', token });
+
+export const fetchPhoneVerification = (token) =>
+  callAccount({ action: 'verify_status', token });
+
+// Recuperação por posse: conta já verificada gera código, envia do
+// próprio WhatsApp e define senha nova (código de recuperação continua
+// existindo como caminho paralelo).
+export const startWhatsappRecovery = (phone) =>
+  callAccount({ action: 'recover_whatsapp_start', phone });
+
+export const finishWhatsappRecovery = ({ phone, code, newPassword }) =>
+  callAccount({ action: 'recover_whatsapp_finish', phone, code, newPassword });

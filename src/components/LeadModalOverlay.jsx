@@ -3,6 +3,8 @@ import { AlertTriangle, CheckCircle2, CreditCard, Lock, MessageCircle, ShieldChe
 import { cartSnapshot, emitSignal, setKnownLead } from '../lib/leadSignals';
 import { formatBRL } from '../lib/format';
 import PixIcon from './PixIcon';
+import VerifyPhoneStep from './VerifyPhoneStep';
+import { formatPhoneBR } from '../lib/phone';
 
 // Checkout: dados do cliente + 3 caminhos claros de fechamento.
 // Pix (5% OFF) e cartão (até 2x sem juros) são pagamento online pra RETIRADA
@@ -18,6 +20,8 @@ const LeadModalOverlay = ({
   handleFinalize,
   isLoading,
   onCloseSuccess,
+  paymentGate,
+  storeWhatsapp,
   setCheckoutSuccess,
   setCurrentLead,
   setShowLeadModal,
@@ -88,7 +92,89 @@ const LeadModalOverlay = ({
             data-testid="lead-modal"
             className="bg-zinc-950 w-full max-w-sm max-h-full overflow-y-auto rounded-[28px] p-6 space-y-5 shadow-2xl border border-white/10 relative">
             <button onClick={() => { setShowLeadModal(false); if (checkoutSuccess && onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }} className="absolute top-4 right-4 text-zinc-500 bg-zinc-900 p-2 rounded-full touch-manipulation z-10"><X size={16} /></button>
-            {checkoutSuccess ? (
+            {paymentGate?.step ? (
+              /* Gate do pagamento online (Pix/cartão): conta + número
+                 confirmado, inline, reaproveitando nome/telefone.
+                 WhatsApp nunca tem parede — a saída fica sempre aqui. */
+              <div className="animate-in space-y-4" data-testid="payment-gate">
+                <div className="text-center space-y-1 mt-2">
+                  <div className="w-14 h-14 bg-white text-zinc-950 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-xl"><Lock size={24} /></div>
+                  <h3 className="text-xl font-black uppercase text-white tracking-tighter">
+                    {paymentGate.mode === 'pix' ? 'Pagar no Pix' : 'Pagar no cartão'}
+                  </h3>
+                  <p className="text-zinc-400 text-[10px] font-bold uppercase">
+                    Pagamento online pede conta com número confirmado — protege seu pedido e seu recibo.
+                  </p>
+                </div>
+
+                {paymentGate.error && (
+                  <p className="text-amber-300 text-[11px] font-bold bg-amber-400/10 border border-amber-400/30 rounded-xl px-4 py-3" data-testid="gate-error">
+                    {paymentGate.error}
+                  </p>
+                )}
+
+                {paymentGate.recovery ? (
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border-2 border-dashed border-amber-400/40 bg-amber-400/[0.06] p-5 text-center space-y-1">
+                      <p className="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500">Seu código de recuperação</p>
+                      <p className="text-2xl font-black tracking-[0.12em] text-amber-400" data-testid="gate-recovery-code">{paymentGate.recovery}</p>
+                    </div>
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide leading-relaxed">
+                      Anota ou tira print agora: é ele que devolve sua conta se você esquecer a senha. Não aparece de novo.
+                    </p>
+                    <button type="button" onClick={paymentGate.onRecoveryOk} className="w-full py-4 bg-flux text-flux-ink rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation" data-testid="gate-recovery-ok">
+                      Anotei — continuar
+                    </button>
+                  </div>
+                ) : paymentGate.step === 'account' ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-zinc-900 rounded-2xl border border-white/5">
+                      <button type="button" onClick={() => paymentGate.setAuthMode('signup')} className={`py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest ${paymentGate.authMode === 'signup' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-signup">Criar conta</button>
+                      <button type="button" onClick={() => paymentGate.setAuthMode('login')} className={`py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest ${paymentGate.authMode === 'login' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-login">Já tenho conta</button>
+                    </div>
+                    <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Nome Completo</label><input placeholder="Ex: João da Silva" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={currentLead.name} onChange={e => setCurrentLead({ ...currentLead, name: e.target.value })} data-testid="gate-name" /></div>
+                    <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">WhatsApp (Com DDD)</label><input placeholder="Ex: 34999999999" type="tel" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={currentLead.phone} onChange={e => setCurrentLead({ ...currentLead, phone: e.target.value.replace(/\D/g, '') })} data-testid="gate-phone" /></div>
+                    <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Senha</label><input placeholder={paymentGate.authMode === 'signup' ? 'Crie uma senha (mín. 6)' : 'Sua senha'} type="password" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={paymentGate.password} onChange={e => paymentGate.setPassword(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') paymentGate.onAuthSubmit(); }} data-testid="gate-password" /></div>
+                    <button type="button" onClick={paymentGate.onAuthSubmit} disabled={paymentGate.busy} className="w-full py-4 bg-flux text-flux-ink rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-60" data-testid="gate-auth-submit">
+                      {paymentGate.busy ? 'Processando...' : paymentGate.authMode === 'signup' ? 'Criar conta e continuar' : 'Entrar e continuar'}
+                    </button>
+                  </div>
+                ) : paymentGate.step === 'phone_mismatch' ? (
+                  <div className="space-y-3" data-testid="gate-phone-mismatch">
+                    <p className="text-zinc-300 text-[12px] font-bold leading-snug">
+                      Sua conta é do número <span className="text-white">{formatPhoneBR(paymentGate.accountPhone)}</span>,
+                      mas o pedido está com <span className="text-white">{formatPhoneBR(currentLead.phone)}</span>.
+                      Pagamento online só fecha no número da conta — escolhe como seguir:
+                    </p>
+                    <button type="button" onClick={paymentGate.onUseAccountPhone} className="w-full py-4 bg-flux text-flux-ink rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation" data-testid="gate-use-account-phone">
+                      Usar {formatPhoneBR(paymentGate.accountPhone)} no pedido
+                    </button>
+                    <button type="button" onClick={paymentGate.onSwitchAccount} className="w-full py-3.5 bg-zinc-900 border border-white/10 text-white rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation" data-testid="gate-switch-account">
+                      Entrar com outra conta
+                    </button>
+                  </div>
+                ) : (
+                  <VerifyPhoneStep
+                    accountToken={paymentGate.accountToken}
+                    phone={paymentGate.accountPhone || currentLead.phone}
+                    storeWhatsapp={storeWhatsapp}
+                    onVerified={paymentGate.onVerified}
+                    onUnavailable={paymentGate.onVerifyUnavailable}
+                  />
+                )}
+
+                {!paymentGate.recovery && (
+                  <>
+                    <button type="button" onClick={paymentGate.onFallbackWhatsapp} className="w-full py-3 text-whatsapp font-black text-[10px] uppercase tracking-widest touch-manipulation flex items-center justify-center gap-2" data-testid="gate-fallback-whatsapp">
+                      <MessageCircle size={13} /> Prefiro fechar pelo WhatsApp
+                    </button>
+                    <button type="button" onClick={paymentGate.onCancel} className="w-full py-1 text-zinc-500 font-black text-[10px] uppercase tracking-widest touch-manipulation">
+                      Voltar
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : checkoutSuccess ? (
               <div className="text-center relative z-10 space-y-2 mt-2 animate-in">
                 <div className="w-20 h-20 bg-flux/10 text-flux rounded-full flex items-center justify-center mx-auto mb-4 border border-flux/20"><CheckCircle2 size={40} /></div>
                 <h3 className="text-2xl font-black uppercase text-white tracking-tighter">Pedido Pronto!</h3>
