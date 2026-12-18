@@ -1,13 +1,13 @@
 # Pagamento online — Mercado Pago Checkout Pro
 
-Fundação backend + terreno pré-pagamento entregues em 2026-12-18.
-**Pagamento continua desligado**: falta a conta/aplicação no Mercado Pago,
-os secrets no Supabase, as migrations e o deploy das Edge Functions
-(passos abaixo, NA ORDEM). Sem `MP_ACCESS_TOKEN`, a função responde
-`503 payment_not_configured` e o site continua vendendo só pelo WhatsApp.
-O frontend já está publicado e degrada honesto enquanto o backend novo
-não sobe: gate de confirmação avisa que ainda não liberou e o WhatsApp
-fecha a compra sem parede.
+**Pagamento LIGADO em produção desde 2026-12-18** (compra real validada:
+Pix pedido #98846, R$1,90, baixa única; reconciliação pela API do MP cobre
+webhook com assinatura desencontrada). Pós-pagamento redondo no mesmo dia:
+recibo com timeline + Acompanhar meu pedido + WhatsApp, Meus Pedidos com
+etapa real, kanban no admin e aviso WhatsApp de pagamento (seção abaixo).
+Pendente: estornar o teste, remover SKU 9999, trocar `MP_WEBHOOK_SECRET`
+pelo segredo de produção correto e anunciar. Sem `MP_ACCESS_TOKEN`, a
+função responde `503 payment_not_configured` e o site vende só no WhatsApp.
 
 ## Terreno pré-pagamento (conta + número confirmado)
 
@@ -349,3 +349,28 @@ ficar.
   quiser varredura periódica, dá pra agendar
   `select public.fluxo_mp_expire_reservations();` no pg_cron — opcional,
   a disponibilidade já ignora reserva vencida.
+
+
+## Pós-pagamento: kanban, acompanhamento e aviso (2026-12-18)
+
+Etapa de atendimento é separada do status de venda:
+`orders.fulfillment_status` ∈ `recebido → separado →
+pronto_retirada|enviado → entregue` (null = aguardando pagamento/legado),
+com timestamps por etapa. Trigger em `paid_at` coloca o pedido pago em
+`recebido` na mesma transação da baixa e enfileira notificações;
+`fluxo_set_fulfillment` (service_role, via admin) avança etapa sem tocar
+estoque/status. Admin Pedidos abre em **kanban** (Aguardando pagamento /
+Recebido / Separado / Pronto-Enviado / Entregue) com badge de pagamento;
+cliente vê a mesma timeline no recibo e em Meus Pedidos, com botões
+**Acompanhar meu pedido** e **Falar no WhatsApp**.
+
+Aviso de pagamento: fila idempotente `order_notifications` +
+`server/orderNotifications.js` envia WhatsApp pra loja (env
+`PAYMENT_ALERT_WHATSAPP`, default número da dona já usado no teste de
+template) e confirmação pro cliente, e aviso a cada etapa — **só dentro
+da janela de 24h da Meta**; fora dela vira `skipped_window` e o cliente
+acompanha em Meus Pedidos (template novo exige sim da Vitoria). E-mail não
+tem provedor configurado; a fila já aceita `channel='email'` pra ligar
+depois sem mudar o resto. Migration
+`20261218_pos_pagamento_kanban.sql` aplicada antes do deploy do site
+(o `ADMIN_SELECT` novo depende das colunas).
