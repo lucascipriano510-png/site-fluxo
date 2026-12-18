@@ -1576,10 +1576,11 @@
   main[data-testid="catalog-main"] > [data-testid="filter-chip"] { order: 3; }
   main[data-testid="catalog-main"] > [data-testid="selection-chip"] { order: 3; }
   main[data-testid="catalog-main"] > #products-grid-anchor { order: 4; }
-  /* Ritmo editorial (17/12): bloco 1 (10 pecas) -> ofertas -> destaque ->
-     kits -> novidades -> bloco 2 -> sub-banner -> bloco 3+ -> carregar
-     mais -> vistos. Fora da home limpa as vitrines nao renderizam e a
-     grade paginada segue logo apos os filtros. */
+  /* Ritmo editorial (17/12) com paginacao de verdade (18/12): por pagina,
+     bloco 1 (10 pecas) -> ofertas -> destaque -> kits -> novidades ->
+     bloco 2 (10 pecas) -> sub-banner -> paginacao numerada -> vistos.
+     Nada de pagina infinita/carregar-mais. Fora da home limpa as vitrines
+     nao renderizam e a grade paginada segue logo apos os filtros. */
   main[data-testid="catalog-main"] > .products-grid-container { order: 5; }
   main[data-testid="catalog-main"] > [data-testid^="offers-section-"] { order: 6; }
   main[data-testid="catalog-main"] > [data-testid="featured-section"] { order: 7; }
@@ -1587,12 +1588,10 @@
   main[data-testid="catalog-main"] > [data-testid="novidades-section"] { order: 9; }
   main[data-testid="catalog-main"] > .editorial-bloco-2 { order: 10; }
   main[data-testid="catalog-main"] > [data-testid="subbanner-slot"] { order: 11; }
-  main[data-testid="catalog-main"] > .editorial-bloco-3 { order: 12; }
-  main[data-testid="catalog-main"] > [data-testid="load-more"] { order: 13; }
-  main[data-testid="catalog-main"] > [data-testid="grade-fim"] { order: 13; }
+  main[data-testid="catalog-main"] > [data-testid="pagination-controls"] { order: 12; }
+  main[data-testid="catalog-main"] > [data-testid="pagination-count"] { order: 13; }
   main[data-testid="catalog-main"] > [data-testid="recently-viewed"] { order: 14; }
   main[data-testid="catalog-main"] > [data-testid="empty-state"] { order: 6; }
-  main[data-testid="catalog-main"] > [data-testid="pagination-controls"] { order: 6; }
   .marquee-wrap { display: none; }
 }
 

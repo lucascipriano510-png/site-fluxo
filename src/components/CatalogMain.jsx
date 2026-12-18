@@ -109,49 +109,18 @@ const CatalogMain = ({
   // (dezenas de peças) o cap raramente ativa.
   const searchGridCap = isLowEndDevice() ? 40 : 120;
   const gridProducts = searchMode ? (sortedProducts || []).slice(0, searchGridCap) : paginatedProducts;
-  // GRADE COM RITMO EDITORIAL (mobile, home limpa — ordem 17/12): a grade
-  // comeca cedo (bloco de 10 pecas) e as vitrines respiram ENTRE blocos
-  // (ofertas/destaque/kits/novidades via order CSS), em vez de enterradas
-  // depois de 20 cards + paginacao. Carregar mais sob demanda: botao +
-  // auto-load ao aproximar do fim (sem botao morto, sem paginacao numerada
-  // no mobile). Desktop e visao filtrada/busca: grade paginada intacta.
-  const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+  // GRADE COM RITMO EDITORIAL + PAGINACAO DE VERDADE (correcao 18/12):
+  // a dona pediu mudar a ORDEM da grade, nao trocar paginacao por pagina
+  // infinita. Mobile home limpa: cada pagina tem 20 pecas em dois blocos
+  // de 10, com ofertas/destaque/kits/novidades entre eles e sub-banner
+  // depois do bloco 2; embaixo, paginacao numerada anterior/proxima (a
+  // mesma do desktop/filtrado, currentPage/totalPages do App, URL
+  // /paginaN). Filtro/busca reseta pra pagina 1 no App. Desktop intacto:
+  // vitrines so na pagina 1, grade paginada de 20.
+  const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && !searchFocused;
   const editorialMobile = !isDesktopViewport && isDefaultView && !searchMode;
   const BLOCO = 10;
-  const [visibleCount, setVisibleCount] = React.useState(BLOCO);
-  React.useEffect(() => { setVisibleCount(BLOCO); }, [sortMode, editorialMobile]);
-  const editorialTotal = (sortedProducts || []).length;
-  const editorialProducts = editorialMobile ? (sortedProducts || []).slice(0, visibleCount) : [];
-  const hasMoreEditorial = editorialMobile && visibleCount < editorialTotal;
-  const loadMoreRef = React.useRef(null);
-  React.useEffect(() => {
-    if (!hasMoreEditorial) return;
-    const el = loadMoreRef.current;
-    if (!el) return;
-    // Observer sozinho falha no pulo direto pro fim da pagina: o botao passa
-    // do viewport e o clipping do #root zera a intersecao (carga 17/12).
-    // Checagem por posicao no scroll cobre pulo, fling e rolagem normal.
-    const check = () => {
-      const node = loadMoreRef.current;
-      if (node && node.getBoundingClientRect().top < window.innerHeight + 900) {
-        setVisibleCount(v => v + BLOCO);
-      }
-    };
-    let ob = null;
-    if (typeof IntersectionObserver !== 'undefined') {
-      ob = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) check(); }, { rootMargin: '900px' });
-      ob.observe(el);
-    }
-    const scroller = document.getElementById('root');
-    scroller?.addEventListener('scroll', check, { passive: true });
-    window.addEventListener('scroll', check, { passive: true });
-    check();
-    return () => {
-      ob?.disconnect();
-      scroller?.removeEventListener('scroll', check);
-      window.removeEventListener('scroll', check);
-    };
-  }, [hasMoreEditorial, visibleCount]);
+  const editorialProducts = editorialMobile ? (paginatedProducts || []) : [];
   // GRADE VIVA só em touch — no desktop transform persistente borra a imagem.
   const gradeViva = !isDesktopViewport && !prefersReducedMotion;
   // Título do card (auditoria 2026-12-16): 36 de 75 nomes se repetem entre peças
@@ -791,7 +760,7 @@ const CatalogMain = ({
 
         {/* OFERTAS — carrosséis por campanha (Dia/Semana/Mês), na ordem do Setup */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && (currentPage === 1 || !isDesktopViewport) && !searchFocused;
           if (!isDefaultView) return null;
           const orderCfg = Array.isArray(config?.offerCampaignOrder) && config.offerCampaignOrder.length > 0 ? config.offerCampaignOrder : OFFER_CAMPAIGNS;
           const campaignsOrdered = [...orderCfg.filter(c => OFFER_CAMPAIGNS.includes(c)), ...OFFER_CAMPAIGNS.filter(c => !orderCfg.includes(c))];
@@ -896,7 +865,7 @@ const CatalogMain = ({
 
         {/* DESTAQUES */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && (currentPage === 1 || !isDesktopViewport) && !searchFocused;
           if (!isDefaultView) return null;
           const featured = (products || [])
             .filter(p => p.featured && !isHighlightExcluded(p) && (p.is_kit || (p.stock || 0) > 0))
@@ -1004,7 +973,7 @@ const CatalogMain = ({
 
         {/* SUB-BANNER (meio) — vídeo/faixa entre Destaques e Peças */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && (currentPage === 1 || !isDesktopViewport) && !searchFocused;
           if (!isDefaultView || !midBanner) return null;
           // Destino do CTA = campanha atual do sub-banner (hoje: bermudas destroyed).
           const goToCampaign = () => navigateToSubcategory('BERMUDA', 'DESTROYED');
@@ -1015,7 +984,7 @@ const CatalogMain = ({
             (O spotlight "A mais pedida" foi removido em 2026-07-11: brigava
             com a seção "Em Destaque", que já faz o papel de vitrine premium.) */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && (currentPage === 1 || !isDesktopViewport) && !searchFocused;
           if (!isDefaultView) return null;
           return (
             <div className="-mx-6 lg:mx-0 marquee-wrap" aria-hidden="true">
@@ -1037,7 +1006,7 @@ const CatalogMain = ({
         {/* NOVIDADES — peças mais recentes (created_at/id) com estoque, só na
             home limpa. "Ver todas" ordena a grade por novidades. */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && (currentPage === 1 || !isDesktopViewport) && !searchFocused;
           if (!isDefaultView || newestProducts.length === 0) return null;
           return (
             <section className="pt-1 animate-in" data-testid="novidades-section">
@@ -1079,7 +1048,7 @@ const CatalogMain = ({
             aparece na jornada, tocar abre o modal com as peças vinculadas
             e "Ver tudo" leva à área de kits filtrada. Só na home limpa. */}
         {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && (currentPage === 1 || !isDesktopViewport) && !searchFocused;
           const kits = (products || []).filter(p => p.is_kit && p.is_active !== false && p.image);
           if (!isDefaultView || kits.length === 0) return null;
           return (
@@ -1185,8 +1154,7 @@ const CatalogMain = ({
            {editorialMobile ? (
              <>
                {renderBloco(editorialProducts.slice(0, BLOCO), 0, 'products-grid', '')}
-               {visibleCount > BLOCO && renderBloco(editorialProducts.slice(BLOCO, BLOCO * 2), BLOCO, 'products-grid-bloco2', 'editorial-bloco-2')}
-               {visibleCount > BLOCO * 2 && renderBloco(editorialProducts.slice(BLOCO * 2), BLOCO * 2, 'products-grid-bloco3', 'editorial-bloco-3')}
+               {editorialProducts.length > BLOCO && renderBloco(editorialProducts.slice(BLOCO, BLOCO * 2), BLOCO, 'products-grid-bloco2', 'editorial-bloco-2')}
              </>
            ) : renderBloco(gridProducts, 0, 'products-grid', '')}
 
@@ -1194,13 +1162,13 @@ const CatalogMain = ({
                rodar) — o aviso aparece ABAIXO dela, nunca no lugar dela. */}
            {searchMode && filteredProducts.length === 0 && renderEmptyState()}
 
-           {!searchMode && !editorialMobile && totalPages > 1 && (
+           {!searchMode && totalPages > 1 && (
              <div className="flex items-center justify-center gap-1.5 pt-8 pb-2 animate-in flex-wrap" data-testid="pagination-controls">
                <button
-                 onClick={() => { setCurrentPage(p => Math.max(1, p - 1)); requestAnimationFrame(() => (document.getElementById('root') || window).scrollTo({ top: 0, left: 0, behavior: 'auto' })); }}
+                 onClick={() => { setCurrentPage(p => Math.max(1, p - 1)); requestAnimationFrame(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'auto', block: 'start' })); }}
                  disabled={currentPage <= 1}
-                 className="w-10 h-10 rounded-xl text-base font-black border border-white/10 bg-zinc-900/60 text-white hover:bg-white hover:text-zinc-950 transition-all active:scale-95 disabled:opacity-25 disabled:cursor-not-allowed touch-manipulation flex items-center justify-center"
-                 data-testid="pagination-prev"
+                 className="w-11 h-11 rounded-xl text-base font-black border border-white/10 bg-zinc-900/60 text-white hover:bg-white hover:text-zinc-950 transition-all active:scale-95 disabled:opacity-25 disabled:cursor-not-allowed touch-manipulation flex items-center justify-center"
+                 data-testid="pagination-prev" aria-label="Página anterior"
                >
                  ←
                </button>
@@ -1219,9 +1187,9 @@ const CatalogMain = ({
                    return (
                      <button
                        key={p}
-                       onClick={() => { setCurrentPage(p); requestAnimationFrame(() => (document.getElementById('root') || window).scrollTo({ top: 0, left: 0, behavior: 'auto' })); }}
-                       data-testid={`pagination-page-${p}`}
-                       className={`w-10 h-10 rounded-xl text-[11px] font-black border transition-all active:scale-95 touch-manipulation ${currentPage === p ? 'bg-white text-zinc-950 border-white shadow-[0_0_15px_rgba(255,255,255,0.2)]' : 'bg-zinc-900/60 text-zinc-400 border-white/10 hover:border-white/30 hover:text-white'}`}
+                       onClick={() => { setCurrentPage(p); requestAnimationFrame(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'auto', block: 'start' })); }}
+                       data-testid={`pagination-page-${p}`} aria-label={`Página ${p}`} aria-current={currentPage === p ? 'page' : undefined}
+                       className={`w-11 h-11 rounded-xl text-[11px] font-black border transition-all active:scale-95 touch-manipulation ${currentPage === p ? 'bg-white text-zinc-950 border-white shadow-[0_0_15px_rgba(255,255,255,0.2)]' : 'bg-zinc-900/60 text-zinc-400 border-white/10 hover:border-white/30 hover:text-white'}`}
                      >
                        {p}
                      </button>
@@ -1229,34 +1197,20 @@ const CatalogMain = ({
                  });
                })()}
                <button
-                 onClick={() => { setCurrentPage(p => Math.min(totalPages, p + 1)); requestAnimationFrame(() => (document.getElementById('root') || window).scrollTo({ top: 0, left: 0, behavior: 'auto' })); }}
+                 onClick={() => { setCurrentPage(p => Math.min(totalPages, p + 1)); requestAnimationFrame(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'auto', block: 'start' })); }}
                  disabled={currentPage >= totalPages}
-                 className="w-10 h-10 rounded-xl text-base font-black border border-white/10 bg-zinc-900/60 text-white hover:bg-white hover:text-zinc-950 transition-all active:scale-95 disabled:opacity-25 disabled:cursor-not-allowed touch-manipulation flex items-center justify-center"
-                 data-testid="pagination-next"
+                 className="w-11 h-11 rounded-xl text-base font-black border border-white/10 bg-zinc-900/60 text-white hover:bg-white hover:text-zinc-950 transition-all active:scale-95 disabled:opacity-25 disabled:cursor-not-allowed touch-manipulation flex items-center justify-center"
+                 data-testid="pagination-next" aria-label="Próxima página"
                >
                  →
                </button>
              </div>
            )}
-           {editorialMobile && (hasMoreEditorial ? (
-             <div ref={loadMoreRef} data-testid="load-more" className="flex flex-col items-center gap-2.5 pt-8 pb-2 animate-in">
-               <button
-                 type="button"
-                 onClick={() => setVisibleCount(v => v + BLOCO)}
-                 data-testid="load-more-button"
-                 className="min-h-[52px] px-9 rounded-full border border-white/30 text-white text-[11px] font-black uppercase tracking-widest hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation"
-               >
-                 Ver mais peças
-               </button>
-               <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-500" data-testid="load-more-count">
-                 {Math.min(visibleCount, editorialTotal)} de {editorialTotal} peças
-               </span>
-             </div>
-           ) : editorialTotal > BLOCO && (
-             <p data-testid="grade-fim" className="text-center pt-8 pb-2 text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">
-               Você viu todas as {editorialTotal} peças
+           {!searchMode && totalPages > 1 && (
+             <p data-testid="pagination-count" className="text-center pt-3 pb-2 text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">
+               Página {currentPage} de {totalPages} · {filteredProducts.length} peças
              </p>
-           ))}
+           )}
            </>
         )}
       </main>
