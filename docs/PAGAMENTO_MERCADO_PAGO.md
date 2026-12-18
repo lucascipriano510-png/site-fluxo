@@ -1,10 +1,53 @@
 # Pagamento online — Mercado Pago Checkout Pro
 
-Fundação backend entregue em 2026-12-18. **Nada está no ar ainda**: falta a
-conta/aplicação no Mercado Pago, os secrets no Supabase e o deploy (passos
-abaixo). Sem `MP_ACCESS_TOKEN`, a função responde `503 payment_not_configured`
-e o site continua vendendo só pelo WhatsApp — ou seja, dá pra publicar o
-frontend antes e ligar o pagamento depois.
+Fundação backend + terreno pré-pagamento entregues em 2026-12-18.
+**Pagamento continua desligado**: falta a conta/aplicação no Mercado Pago,
+os secrets no Supabase, as migrations e o deploy das Edge Functions
+(passos abaixo, NA ORDEM). Sem `MP_ACCESS_TOKEN`, a função responde
+`503 payment_not_configured` e o site continua vendendo só pelo WhatsApp.
+O frontend já está publicado e degrada honesto enquanto o backend novo
+não sobe: gate de confirmação avisa que ainda não liberou e o WhatsApp
+fecha a compra sem parede.
+
+## Terreno pré-pagamento (conta + número confirmado)
+
+Pix/cartão só pra conta com **telefone verificado**; WhatsApp nunca tem
+parede. A verificação é reversa e grátis: o site gera código de uso
+único (10 min, só hash no banco) e um botão wa.me com
+`Confirmar meu número: FLUXO-XXXXXX` pronto; o cliente **envia** pra
+loja, o webhook do WhatsApp (`api/meta/whatsapp/webhook.js`, já vai no
+deploy da Vercel) intercepta antes do agente, casa código + remetente
+== telefone da conta (canônico DDD+número) e marca
+`site_accounts.phone_verified_at`. Sem template Meta, sem custo, sem
+configuração na Meta.
+
+- Gate no checkout (antes de criar pedido/queimar cupom): logado +
+  verificado + mesmo telefone = zero atrito; senão passo inline
+  (criar conta/entrar, correção de telefone divergente, confirmar
+  número) e retoma sozinho.
+- Trava server-side: `create_preference` exige `account_token` válido,
+  conta verificada e telefone do pedido == conta; carimba
+  `orders.account_id` antes da reserva. Sem isso 401/403/503 e nenhuma
+  cobrança nasce.
+- Recibo: volta do MP consulta `status` autenticado com polling curto;
+  sacola só limpa com `paid` confirmado. Meus Pedidos mostra badge de
+  pagamento e retomar enquanto a reserva vive.
+- Recuperação: código de recuperação continua; conta verificada também
+  recupera enviando o código do próprio WhatsApp e definindo senha nova.
+- Pedidos nunca somem: leitura por `account_id` OU telefone legado
+  (variantes com 55/sem-9).
+
+### Ordem de deploy do backend (não inverter)
+
+1. SQL Editor: `supabase/migrations/20261218_mercado_pago_foundation.sql`
+   e depois `supabase/migrations/20261218_pre_pagamento_verificacao.sql`
+   (as duas idempotentes).
+2. Deploy das Edge Functions `site-account` e `mercado-pago`
+   (`verify_jwt = false` nas duas — ver `supabase/config.toml`).
+3. Só então secrets do MP (passo a passo abaixo) e sandbox.
+
+Ligar `MP_ACCESS_TOKEN` com a função `mercado-pago` antiga no ar
+pagaria sem a trava de verificação — por isso a ordem importa.
 
 ## Como funciona
 
@@ -68,8 +111,11 @@ where payment_status in ('pending','in_process')
 | Arquivo | O quê |
 |---|---|
 | `supabase/migrations/20261218_mercado_pago_foundation.sql` | Colunas de pagamento em `orders`, tabela `payment_events` (RLS, só `service_role`), RPCs de reserva/aplicação/expiração (só `service_role`) |
-| `supabase/functions/mercado-pago/index.ts` | Health, `create_preference`, `status`, webhook |
-| `supabase/config.toml` | `[functions.mercado-pago] verify_jwt = false` |
+| `supabase/migrations/20261218_pre_pagamento_verificacao.sql` | `phone_verified_at`, `site_phone_verifications`, `orders.account_id`/`checkout_request_id`, trigger anti-forja (só aditiva/idempotente) |
+| `supabase/functions/mercado-pago/index.ts` | Health, `create_preference` (com trava de conta verificada), `status` autenticado, webhook |
+| `supabase/functions/site-account/index.ts` | Conta, `verify_start/status`, recuperação por WhatsApp, pedidos account_id OU legado |
+| `api/meta/whatsapp/webhook.js` + `server/phoneVerification.js` | Intercept do código de confirmação antes do agente |
+| `supabase/config.toml` | `[functions.mercado-pago]` e `[functions.site-account]` com `verify_jwt = false` |
 | `docs/PAGAMENTO_MERCADO_PAGO.md` | Este documento |
 
 Contrato para o frontend:
@@ -80,17 +126,21 @@ GET  /functions/v1/mercado-pago
 
 POST /functions/v1/mercado-pago
 { "action": "create_preference", "order_number": "12345",
-  "phone": "34999998888", "method": "pix" }   // ou "card"
+  "phone": "34999998888", "method": "pix",
+  "account_token": "<token da conta>" }   // ou "card"
 → { ok: true, init_point, preference_id, amount, method,
     order_number, reserved_until }
-→ erros: 503 payment_not_configured · 404 order_not_found ·
+→ erros: 503 payment_not_configured | verification_not_configured ·
+  401 account_required · 403 phone_not_verified | phone_mismatch ·
+  404 order_not_found ·
   409 already_paid | insufficient_stock | price_changed |
       value_below_catalog | product_unavailable | order_not_payable
 
 POST /functions/v1/mercado-pago
-{ "action": "status", "order_number": "12345", "phone": "34999998888" }
+{ "action": "status", "order_number": "12345", "phone": "34999998888",
+  "account_token": "<token da conta>" }
 → { ok: true, order_status, payment_status, payment_method,
-    amount, paid, paid_at, reserved_until }
+    amount, value, items, paid, paid_at, reserved_until }
 ```
 
 Na volta do Checkout Pro (`?pagamento=sucesso`), **não** confiar só no
