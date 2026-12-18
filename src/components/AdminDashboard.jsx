@@ -1,7 +1,8 @@
 // Painel/dashboard do admin (KPIs, grafico de vendas, top produtos).
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { ShoppingBag, Package, TrendingUp, MessageCircle, ChevronRight, ChevronLeft, CheckCircle2, AlertTriangle, Clock, Flame, Megaphone } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Clock, Flame, ListChecks, Hourglass, Ruler, Snowflake } from 'lucide-react';
+import { fetchWhatsAppCrmTasks } from '../lib/whatsappCrm';
 import KpiCard from './KpiCard';
 import { formatBRL } from '../lib/format';
 const DashboardChart = React.lazy(() => import('./DashboardChart'));
@@ -12,6 +13,14 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
   const [customDate, setCustomDate] = useState(null); // Date — dia específico escolhido
   const [showCal, setShowCal] = useState(false);
   const [calMonth, setCalMonth] = useState(() => new Date());
+  const [crmTasks, setCrmTasks] = useState(null); // null = ainda nao sei; [] = nenhuma
+  useEffect(() => {
+    let alive = true;
+    fetchWhatsAppCrmTasks({ status: 'pending', limit: 20 })
+      .then(d => { if (alive) setCrmTasks(d?.tasks || []); })
+      .catch(() => { if (alive) setCrmTasks([]); });
+    return () => { alive = false; };
+  }, []);
 
   // ── HELPERS ───────────────────────────────────────────────────────────
   const CARD  = { background: '#10131A', border: '1px solid rgba(255,255,255,0.06)' };
@@ -95,14 +104,76 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
   const convRate       = periodLeads.length > 0 ? Math.round(periodConcluded.length / periodLeads.length * 100) : 0;
   const prevConvRate   = prevLeads.length > 0 ? Math.round(prevConcluded.length / prevLeads.length * 100) : 0;
 
-  // Globals (sem filtro de período — operacionais sempre)
-  const outOfStockProducts = (products || []).filter(p => !p.is_kit && p.stock === 0);
-  const pendingLeads       = (leads || []).filter(l => l.status === 'NOVO').length;
-  // Manter lógica global para compatibilidade com o resto do app
-  const concludedLeads     = (leads || []).filter(l => l.status === 'CONCLUÍDO');
-  const totalRevenue       = concludedLeads.reduce((a, b) => a + parseFloat(b.value || 0), 0);
-  const avgTicket          = concludedLeads.length > 0 ? totalRevenue / concludedLeads.length : 0;
-  const totalItemsSold     = concludedLeads.reduce((acc, l) => acc + (l.items || []).reduce((s, it) => s + (it.quantity || it.qty || 0), 0), 0);
+  // ── FILA DE DECISÃO (vendedor, não programador) ───────────────────────
+  // Princípio 17/12: peça única é o padrão da loja — "estoque baixo" não
+  // existe aqui. O que decide: pedido esperando, conversa parada, buraco
+  // de tamanho, capital parado sem procura, kit que trava por composição.
+  const activeProducts = (products || []).filter(p => p.is_active !== false);
+  const newLeads = (leads || []).filter(l => l.status === 'NOVO');
+  const newLeadsValue = newLeads.reduce((a, l) => a + parseFloat(l.value || 0), 0);
+  const oldestNew = newLeads.reduce((old, l) => {
+    const t = l._raw?.created_at ? new Date(l._raw.created_at).getTime() : null;
+    return t && (!old || t < old) ? t : old;
+  }, null);
+  const stalledLeads = (leads || []).filter(l =>
+    l.status === 'EM ATENDIMENTO' && l._raw?.created_at &&
+    (Date.now() - new Date(l._raw.created_at).getTime()) > 24 * 3600000);
+  const lateTasks = (crmTasks || []).filter(t => t.due_at && new Date(t.due_at) < new Date());
+
+  // Buraco de tamanho: grade de calça concentrada nos números grandes.
+  const pantsBySize = useMemo(() => {
+    const map = {};
+    activeProducts
+      .filter(p => !p.is_kit && /cal/i.test(p.category || ''))
+      .forEach(p => (p.sizes || []).forEach(sz => {
+        const name = String(sz.size ?? sz.name ?? '').trim();
+        if (/^\d{2}$/.test(name)) map[name] = (map[name] || 0) + Number(sz.stock || 0);
+      }));
+    return Object.entries(map).sort((a, b) => Number(a[0]) - Number(b[0]));
+  }, [products]);
+  const pantsTotal = pantsBySize.reduce((a, [, n]) => a + n, 0);
+  const pantsSmall = pantsBySize.filter(([sz]) => Number(sz) <= 40).reduce((a, [, n]) => a + n, 0);
+
+  // Capital parado: ativo, 3+ unidades do mesmo SKU, zero venda registrada.
+  // (Peça única parada é curadoria; pilha parada é dinheiro dormindo.)
+  const stuckCapital = useMemo(() => activeProducts
+    .filter(p => !p.is_kit && Number(p.stock || 0) >= 3 && Number(p.sales || 0) === 0)
+    .map(p => ({ ...p, tied: Number(p.stock) * Number(p.promotional_price ?? p.price ?? 0) }))
+    .sort((a, b) => b.tied - a.tied)
+    .slice(0, 3), [products]);
+
+  // Kit que trava: ticket alto sem venda — trava por composição, não desconto.
+  const stuckKits = useMemo(() => activeProducts
+    .filter(p => p.is_kit && Number(p.price || 0) >= 429.6 && Number(p.sales || 0) === 0)
+    .sort((a, b) => Number(b.price) - Number(a.price))
+    .slice(0, 3), [products]);
+
+  const decisionQueue = [
+    newLeads.length > 0 && {
+      icon: <Hourglass size={14}/>, color: '#FFB800',
+      title: `${newLeads.length} pedido(s) esperando atendimento`,
+      desc: `${formatBRL(newLeadsValue)} na mesa${oldestNew ? ` · o mais antigo há ${timeAgo(new Date(oldestNew).toISOString())}` : ''}`,
+      action: 'Atender', tab: 'leads',
+    },
+    stalledLeads.length > 0 && {
+      icon: <Clock size={14}/>, color: '#FF5A5A',
+      title: `${stalledLeads.length} atendimento(s) parado(s) há +24h`,
+      desc: 'Cliente no meio do caminho esfria e some',
+      action: 'Retomar', tab: 'leads',
+    },
+    lateTasks.length > 0 && {
+      icon: <ListChecks size={14}/>, color: '#FFB800',
+      title: `${lateTasks.length} ação(ões) do CRM vencida(s)`,
+      desc: lateTasks[0]?.title || 'Follow-up agendado passou da hora',
+      action: 'Abrir CRM', tab: 'crm',
+    },
+    pantsTotal >= 10 && pantsSmall <= Math.max(1, Math.round(pantsTotal * 0.1)) && {
+      icon: <Ruler size={14}/>, color: '#00C2FF',
+      title: `Buraco de tamanho: calça 36–40 só tem ${pantsSmall} de ${pantsTotal} unidades`,
+      desc: pantsBySize.map(([sz, n]) => `${sz}:${n}`).join(' · '),
+      action: 'Ver estoque', tab: 'inventory',
+    },
+  ].filter(Boolean);
 
   // ── GRÁFICO ADAPTATIVO ────────────────────────────────────────────────
   // Hoje → 24 barras por hora | 7d/30d/mês → barras por dia
@@ -183,70 +254,6 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
     return Object.values(map).sort((a, b) => b.qty - a.qty).slice(0, 5);
   }, [periodConcluded]);
 
-  // ── DISTRIBUIÇÃO POR STATUS ───────────────────────────────────────────
-  const statusDist = useMemo(() => {
-    const total = periodLeads.length || 1;
-    const counts = { 'NOVO': 0, 'EM ATENDIMENTO': 0, 'CONCLUÍDO': 0, 'CANCELADO': 0 };
-    periodLeads.forEach(l => { const s = l.status || 'NOVO'; counts[s] = (counts[s] || 0) + 1; });
-    const statusMeta = {
-      'NOVO':           { color: '#00C2FF', label: 'Novos' },
-      'EM ATENDIMENTO': { color: '#FFB800', label: 'Em Atend.' },
-      'CONCLUÍDO':      { color: '#00E08A', label: 'Concluídos' },
-      'CANCELADO':      { color: '#FF5A5A', label: 'Cancelados' },
-    };
-    return Object.entries(counts)
-      .filter(([, c]) => c > 0)
-      .map(([s, c]) => ({ status: s, count: c, pct: Math.round(c / total * 100), ...statusMeta[s] }));
-  }, [periodLeads]);
-
-  // ── HORÁRIO DE PICO ───────────────────────────────────────────────────
-  const peakHour = useMemo(() => {
-    const hours = Array(24).fill(0);
-    concludedLeads.forEach(l => {
-      const raw = l._raw?.created_at; if (!raw) return;
-      hours[new Date(raw).getHours()] += Number(l.value || 0);
-    });
-    const max = Math.max(...hours);
-    if (max === 0) return null;
-    const h = hours.indexOf(max);
-    return `${String(h).padStart(2,'0')}h–${String(h+1).padStart(2,'0')}h`;
-  }, [concludedLeads]);
-
-  // ── STATUS OPERACIONAL ────────────────────────────────────────────────
-  const opStatus = (() => {
-    if (outOfStockProducts.length > 0 && pendingLeads > 0)
-      return { label: `${pendingLeads} pendente(s) · ${outOfStockProducts.length} sem estoque`, color: '#FFB800' };
-    if (outOfStockProducts.length > 0)
-      return { label: `${outOfStockProducts.length} produto(s) sem estoque`, color: '#FF5A5A' };
-    if (pendingLeads > 0)
-      return { label: `${pendingLeads} pedido(s) aguardando atendimento`, color: '#FFB800' };
-    const d = pct(periodRevenue, prevRevenue);
-    if (d !== null && d > 0) return { label: `Vendas ${d}% acima do período anterior`, color: '#00E08A' };
-    return { label: 'Operação funcionando normalmente', color: '#00E08A' };
-  })();
-
-  // ── INSIGHTS DINÂMICOS ────────────────────────────────────────────────
-  const insights = useMemo(() => {
-    const list = [];
-    if (outOfStockProducts.length > 0)
-      list.push({ icon: <AlertTriangle size={12}/>, color: '#FF5A5A', bg: 'rgba(255,90,90,0.08)', border: 'rgba(255,90,90,0.15)',
-        label: 'Estoque crítico', desc: outOfStockProducts.slice(0,2).map(p => p.name).join(', ') + (outOfStockProducts.length > 2 ? ` +${outOfStockProducts.length-2}` : ''), action: 'Ver Estoque', tab: 'inventory' });
-    if (pendingLeads > 0)
-      list.push({ icon: <Clock size={12}/>, color: '#FFB800', bg: 'rgba(255,184,0,0.08)', border: 'rgba(255,184,0,0.15)',
-        label: `${pendingLeads} pedido(s) novo(s)`, desc: 'Aguardando atendimento', action: 'Atender', tab: 'leads' });
-    const revDelta = pct(periodRevenue, prevRevenue);
-    if (revDelta !== null && revDelta > 10)
-      list.push({ icon: <TrendingUp size={12}/>, color: '#00E08A', bg: 'rgba(0,224,138,0.08)', border: 'rgba(0,224,138,0.15)',
-        label: `+${revDelta}% vs período anterior`, desc: 'Receita acima da média', action: null, tab: null });
-    if (peakHour)
-      list.push({ icon: <Flame size={12}/>, color: '#FFB800', bg: 'rgba(255,184,0,0.08)', border: 'rgba(255,184,0,0.15)',
-        label: `Pico de vendas: ${peakHour}`, desc: 'Melhor horário histórico', action: null, tab: null });
-    if (list.length === 0)
-      list.push({ icon: <CheckCircle2 size={12}/>, color: '#00C2FF', bg: 'rgba(0,194,255,0.08)', border: 'rgba(0,194,255,0.15)',
-        label: 'Sem alertas ativos', desc: 'Tudo sob controle', action: null, tab: null });
-    return list;
-  }, [outOfStockProducts, pendingLeads, periodRevenue, prevRevenue, peakHour]);
-
   // ── MOTION VARIANTS ───────────────────────────────────────────────────
   const fadeUp = shouldReduceMotion ? {} : { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { duration: 0.2, ease: 'easeOut' } } };
   const stagger = { hidden: {}, show: { transition: { staggerChildren: 0.055 } } };
@@ -254,7 +261,7 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
   // ── SKELETON ──────────────────────────────────────────────────────────
   const sk = 'bg-[length:200%_100%] bg-gradient-to-r from-[#10131A] via-[#1c2030] to-[#10131A] animate-[skeleton-shine_1.5s_ease-in-out_infinite]';
   if (loading) return (
-    <div className="p-4 space-y-3 pb-32">
+    <div className="p-4 lg:p-6 space-y-3 pb-32 lg:pb-8 max-w-[1200px] mx-auto w-full">
       <div className={`h-10 rounded-2xl ${sk}`} />
       <div className={`h-10 rounded-2xl ${sk}`} />
       <div className="grid grid-cols-2 gap-2">
@@ -275,18 +282,35 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
   const chartTitle  = isHourlyPeriod ? `Vendas · ${periodLabel} (por hora)` : `Vendas · ${periodLabel}`;
 
   return (
-    <motion.div variants={stagger} initial="hidden" animate="show" className="p-4 space-y-3 pb-32">
+    <motion.div variants={stagger} initial="hidden" animate="show" className="p-4 lg:p-6 space-y-3 pb-32 lg:pb-8 max-w-[1200px] mx-auto w-full">
 
-      {/* ── 1. STATUS GERAL ── */}
+      {/* ── 1. PRECISA DE VOCÊ AGORA ── */}
       <motion.div variants={fadeUp}>
-        <div className="flex items-center gap-2.5 px-4 py-3 rounded-2xl" style={CARD}>
-          <span className="relative flex h-2 w-2 shrink-0">
-            <span className="animate-ping absolute inset-0 rounded-full opacity-60" style={{ background: opStatus.color }} />
-            <span className="relative rounded-full h-2 w-2" style={{ background: opStatus.color }} />
-          </span>
-          <p className="text-[11px] font-medium flex-1" style={{ color: opStatus.color }}>{opStatus.label}</p>
-          <span className="text-[9px] font-medium" style={{ color: '#71717A' }}>{new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
-        </div>
+        <p className="text-[10px] font-medium uppercase px-0.5 mb-2" style={LABEL}>Precisa de você agora</p>
+        {decisionQueue.length === 0 ? (
+          <div className="rounded-2xl px-4 py-3 text-[11px] font-medium" style={{ ...CARD, color: '#00E08A' }}>
+            Nada esperando decisão. Fila limpa.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {decisionQueue.map((q, i) => (
+              <div key={i} className="flex items-center gap-3 rounded-2xl px-4 py-3" style={{ background: `${q.color}0d`, border: `1px solid ${q.color}26` }}>
+                <span style={{ color: q.color }}>{q.icon}</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[12px] font-semibold text-white">{q.title}</p>
+                  <p className="text-[10px] truncate" style={{ color: '#A1A1AA' }}>{q.desc}</p>
+                </div>
+                {setAdminTab && (
+                  <motion.button whileTap={{ scale: 0.94 }} onClick={() => setAdminTab(q.tab)}
+                    className="text-[10px] font-semibold px-3 py-2 rounded-xl shrink-0 min-h-[44px]"
+                    style={{ color: q.color, background: `${q.color}18`, border: `1px solid ${q.color}30` }}>
+                    {q.action}
+                  </motion.button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </motion.div>
 
       {/* ── 2. FILTRO DE PERÍODO ── */}
@@ -320,7 +344,7 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
       </motion.div>
 
       {/* ── 3. KPIs ── */}
-      <motion.div variants={fadeUp} className="grid grid-cols-2 gap-2">
+      <motion.div variants={fadeUp} className="grid grid-cols-2 lg:grid-cols-4 gap-2">
 
         {/* Faturamento — full width (sparkline omitido: gráfico adaptativo logo abaixo) */}
         <KpiCard
@@ -371,14 +395,6 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
           series={spark.conv}
         />
 
-        {/* Sem Estoque — global, snapshot (sem série temporal) */}
-        <KpiCard
-          label="Sem Estoque"
-          value={outOfStockProducts.length}
-          valueColor={outOfStockProducts.length > 0 ? '#FF5A5A' : '#FFFFFF'}
-          borderColor={outOfStockProducts.length > 0 ? 'rgba(255,90,90,0.25)' : undefined}
-        />
-
       </motion.div>
 
       {/* ── 4. GRÁFICO ADAPTATIVO ── */}
@@ -391,32 +407,6 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
           <DashboardChart data={chartData} interval={chartInterval} highlightKey={chartHighlightKey} />
         </React.Suspense>
       </motion.div>
-
-      {/* ── 5. DISTRIBUIÇÃO POR STATUS ── */}
-      {periodLeads.length > 0 && (
-        <motion.div variants={fadeUp} className="rounded-2xl p-4" style={CARD}>
-          <p className="text-[10px] font-medium uppercase mb-3" style={LABEL}>Funil de Pedidos · {periodLabel}</p>
-          <div className="space-y-2.5">
-            {statusDist.map(({ status, count, pct: p, color, label }) => (
-              <div key={status}>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10px] font-medium" style={{ color }}>{label}</span>
-                  <span className="text-[10px] font-semibold" style={{ color: '#A1A1AA' }}>{count} · {p}%</span>
-                </div>
-                <div className="h-1 rounded-full" style={{ background: 'rgba(255,255,255,0.05)' }}>
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${p}%` }}
-                    transition={{ duration: 0.6, ease: 'easeOut', delay: 0.1 }}
-                    className="h-1 rounded-full"
-                    style={{ background: color }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </motion.div>
-      )}
 
       {/* ── 6. TOP PRODUTOS ── */}
       {topProducts.length > 0 && (
@@ -438,53 +428,53 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
                     />
                   </div>
                 </div>
-                <span className="text-[10px] font-semibold shrink-0" style={{ color: '#A1A1AA' }}>{p.qty} pçs</span>
+                <span className="text-[10px] font-semibold shrink-0" style={{ color: '#A1A1AA' }}>{p.qty} pçs · {formatBRL(p.revenue)}</span>
               </div>
             ))}
           </div>
         </motion.div>
       )}
 
-      {/* ── 7. INSIGHTS ── */}
-      <motion.div variants={fadeUp} className="space-y-2">
-        <p className="text-[10px] font-medium uppercase px-0.5" style={LABEL}>Insights</p>
-        {insights.map((ins, i) => (
-          <div key={i} className="flex items-center gap-3 rounded-2xl px-4 py-3" style={{ background: ins.bg, border: `1px solid ${ins.border}` }}>
-            <span style={{ color: ins.color }}>{ins.icon}</span>
-            <div className="flex-1 min-w-0">
-              <p className="text-[11px] font-semibold" style={{ color: ins.color }}>{ins.label}</p>
-              <p className="text-[10px]" style={{ color: '#71717A' }}>{ins.desc}</p>
+      {/* ── 7. O QUE TRAVA ── */}
+      {(stuckCapital.length > 0 || stuckKits.length > 0) && (
+        <motion.div variants={fadeUp} className="grid lg:grid-cols-2 gap-2">
+          {stuckCapital.length > 0 && (
+            <div className="rounded-2xl p-4" style={CARD}>
+              <p className="text-[10px] font-medium uppercase mb-3 flex items-center gap-1.5" style={LABEL}>
+                <Snowflake size={12} style={{ color: '#00C2FF' }} /> Capital parado sem procura
+              </p>
+              <div className="space-y-2.5">
+                {stuckCapital.map(p => (
+                  <div key={p.id} className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-white truncate">{p.name}</p>
+                      <p className="text-[10px]" style={{ color: '#71717A' }}>{p.stock} un. · nenhuma venda registrada</p>
+                    </div>
+                    <span className="text-[11px] font-semibold shrink-0" style={{ color: '#00C2FF', ...NUM }}>{formatBRL(p.tied)}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] mt-3" style={{ color: '#71717A' }}>Pilha parada é dinheiro dormindo. Peça única parada é curadoria — não entra aqui.</p>
             </div>
-            {ins.action && setAdminTab && (
-              <motion.button whileTap={{ scale: 0.94 }} onClick={() => setAdminTab(ins.tab)}
-                className="text-[10px] font-semibold px-3 py-1.5 rounded-xl shrink-0"
-                style={{ color: ins.color, background: `${ins.color}18`, border: `1px solid ${ins.color}30` }}>
-                {ins.action}
-              </motion.button>
-            )}
-          </div>
-        ))}
-      </motion.div>
-
-      {/* ── 8. AÇÕES RÁPIDAS ── */}
-      <motion.div variants={fadeUp}>
-        <p className="text-[10px] font-medium uppercase px-0.5 mb-2" style={LABEL}>Ações Rápidas</p>
-        <div className="grid grid-cols-2 gap-2">
-          {[
-            { label: 'Novo Produto', icon: <Package size={14}/>, tab: 'inventory' },
-            { label: 'Pedidos',      icon: <ShoppingBag size={14}/>, tab: 'leads', badge: pendingLeads > 0 ? pendingLeads : null },
-            { label: 'Promoções',   icon: <Megaphone size={14}/>, tab: 'banners' },
-            { label: 'Atendimento', icon: <MessageCircle size={14}/>, tab: 'crm' },
-          ].map(a => (
-            <motion.button key={a.tab} whileTap={{ scale: 0.96 }} onClick={() => setAdminTab?.(a.tab)}
-              className="flex items-center gap-2.5 px-4 py-3 rounded-2xl text-left relative touch-manipulation" style={CARD}>
-              <span style={{ color: '#00E08A' }}>{a.icon}</span>
-              <span className="text-[11px] font-medium" style={{ color: '#A1A1AA' }}>{a.label}</span>
-              {a.badge && <span className="ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: '#FF5A5A', color: '#fff' }}>{a.badge}</span>}
-            </motion.button>
-          ))}
-        </div>
-      </motion.div>
+          )}
+          {stuckKits.length > 0 && (
+            <div className="rounded-2xl p-4" style={CARD}>
+              <p className="text-[10px] font-medium uppercase mb-3 flex items-center gap-1.5" style={LABEL}>
+                <Flame size={12} style={{ color: '#FFB800' }} /> Kit que trava por composição
+              </p>
+              <div className="space-y-2.5">
+                {stuckKits.map(p => (
+                  <div key={p.id} className="flex items-center justify-between gap-3">
+                    <p className="text-[11px] font-semibold text-white truncate">{p.name}</p>
+                    <span className="text-[11px] font-semibold shrink-0" style={{ color: '#FFB800', ...NUM }}>{formatBRL(p.price)}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] mt-3" style={{ color: '#71717A' }}>Ticket alto sem venda trava na composição. Desmontar acessório vende; desconto em tabela, não.</p>
+            </div>
+          )}
+        </motion.div>
+      )}
 
       {/* ── 9. PEDIDOS RECENTES ── */}
       <motion.div variants={fadeUp}>
@@ -504,8 +494,8 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
                 : st === 'CANCELADO'        ? { color: '#FF5A5A', bg: 'rgba(255,90,90,0.12)' }
                 :                            { color: '#FFB800', bg: 'rgba(255,184,0,0.12)' };
               return (
-                <motion.div key={i} whileTap={{ backgroundColor: 'rgba(255,255,255,0.015)' }}
-                  className="flex items-center gap-3 px-4 py-3 cursor-pointer"
+                <motion.button key={i} type="button" onClick={() => setAdminTab?.('leads')} whileTap={{ backgroundColor: 'rgba(255,255,255,0.015)' }}
+                  className="flex w-full items-center gap-3 px-4 py-3 cursor-pointer text-left min-h-[44px]"
                   style={{ borderBottom: i < arr.length - 1 ? '1px solid rgba(255,255,255,0.04)' : 'none' }}>
                   <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-[12px] font-bold" style={{ background: 'rgba(0,224,138,0.08)', color: '#00E08A' }}>{initial}</div>
                   <div className="flex-1 min-w-0">
@@ -516,7 +506,7 @@ const AdminDashboard = ({ leads, products, loading, setAdminTab }) => {
                     <span className="text-[12px] font-semibold text-white" style={NUM}>{formatBRL(l.value || 0)}</span>
                     <span className="text-[9px] font-semibold uppercase rounded-lg px-2 py-0.5" style={{ color: stStyle.color, background: stStyle.bg }}>{st}</span>
                   </div>
-                </motion.div>
+                </motion.button>
               );
             })
           )}
