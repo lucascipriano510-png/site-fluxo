@@ -1,13 +1,20 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { CheckCircle2, Lock, ShieldCheck, X, Zap } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CreditCard, Lock, MessageCircle, ShieldCheck, X, Zap } from 'lucide-react';
 import { cartSnapshot, emitSignal, setKnownLead } from '../lib/leadSignals';
+import { formatBRL } from '../lib/format';
+import PixIcon from './PixIcon';
 
-// Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
+// Checkout: dados do cliente + 3 caminhos claros de fechamento.
+// Pix (5% OFF) e cartão (até 2x sem juros) são pagamento online pra RETIRADA
+// na loja; entrega/frete só combinando pelo WhatsApp. Sem frete grátis e sem
+// promessa de parcelamento acima de 2x no online.
 const LeadModalOverlay = ({
   cart,
   checkoutOrderNumber,
+  checkoutPaymentNotice,
   checkoutSuccess,
   currentLead,
+  finalizeMode,
   handleFinalize,
   isLoading,
   onCloseSuccess,
@@ -16,14 +23,57 @@ const LeadModalOverlay = ({
   setShowLeadModal,
   showLeadModal,
   showToast,
+  totalCheio,
+  totalPix,
   viewportOverlayStyle,
   whatsappLink,
-}) => (
-<AnimatePresence>
+}) => {
+  const pixTemDesconto = Number(totalCheio) - Number(totalPix) > 0.01;
+  const opcoes = [
+    {
+      mode: 'pix',
+      testId: 'checkout-pix',
+      titulo: 'Pagar no Pix',
+      badge: pixTemDesconto ? '5% OFF' : null,
+      sub: 'Retirada na loja',
+      preco: totalPix,
+      precoSub: 'à vista',
+      carregando: 'Gerando pagamento...',
+      className: 'border-[#32bcad]/50 bg-[#32bcad]/10 active:bg-[#32bcad]/20',
+      icon: <span className="w-10 h-10 shrink-0 rounded-xl bg-[#32bcad] text-zinc-950 flex items-center justify-center"><PixIcon size={20} /></span>,
+    },
+    {
+      mode: 'card',
+      testId: 'checkout-card',
+      titulo: 'Cartão em até 2x sem juros',
+      badge: null,
+      sub: `Retirada na loja · 2x de ${formatBRL((Number(totalCheio) || 0) / 2)}`,
+      preco: totalCheio,
+      precoSub: 'no cartão',
+      carregando: 'Gerando pagamento...',
+      className: 'border-white/10 bg-zinc-900 active:bg-zinc-800',
+      icon: <span className="w-10 h-10 shrink-0 rounded-xl bg-white text-zinc-950 flex items-center justify-center"><CreditCard size={20} /></span>,
+    },
+    {
+      mode: 'whatsapp',
+      testId: 'checkout-whatsapp',
+      titulo: 'Finalizar pelo WhatsApp',
+      badge: null,
+      sub: 'Frete e entrega combinados na conversa',
+      preco: totalCheio,
+      precoSub: 'a combinar',
+      carregando: 'Processando...',
+      className: 'border-whatsapp/40 bg-whatsapp/10 active:bg-whatsapp/20',
+      icon: <span className="w-10 h-10 shrink-0 rounded-xl bg-whatsapp text-zinc-950 flex items-center justify-center"><MessageCircle size={20} /></span>,
+    },
+  ];
+
+  return (
+    <AnimatePresence>
       {showLeadModal && (
         <motion.div
           key="lead-modal"
-          className="fixed inset-x-0 z-[200] bg-black/95 backdrop-blur-xl flex items-center justify-center p-6 overflow-hidden"
+          className="fixed inset-x-0 z-[200] bg-black/95 backdrop-blur-xl flex items-center justify-center p-4 overflow-hidden"
           style={viewportOverlayStyle}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -35,52 +85,87 @@ const LeadModalOverlay = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 24, scale: 0.97 }}
             transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-            className="bg-zinc-950 w-full max-w-sm rounded-[32px] p-8 space-y-6 shadow-2xl border border-white/10 relative overflow-hidden">
-            <button onClick={() => { setShowLeadModal(false); if (checkoutSuccess && onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }} className="absolute top-5 right-5 text-zinc-500 bg-zinc-900 p-2 rounded-full touch-manipulation"><X size={16}/></button>
+            data-testid="lead-modal"
+            className="bg-zinc-950 w-full max-w-sm max-h-full overflow-y-auto rounded-[28px] p-6 space-y-5 shadow-2xl border border-white/10 relative">
+            <button onClick={() => { setShowLeadModal(false); if (checkoutSuccess && onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }} className="absolute top-4 right-4 text-zinc-500 bg-zinc-900 p-2 rounded-full touch-manipulation z-10"><X size={16} /></button>
             {checkoutSuccess ? (
-              <div className="text-center relative z-10 space-y-2 mt-4 animate-in">
-                 <div className="w-20 h-20 bg-flux/10 text-flux rounded-full flex items-center justify-center mx-auto mb-4 border border-flux/20"><CheckCircle2 size={40}/></div>
-                 <h3 className="text-2xl font-black uppercase text-white tracking-tighter">Pedido Pronto!</h3>
-                 <div className="inline-block bg-gunmetal border border-white/10 rounded-xl px-4 py-2 mt-2 mb-4"><span className="text-[9px] text-zinc-500 uppercase font-black block">Código do Pedido</span><span className="text-flux font-black text-xl tracking-widest">#{checkoutOrderNumber}</span></div>
-                 <p className="text-zinc-400 text-[10px] font-bold uppercase tracking-widest px-2 mb-6 text-center">Agora, envie no WhatsApp para validarmos seu envio e combinarmos o frete. Sua sacola fica guardada até você fechar esta tela.</p>
-                 <button
-                   type="button"
-                   onClick={() => {
-                     if (!whatsappLink) { showToast('Cadastre um número de WhatsApp válido no Master Control.', 'error'); return; }
-                     window.open(whatsappLink, '_blank');
-                   }}
-                   className="w-full py-5 mt-4 bg-whatsapp text-zinc-950 rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 flex justify-center items-center gap-2 touch-manipulation"
-                 >Enviar WhatsApp <Zap size={14}/></button>
-                 <button
-                   type="button"
-                   onClick={() => { setShowLeadModal(false); if (onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }}
-                   className="w-full py-3 mt-2 text-zinc-500 hover:text-white font-black text-[10px] uppercase tracking-widest transition-colors"
-                 >Fechar</button>
-               </div>
-             ) : (
-               <div className="animate-in">
-                 <div className="text-center relative z-10 space-y-2 mt-4">
-                   <div className="w-16 h-16 bg-white text-zinc-950 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-xl"><ShieldCheck size={30}/></div>
-                   <h3 className="text-2xl font-black uppercase text-white tracking-tighter">Dados de Entrega</h3>
-                   <p className="text-zinc-400 text-[10px] font-bold uppercase">Preencha os dados para concluir seu pedido.</p>
-                 </div>
-                 <div className="space-y-4 relative z-10 text-left pt-6">
-                   <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Nome Completo</label><input placeholder="Ex: João da Silva" className="w-full p-4 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 shadow-inner client-input" value={currentLead.name} onChange={e => setCurrentLead({...currentLead, name: e.target.value})} /></div>
-                   <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">WhatsApp (Com DDD)</label><input placeholder="Ex: 34999999999" type="tel" className="w-full p-4 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 shadow-inner client-input" value={currentLead.phone} onChange={e => {
-                     const ph = e.target.value.replace(/\D/g, '');
-                     setCurrentLead({ ...currentLead, phone: ph });
-                     // Capturou contato: identifica o lead e liga todo o histórico anônimo ao telefone
-                     if (ph.length >= 10) { setKnownLead(ph, currentLead.name); emitSignal('telefone_informado', { phone: ph, name: currentLead.name, cart: cartSnapshot(cart) }); }
-                   }} /></div>
-                 <button onClick={handleFinalize} disabled={isLoading} className="w-full py-5 bg-whatsapp text-zinc-950 rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 mt-2 flex justify-center items-center gap-2 touch-manipulation">{isLoading ? 'Processando...' : 'Finalizar Pedido via WhatsApp'} <Zap size={14}/></button>
+              <div className="text-center relative z-10 space-y-2 mt-2 animate-in">
+                <div className="w-20 h-20 bg-flux/10 text-flux rounded-full flex items-center justify-center mx-auto mb-4 border border-flux/20"><CheckCircle2 size={40} /></div>
+                <h3 className="text-2xl font-black uppercase text-white tracking-tighter">Pedido Pronto!</h3>
+                <div className="inline-block bg-gunmetal border border-white/10 rounded-xl px-4 py-2 mt-2 mb-4"><span className="text-[9px] text-zinc-500 uppercase font-black block">Código do Pedido</span><span className="text-flux font-black text-xl tracking-widest">#{checkoutOrderNumber}</span></div>
+                {checkoutPaymentNotice ? (
+                  <div className="flex items-start gap-2 text-left bg-amber-400/10 border border-amber-400/30 rounded-xl px-4 py-3 mb-4" data-testid="checkout-payment-notice">
+                    <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
+                    <p className="text-amber-200 text-[11px] font-bold leading-snug">{checkoutPaymentNotice}</p>
+                  </div>
+                ) : (
+                  <p className="text-zinc-400 text-[10px] font-bold uppercase tracking-widest px-2 mb-6 text-center">Agora, envie no WhatsApp para validarmos seu envio e combinarmos o frete. Sua sacola fica guardada até você fechar esta tela.</p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!whatsappLink) { showToast('Cadastre um número de WhatsApp válido no Master Control.', 'error'); return; }
+                    window.open(whatsappLink, '_blank');
+                  }}
+                  className="w-full py-5 mt-4 bg-whatsapp text-zinc-950 rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 flex justify-center items-center gap-2 touch-manipulation"
+                >Enviar WhatsApp <Zap size={14} /></button>
+                <button
+                  type="button"
+                  onClick={() => { setShowLeadModal(false); if (onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }}
+                  className="w-full py-3 mt-2 text-zinc-500 hover:text-white font-black text-[10px] uppercase tracking-widest transition-colors"
+                >Fechar</button>
+              </div>
+            ) : (
+              <div className="animate-in">
+                <div className="text-center relative z-10 space-y-2 mt-2">
+                  <div className="w-14 h-14 bg-white text-zinc-950 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-xl"><ShieldCheck size={26} /></div>
+                  <h3 className="text-2xl font-black uppercase text-white tracking-tighter">Finalizar Pedido</h3>
+                  <p className="text-zinc-400 text-[10px] font-bold uppercase">Preenche seus dados e escolhe como fechar.</p>
                 </div>
-                <p className="text-[8px] font-bold uppercase tracking-widest text-zinc-600 flex items-center justify-center gap-1 opacity-70 mt-6"><Lock size={10}/> Ambiente 100% Seguro</p>
+                <div className="space-y-3 relative z-10 text-left pt-5">
+                  <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Nome Completo</label><input placeholder="Ex: João da Silva" disabled={isLoading} className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 shadow-inner client-input disabled:opacity-60" value={currentLead.name} onChange={e => setCurrentLead({ ...currentLead, name: e.target.value })} /></div>
+                  <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">WhatsApp (Com DDD)</label><input placeholder="Ex: 34999999999" type="tel" disabled={isLoading} className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 shadow-inner client-input disabled:opacity-60" value={currentLead.phone} onChange={e => {
+                    const ph = e.target.value.replace(/\D/g, '');
+                    setCurrentLead({ ...currentLead, phone: ph });
+                    // Capturou contato: identifica o lead e liga todo o histórico anônimo ao telefone
+                    if (ph.length >= 10) { setKnownLead(ph, currentLead.name); emitSignal('telefone_informado', { phone: ph, name: currentLead.name, cart: cartSnapshot(cart) }); }
+                  }} /></div>
+
+                  <p className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest pt-2">Como você quer fechar?</p>
+                  {opcoes.map((opcao) => (
+                    <button
+                      key={opcao.mode}
+                      type="button"
+                      data-testid={opcao.testId}
+                      onClick={() => handleFinalize(opcao.mode)}
+                      disabled={isLoading}
+                      className={`w-full flex items-center gap-3 text-left rounded-2xl border p-4 active:scale-[0.98] transition touch-manipulation disabled:opacity-60 ${opcao.className}`}
+                    >
+                      {opcao.icon}
+                      <span className="flex-1 min-w-0">
+                        <span className="flex items-center gap-2 flex-wrap">
+                          <span className="text-white font-black text-[13px] uppercase tracking-wide leading-tight">{isLoading && finalizeMode === opcao.mode ? opcao.carregando : opcao.titulo}</span>
+                          {opcao.badge && <span className="bg-[#32bcad] text-zinc-950 text-[9px] font-black uppercase tracking-widest rounded-full px-2 py-0.5">{opcao.badge}</span>}
+                        </span>
+                        <span className="block text-zinc-400 text-[10px] font-bold mt-0.5 leading-snug">{opcao.sub}</span>
+                      </span>
+                      <span className="text-right shrink-0">
+                        <span className="block text-white font-black text-[15px] tracking-tight">{formatBRL(opcao.preco)}</span>
+                        <span className="block text-zinc-500 text-[9px] font-bold uppercase tracking-widest">{opcao.precoSub}</span>
+                      </span>
+                    </button>
+                  ))}
+
+                  <p className="text-zinc-500 text-[10px] font-bold leading-snug px-1 pt-1">Pagamento online é pra retirada na loja. Quer entrega? Fecha pelo WhatsApp que a gente combina o frete.</p>
+                </div>
+                <p className="text-[8px] font-bold uppercase tracking-widest text-zinc-600 flex items-center justify-center gap-1 opacity-70 mt-5"><Lock size={10} /> Ambiente 100% Seguro</p>
               </div>
             )}
           </motion.div>
         </motion.div>
       )}
-      </AnimatePresence>
-);
+    </AnimatePresence>
+  );
+};
 
 export default LeadModalOverlay;

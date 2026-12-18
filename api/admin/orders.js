@@ -1,6 +1,6 @@
 import { getServerSupabaseConfig, requireMetaAdmin, sendJson } from '../../server/whatsappAdmin.js';
 
-const ADMIN_SELECT = 'id,order_number,name,phone,phone_digits,items,value,status,created_at,updated_at,store_id,meta_purchase_event_id,meta_purchase_sent_at,fbp,fbc,client_ua,src_url,utm,sales_channel';
+const ADMIN_SELECT = 'id,order_number,name,phone,phone_digits,items,value,status,created_at,updated_at,store_id,meta_purchase_event_id,meta_purchase_sent_at,fbp,fbc,client_ua,src_url,utm,sales_channel,payment_status,payment_method,paid_at,reserved_until';
 
 function headers(key, prefer) {
   return { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json', 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) };

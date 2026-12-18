@@ -789,6 +789,10 @@ function App() {
   const [checkoutSuccess, setCheckoutSuccess] = useState(false);
   const [whatsappLink, setWhatsappLink] = useState('');
   const [checkoutOrderNumber, setCheckoutOrderNumber] = useState('');
+  // Fundação Mercado Pago: qual caminho está processando ('whatsapp'|'pix'|'card')
+  // e o aviso honesto quando o pagamento online não libera (pedido já registrado).
+  const [finalizeMode, setFinalizeMode] = useState(null);
+  const [checkoutPaymentNotice, setCheckoutPaymentNotice] = useState(null);
   const featuredRailRef = useRef(null);
   const featuredPeekedRef = useRef(false);
   // Início do toque na galeria do produto aberto (swipe lateral troca a foto).
@@ -935,10 +939,35 @@ function App() {
     window.addEventListener('fluxo-sync-error', onSyncError);
     return () => window.removeEventListener('fluxo-sync-error', onSyncError);
   }, []);
-  const showToast = (message, type = 'success') => {
+  const showToast = (message, type = 'success', duration = 3000) => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), duration);
   };
+
+  // Retorno do Mercado Pago (?pagamento=sucesso|pendente|falha): toast claro,
+  // limpa o parâmetro da URL e só esvazia a sacola se o pagamento aprovou —
+  // pendente/falha mantêm os itens pra não perder a compra.
+  const pagamentoRetornoRef = useRef(false);
+  useEffect(() => {
+    if (pagamentoRetornoRef.current) return;
+    pagamentoRetornoRef.current = true;
+    try {
+      const url = new URL(window.location.href);
+      const retorno = String(url.searchParams.get('pagamento') || '').toLowerCase();
+      if (!['sucesso', 'pendente', 'falha'].includes(retorno)) return;
+      url.searchParams.delete('pagamento');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      if (retorno === 'sucesso') {
+        setCart([]);
+        showToast('Pagamento aprovado! A loja te chama no WhatsApp pra combinar a retirada.', 'success', 6000);
+      } else if (retorno === 'pendente') {
+        showToast('Pagamento pendente — assim que confirmar, a loja te chama no WhatsApp. Não precisa pagar de novo.', 'success', 6000);
+      } else {
+        showToast('Pagamento não concluído. Sua sacola continua aqui — tenta de novo ou finaliza pelo WhatsApp.', 'error', 6000);
+      }
+    } catch { /* URL inválida: nada a fazer */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSecretDoubleTap = async (e) => {
     e.preventDefault();
@@ -1424,9 +1453,17 @@ function App() {
     addEntriesToCart(product, [[sizeName, 1]], sourceEl);
   };
 
-  const handleFinalize = async () => {
+  // mode: 'whatsapp' (frete/entrega combinados na conversa) | 'pix' (5% OFF,
+  // retirada) | 'card' (até 2x sem juros online, retirada). O pedido é criado
+  // igual nos três; pix/card depois pedem a preferência ao Mercado Pago.
+  const handleFinalize = async (mode = 'whatsapp') => {
+    const finalizeVia = ['pix', 'card'].includes(mode) ? mode : 'whatsapp';
+    if (isLoading) return;
+    let redirectingToPayment = false;
     try {
       setIsLoading(true);
+      setFinalizeMode(finalizeVia);
+      setCheckoutPaymentNotice(null);
 
       // Validação básica
       const customerName = String(currentLead?.name ?? '').trim();
@@ -1503,9 +1540,16 @@ function App() {
         ] : []),
         // DOIS totais, iguais aos da sacola: a sacola mostra o total no Pix,
         // então a mensagem leva o normal E o Pix — sem surpresa de valor.
-        `💰 Total: R$ ${totalPedido.toFixed(2)} (em até 4x sem juros)`,
+        // Parcelamento acima de 2x só existe fechando pelo WhatsApp; quem
+        // tentou pagar online (e caiu pra cá) não recebe promessa maior.
+        finalizeVia === 'whatsapp'
+          ? `💰 Total: R$ ${totalPedido.toFixed(2)} (em até 4x sem juros)`
+          : `💰 Total: R$ ${totalPedido.toFixed(2)}`,
         ...(pixDiscount > 0
           ? [`⚡ No Pix (5% OFF): R$ ${totalComPix.toFixed(2)}`]
+          : []),
+        ...(finalizeVia !== 'whatsapp'
+          ? [`💳 Tentou pagar online (${finalizeVia === 'pix' ? 'Pix' : 'cartão'}), mas o pagamento online ainda não liberou — fechando por aqui.`]
           : []),
         ``,
         `⚡ Enviado via ${config.brandName}`,
@@ -1546,6 +1590,37 @@ function App() {
 
       setWhatsappLink(whatsappUrl);
       setCheckoutOrderNumber(orderNum);
+
+      // Pagamento online (Mercado Pago): pedido JÁ registrado acima; a Edge
+      // Function cria a preferência e devolve o init_point. Sucesso redireciona
+      // na mesma aba (sacola intacta se voltar). Erro/não configurado (503
+      // payment_not_configured): cai pra tela de sucesso do WhatsApp com aviso
+      // honesto — sem perder pedido nem sacola.
+      if (finalizeVia !== 'whatsapp') {
+        let initPoint = '';
+        try {
+          const { data, error: paymentError } = await supabase.functions.invoke('mercado-pago', {
+            body: { action: 'create_preference', order_number: orderNum, phone: customerPhone, method: finalizeVia },
+          });
+          if (paymentError) throw paymentError;
+          initPoint = String(data?.init_point || '');
+        } catch (paymentError) {
+          console.warn('[pagamento] create_preference falhou:', paymentError?.message || paymentError);
+        }
+        let initPointOk = false;
+        try { initPointOk = new URL(initPoint).protocol === 'https:'; } catch { initPointOk = false; }
+        if (initPointOk) {
+          redirectingToPayment = true;
+          showToast('Redirecionando pro pagamento seguro...', 'success', 6000);
+          window.location.assign(initPoint);
+          return;
+        }
+        setCheckoutPaymentNotice('O pagamento online ainda não foi liberado — mas seu pedido já está registrado e sua sacola continua guardada. Envia no WhatsApp que a gente fecha por lá.');
+        setCheckoutSuccess(true);
+        showToast('Pedido registrado! Pagamento online ainda não liberado.', 'error', 5000);
+        return;
+      }
+
       setCheckoutSuccess(true);   // Mostra tela de sucesso
       // A sacola NÃO limpa aqui: os itens ficam até o cliente fechar a tela
       // de sucesso (depois de abrir o WhatsApp). Se o popup for bloqueado,
@@ -1561,7 +1636,12 @@ function App() {
       console.error('[checkout] erro:', error);
       showToast('Erro ao enviar pedido: ' + (error?.message || 'tente novamente'), 'error');
     } finally {
-      setIsLoading(false);
+      // Redirecionando pro Mercado Pago: mantém o estado de processamento até
+      // a aba trocar, sem piscar os botões de volta.
+      if (!redirectingToPayment) {
+        setIsLoading(false);
+        setFinalizeMode(null);
+      }
     }
   };
 
@@ -1955,7 +2035,7 @@ function App() {
     !!stockAlertTarget && (() => setStockAlertTarget(null)),
     showSizeGuide      && (() => setShowSizeGuide(false)),
     !!infoPage         && (() => setInfoPage(null)),
-    showLeadModal     && (() => { setShowLeadModal(false); if (checkoutSuccess) setCart([]); setCheckoutSuccess(false); }),
+    showLeadModal     && (() => { setShowLeadModal(false); if (checkoutSuccess && !checkoutPaymentNotice) setCart([]); setCheckoutSuccess(false); setCheckoutPaymentNotice(null); }),
     isCartModalOpen   && (() => setIsCartModalOpen(false)),
     showCart          && (() => setShowCart(false)),
     showUserDrawer    && (() => setShowUserDrawer(false)),
@@ -2822,7 +2902,7 @@ function App() {
         }}
       />
 
-      <LeadModalOverlay {...{ cart, checkoutOrderNumber, checkoutSuccess, currentLead, handleFinalize, isLoading, onCloseSuccess: () => setCart([]), setCheckoutSuccess, setCurrentLead, setShowLeadModal, showLeadModal, showToast, viewportOverlayStyle, whatsappLink }} />
+      <LeadModalOverlay {...{ cart, checkoutOrderNumber, checkoutPaymentNotice, checkoutSuccess, currentLead, finalizeMode, handleFinalize, isLoading, onCloseSuccess: () => { if (!checkoutPaymentNotice) setCart([]); setCheckoutPaymentNotice(null); }, setCheckoutSuccess, setCurrentLead, setShowLeadModal, showLeadModal, showToast, totalCheio: Math.max(0, subtotal - cupomDiscount), totalPix: totalComPix, viewportOverlayStyle, whatsappLink }} />
 
       <MyOrdersOverlay {...{ accountToken, myOrdersResults, setAuthForm, setAuthMode, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setShowMyOrders, setShowUserDrawer, showMyOrders, userProfile, viewportOverlayStyle }} />
 
