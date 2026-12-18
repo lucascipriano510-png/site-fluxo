@@ -7,7 +7,7 @@ import { useVisualViewportFrame } from '../hooks/useVisualViewportFrame';
 // ==========================================
 // 3.5. KIT MODAL (Bundle Builder / Shop the Look)
 // ==========================================
-const KitModal = ({ kit, products, kitItemsByKit, cart, setCart, setCartBounce, setIsCartModalOpen, onClose, setZoomImage, showToast }) => {
+const KitModal = ({ kit, products, kitItemsByKit, cart, setCart, confirmarAdicaoSacola, onClose, setZoomImage, showToast }) => {
   const componentIds = kitItemsByKit[kit.id] || [];
   const components = componentIds
     .map(pid => (products || []).find(p => p.id === pid))
@@ -131,10 +131,15 @@ const KitModal = ({ kit, products, kitItemsByKit, cart, setCart, setCartBounce, 
       }
     });
     setCart(updatedCart);
-    setCartBounce(true);
-    setTimeout(() => setCartBounce(false), 400);
-    setIsCartModalOpen(true);
     onClose();
+    // Mesmo toast otimista da peca (passo 6): sem modal, com Desfazer exato.
+    confirmarAdicaoSacola({
+      prevCart: cart,
+      nextCart: updatedCart,
+      titulo: kit.name,
+      detalhe: `${includedItems.length} ${includedItems.length === 1 ? 'peça' : 'peças'} do kit · ${formatBRL(total)}`,
+      added: includedItems.map(c => ({ itemKey: `${c.id}-${picks[c.id].size || 'U'}`, quantity: 1 })),
+    });
   };
 
   if (components.length === 0) {

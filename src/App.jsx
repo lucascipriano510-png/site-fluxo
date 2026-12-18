@@ -685,7 +685,6 @@ function App() {
   }, [selectedProduct?.id]);
   const [zoomImage, setZoomImage] = useState(null);
   const [showCart, setShowCart] = useState(false);
-  const [isCartModalOpen, setIsCartModalOpen] = useState(false);
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [productImageFile, setProductImageFile] = useState(null);
@@ -786,6 +785,10 @@ function App() {
   const [viewCountsMap, setViewCountsMap] = useState({});
 
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+  // Espelho do carrinho p/ o Desfazer do toast decidir sem closure velha.
+  const cartRef = useRef(cart);
+  useEffect(() => { cartRef.current = cart; }, [cart]);
   const [checkoutSuccess, setCheckoutSuccess] = useState(false);
   const [whatsappLink, setWhatsappLink] = useState('');
   const [checkoutOrderNumber, setCheckoutOrderNumber] = useState('');
@@ -939,9 +942,20 @@ function App() {
     window.addEventListener('fluxo-sync-error', onSyncError);
     return () => window.removeEventListener('fluxo-sync-error', onSyncError);
   }, []);
-  const showToast = (message, type = 'success', duration = 3000) => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), duration);
+  // Toast unico da loja (o Sonner e dependencia mas nunca foi montado; montar
+  // um segundo sistema so pra sacola seria redundancia). Terceiro argumento:
+  // numero = duracao (como ja era); objeto = opcoes do toast da sacola
+  // (detalhe peca/tamanho, acoes Desfazer/Ver sacola, duracao maior).
+  // Timer unico: um toast novo nunca e cortado pelo anterior.
+  const dismissToast = () => {
+    clearTimeout(toastTimerRef.current);
+    setToast(null);
+  };
+  const showToast = (message, type = 'success', durationOrOpts = 3000) => {
+    const opts = typeof durationOrOpts === 'number' ? { duration: durationOrOpts } : (durationOrOpts || {});
+    clearTimeout(toastTimerRef.current);
+    setToast({ message, type, ...opts });
+    toastTimerRef.current = setTimeout(() => setToast(null), opts.duration || 3000);
   };
 
   // Retorno do Mercado Pago (?pagamento=sucesso|pendente|falha): toast claro,
@@ -1318,7 +1332,42 @@ function App() {
 
   // Nucleo unico de entrada na sacola: pagina da peca (handleCommitToCart) e
   // quick-shop do card (quickAddToCart) passam pelo MESMO caminho — preco de
-  // oferta, sinal, Pixel/CAPI e modal identicos, sem divergencia entre os dois.
+  // oferta, sinal, Pixel/CAPI e toast identicos, sem divergencia entre os dois.
+  // PASSO 6 (atrito 18/12): sacola otimista. Adicionar NAO abre mais modal
+  // bloqueando a navegacao — badge atualiza no mesmo toque e um toast curto
+  // embaixo confirma peca+tamanho com Desfazer e Ver sacola. Desfazer
+  // restaura o estado anterior EXATO (snapshot); se o cliente mexeu na
+  // sacola no meio (qtd/remover), desfaz so o delta desta adicao, sem
+  // atropelar o que ele fez depois. A trava de estoque le a sacola, entao
+  // desfazer devolve a vaga na hora.
+  const confirmarAdicaoSacola = ({ prevCart, nextCart, titulo, detalhe, added }) => {
+    setCartBounce(true);
+    setTimeout(() => setCartBounce(false), 400);
+    const desfazer = () => {
+      if (cartRef.current === nextCart) {
+        setCart(prevCart);
+      } else {
+        setCart((cartRef.current || [])
+          .map(item => {
+            const delta = (added || []).filter(a => a.itemKey === item.itemKey).reduce((acc, a) => acc + a.quantity, 0);
+            return delta ? { ...item, quantity: item.quantity - delta } : item;
+          })
+          .filter(item => item.quantity > 0));
+      }
+      dismissToast();
+      showToast('Removido da sacola');
+    };
+    showToast(titulo, 'success', {
+      detail: detalhe,
+      sacola: true,
+      duration: 5000,
+      actions: [
+        { label: 'Desfazer', testId: 'toast-sacola-desfazer', onClick: desfazer },
+        { label: 'Ver sacola', testId: 'toast-sacola-ver', primary: true, onClick: () => { dismissToast(); setShowCart(true); } },
+      ],
+    });
+  };
+
   const addEntriesToCart = (product, entries, sourceEl) => {
     hapticTick(18); // confirmação tátil: peça entrando na sacola
     rememberMySize(product, Object.fromEntries(entries)); // vitrine aprende o número (lib/mySize)
@@ -1402,10 +1451,15 @@ function App() {
     });
     
     setCart(updatedCart);
-    setCartBounce(true);
-    setTimeout(() => setCartBounce(false), 400);
-    setIsCartModalOpen(true);
-    showToast('Adicionado à sacola ✓');
+    const unitPriceToast = isOfferLive(product) ? offerPrice(product) : Number(product.price || 0);
+    const tamanhos = entries.map(([sizeName, qty]) => `Tam ${sizeName || 'U'}${Number(qty) > 1 ? ` ×${Number(qty)}` : ''}`).join(' · ');
+    confirmarAdicaoSacola({
+      prevCart: cart,
+      nextCart: updatedCart,
+      titulo: product.name,
+      detalhe: `${tamanhos} · ${formatBRL(unitPriceToast)}`,
+      added: entries.map(([sizeName, qty]) => ({ itemKey: `${product.id}-${sizeName || 'U'}`, quantity: Number(qty) || 1 })),
+    });
     // 🟣 AddToCart (Pixel + CAPI com mesmo event_id)
     try {
       // Valor do evento = preço EFETIVAMENTE cobrado no carrinho (oferta viva usa
@@ -1437,13 +1491,15 @@ function App() {
       return;
     }
     addEntriesToCart(selectedProduct, entries);
-    setSelectedProduct(null);
+    // Sem modal, a pagina da peca fica aberta: o toast confirma e o cliente
+    // segue navegando (ou toca Ver sacola). So os tamanhos marcados zeram —
+    // a trava de estoque passa a contar o que ja entrou na sacola.
     setSelectedSizes({});
   };
 
   // QUICK-SHOP DO CARD (passo 1 da fila de atrito, 18/12): tocar o tamanho na
   // faixa do card poe a peca na sacola sem abrir a pagina dela — mesmo nucleo,
-  // mesmo modal "Adicionado". Trava de estoque igual a da pagina: o que ja
+  // mesmo toast com Desfazer. Trava de estoque igual a da pagina: o que ja
   // esta na sacola conta contra o estoque daquele tamanho.
   const quickAddToCart = (product, sizeName, maxStock, sourceEl) => {
     if (!product || product.is_kit || !sizeName) return;
@@ -2036,7 +2092,6 @@ function App() {
     showSizeGuide      && (() => setShowSizeGuide(false)),
     !!infoPage         && (() => setInfoPage(null)),
     showLeadModal     && (() => { setShowLeadModal(false); if (checkoutSuccess && !checkoutPaymentNotice) setCart([]); setCheckoutSuccess(false); setCheckoutPaymentNotice(null); }),
-    isCartModalOpen   && (() => setIsCartModalOpen(false)),
     showCart          && (() => setShowCart(false)),
     showUserDrawer    && (() => setShowUserDrawer(false)),
     showQuickMenu     && (() => setShowQuickMenu(false)),
@@ -2529,7 +2584,45 @@ function App() {
       )}
 
       <NeveNatal />
-      {toast && <div className="fixed top-24 lg:top-20 left-1/2 -translate-x-1/2 z-[200] animate-slide-down"><div className="px-6 py-3 rounded-full font-black text-[10px] uppercase bg-white text-zinc-950 shadow-2xl">{toast.message}</div></div>}
+      {toast && !toast.sacola && <div className="fixed top-24 lg:top-20 left-1/2 -translate-x-1/2 z-[200] animate-slide-down"><div className="px-6 py-3 rounded-full font-black text-[10px] uppercase bg-white text-zinc-950 shadow-2xl">{toast.message}</div></div>}
+      {/* TOAST DA SACOLA (passo 6): confirma embaixo, sem bloquear a tela.
+          Enquanto ele vive, a barra flutuante e o WhatsApp flutuante somem
+          (redundancia zero: o Ver sacola esta aqui). Na pagina da peca
+          sobe acima da sticky-bar. */}
+      {toast?.sacola && !showCart && (
+        <div
+          data-testid="toast-sacola"
+          role="status"
+          aria-live="polite"
+          className="fixed left-4 right-4 z-[210] card-enter md:left-auto md:right-6 md:w-[400px]"
+          style={{ bottom: `calc(env(safe-area-inset-bottom, 0px) + ${productPageOpen && !isDesktopViewport ? 96 : 12}px)` }}
+        >
+          <div className="rounded-2xl border border-white/10 bg-zinc-950/95 backdrop-blur-xl px-4 py-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)]">
+            <div className="flex items-center gap-3">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-flux text-flux-ink">
+                <Check size={16} strokeWidth={3} />
+              </span>
+              <div className="min-w-0 flex-1 leading-tight">
+                <p className="truncate text-[12px] font-black uppercase tracking-wide text-white">{toast.message}</p>
+                {toast.detail && <p className="mt-0.5 truncate text-[11px] font-bold text-zinc-400">{toast.detail} · na sacola</p>}
+              </div>
+              <button onClick={dismissToast} aria-label="Fechar aviso" data-testid="toast-sacola-fechar" className="shrink-0 p-1.5 -mr-1 text-zinc-500 touch-manipulation"><X size={15} /></button>
+            </div>
+            <div className="mt-3 flex gap-2">
+              {(toast.actions || []).map(a => (
+                <button
+                  key={a.label}
+                  data-testid={a.testId}
+                  onClick={a.onClick}
+                  className={a.primary
+                    ? 'flex-[1.4] rounded-xl bg-flux px-3.5 py-2.5 text-[11px] font-black uppercase tracking-wide text-flux-ink active:scale-95 transition-transform touch-manipulation'
+                    : 'flex-1 rounded-xl border border-white/15 px-3 py-2.5 text-[11px] font-black uppercase tracking-wide text-zinc-300 active:scale-95 transition-transform touch-manipulation'}
+                >{a.label}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <HeaderBar {...{ resetCatalog, cart, cartBounce, categories, config, handleOpenUserDrawer, selectedCategory, setActiveCollectionFilter, setCurrentPage, setKitsOnly, setSearchQuery, setSelectedCategory, setSelectedProduct, setSelectedSize, setSelectedSizes, setSelectedSubcategory, setShowCart, setShowQuickMenu, liquidGlassPreview: !productPageOpen, userProfile }} />
 
@@ -2762,8 +2855,7 @@ function App() {
           kitItemsByKit={kitItemsByKit}
           cart={cart}
           setCart={setCart}
-          setCartBounce={setCartBounce}
-          setIsCartModalOpen={setIsCartModalOpen}
+          confirmarAdicaoSacola={confirmarAdicaoSacola}
           setZoomImage={setZoomImage}
           showToast={showToast}
           onClose={() => { setSelectedProduct(null); setSelectedSizes({}); }}
@@ -2784,7 +2876,7 @@ function App() {
       <InfoModal page={infoPage} config={config} onClose={() => setInfoPage(null)} />
 
       {/* BARRA FLUTUANTE DA SACOLA */}
-      {cart.length > 0 && !showCart && !isCartModalOpen && !productPageOpen && (
+      {cart.length > 0 && !showCart && !toast?.sacola && !productPageOpen && (
         <div
           className="fixed bottom-0 left-0 right-0 z-[90] pt-3 md:left-auto md:right-6 md:bottom-6 md:w-auto md:pt-0 pointer-events-none"
           style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 12px)', paddingLeft: '1rem', paddingRight: '1rem' }}
@@ -2813,7 +2905,7 @@ function App() {
       {/* BOTÃO FLUTUANTE DE WHATSAPP — discreto, some quando uma camada de
           compra está aberta e sobe acima da barra da sacola no mobile pra
           nunca cobrir o CTA dela. */}
-      {!productPageOpen && !showCart && !isCartModalOpen && !showLeadModal && (
+      {!productPageOpen && !showCart && !showLeadModal && !toast?.sacola && (
         <a
           href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g, '')}?text=${encodeURIComponent('Olá! Vim pelo site da Fluxo Outlet e quero ajuda pra escolher uma peça.')}`}
           target="_blank"
@@ -2828,36 +2920,6 @@ function App() {
             <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
           </svg>
         </a>
-      )}
-
-      {/* MODAL — Adicionado ao Carrinho */}
-      {isCartModalOpen && (
-        <div className="fixed inset-x-0 z-[200] flex items-end sm:items-center justify-center overflow-hidden" style={viewportOverlayStyle}>
-          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setIsCartModalOpen(false)} />
-          <div className="relative w-full sm:max-w-md bg-zinc-950 border border-zinc-800 rounded-t-3xl sm:rounded-2xl px-6 pt-8 pb-7 animate-slide-up">
-            <div className="flex justify-center mb-5">
-              <div className="w-14 h-14 rounded-full border-2 border-flux flex items-center justify-center">
-                <Check size={28} className="text-flux" strokeWidth={3} />
-              </div>
-            </div>
-            <h3 className="text-center text-white font-black text-lg uppercase tracking-wide">Adicionado ao Carrinho</h3>
-            <p className="text-center text-zinc-400 text-sm mt-2 mb-7">A sua peça foi separada com sucesso.</p>
-            <div className="space-y-3">
-              <button
-                onClick={() => { setIsCartModalOpen(false); setShowCart(true); }}
-                className="w-full py-4 rounded-xl bg-flux text-flux-ink font-black text-[12px] uppercase tracking-widest active:scale-95 transition-transform touch-manipulation"
-              >
-                Ir para o Carrinho
-              </button>
-              <button
-                onClick={() => setIsCartModalOpen(false)}
-                className="w-full py-4 rounded-xl bg-transparent border-2 border-zinc-800 text-white font-black text-[12px] uppercase tracking-widest active:scale-95 transition-transform touch-manipulation"
-              >
-                Continuar Comprando
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* LIGHTBOX — Zoom em tela cheia */}
