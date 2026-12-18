@@ -88,6 +88,23 @@ const CatalogMain = ({
   // DOCK DA BUSCA: ao focar, as seções entre a barra e a grade somem e a
   // barra ancora sob o header — os cards (FLIP) sobem fisicamente até ela.
   const [searchFocused, setSearchFocused] = React.useState(false);
+  // LINK FILTRADO (18/12, cobrança da Vitoria): abrir ?categoria=BERMUDA&
+  // tamanho=44 pousava direto na grade, PASSANDO por cima dos chips
+  // "Você está vendo: BERMUDAS · Tam 44" — filtro certo, marcação invisível,
+  // parecia link quebrado. Agora a entrada por URL pousa nos chips ativos
+  // (depois do scroll do App pra grade, que continua valendo pras trocas
+  // dentro da página), com as peças logo abaixo na mesma tela.
+  const _deepLinkFilterScrolled = React.useRef(false);
+  React.useEffect(() => {
+    if (_deepLinkFilterScrolled.current || !productsLoaded) return;
+    const sp = new URLSearchParams(window.location.search);
+    if (!['categoria', 'tamanho', 'marca', 'sub', 'busca', 'kits'].some(k => sp.has(k))) return;
+    _deepLinkFilterScrolled.current = true;
+    const t = setTimeout(() => {
+      document.getElementById('active-filters-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 700);
+    return () => clearTimeout(t);
+  }, [productsLoaded]);
   const searchBlurTimer = React.useRef(null);
   const handleSearchFocus = () => {
     if (searchBlurTimer.current) clearTimeout(searchBlurTimer.current);
@@ -1109,7 +1126,7 @@ const CatalogMain = ({
           if (sortMode !== 'relevancia') ativos.push({ k: 'ordem', label: { novidades: 'Ordenar: Novidades', menor_preco: 'Menor preço', maior_preco: 'Maior preço' }[sortMode] || sortMode, clear: () => setSortMode('relevancia') });
           if (ativos.length === 0) return null;
           return (
-            <div className="flex flex-wrap items-center gap-2" data-testid="active-filters" aria-label="Filtros ativos">
+            <div id="active-filters-anchor" className="flex flex-wrap items-center gap-2" data-testid="active-filters" aria-label="Filtros ativos" style={{ scrollMarginTop: '88px' }}>
               <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500">Você está vendo:</span>
               {ativos.map(a => (
                 <button key={a.k} type="button" onClick={a.clear} data-testid={`active-filter-${a.k}`}
