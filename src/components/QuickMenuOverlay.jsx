@@ -1,5 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronDown, ChevronRight, Flame, MessageCircle, Package, Search, Star, X, Zap } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Flame, MapPin, MessageCircle, Package, Search, Star, X, Zap } from 'lucide-react';
+import { brandOf } from '../lib/catalogUi';
+import { optimizeImage } from '../lib/images';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const QuickMenuOverlay = ({
@@ -10,13 +12,16 @@ const QuickMenuOverlay = ({
   handleOpenUserDrawer,
   kitsOnly,
   noveltyMode,
+  products,
   searchQuery,
+  selectedBrand,
   selectedCategory,
   selectedSize,
   setExpandedSizeCategory,
   setKitsOnly,
   setNoveltyMode,
   setSearchQuery,
+  setSelectedBrand,
   setSelectedCategory,
   setSelectedSize,
   setSelectedSubcategory,
@@ -24,7 +29,30 @@ const QuickMenuOverlay = ({
   setShowSizeFilter,
   showQuickMenu,
   showSizeFilter,
-}) => (
+}) => {
+  // Marcas com contagem REAL (peças ativas, com estoque, fora kits): o desejo
+  // mora na marca; tocar filtra a grade. Contagem global, não da categoria
+  // atual, pra não mentir quando o cliente troca de categoria.
+  const menuBrands = (() => {
+    const counts = new Map();
+    (products || []).forEach(p => {
+      if (!p || p.is_kit || p.is_active === false || (p.stock || 0) <= 0) return;
+      const b = brandOf(p);
+      if (b) counts.set(b, (counts.get(b) || 0) + 1);
+    });
+    return [...counts.entries()].map(([brand, count]) => ({ brand, count }))
+      .sort((a, b) => b.count - a.count || a.brand.localeCompare(b.brand)).slice(0, 8);
+  })();
+  // Foto + contagem por categoria: primeira peça COM estoque (foto real, leve).
+  const catInfo = {};
+  (products || []).forEach(p => {
+    if (!p || p.is_kit || p.is_active === false || (p.stock || 0) <= 0 || !p.category) return;
+    const cur = catInfo[p.category] || (catInfo[p.category] = { count: 0, image: null });
+    cur.count += 1;
+    if (!cur.image && p.image) cur.image = p.image;
+  });
+  const goCatalog = () => { setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); };
+  return (
 <AnimatePresence>
         {showQuickMenu && (
           <motion.div
@@ -78,6 +106,28 @@ const QuickMenuOverlay = ({
                     </button>
                   ))}
                 </div>
+
+                <div className="h-px bg-white/5" />
+
+                {/* Marcas — o desejo mora aqui; contagem real, toque filtra */}
+                {menuBrands.length > 0 && (
+                  <div>
+                    <p className="text-[9px] font-black uppercase tracking-widest text-zinc-500 mb-3">Marcas</p>
+                    <div className="flex flex-wrap gap-2">
+                      {menuBrands.map(({ brand, count }) => (
+                        <button
+                          key={brand}
+                          type="button"
+                          onClick={() => { setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand); setSelectedCategory('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setNoveltyMode(false); goCatalog(); }}
+                          className={`min-h-[44px] px-3.5 rounded-full border touch-manipulation active:scale-95 transition-transform flex items-center gap-1.5 ${selectedBrand === brand ? 'bg-white border-white' : 'bg-gunmetal border-white/10'}`}
+                        >
+                          <span className={`text-[11px] font-black uppercase tracking-wide ${selectedBrand === brand ? 'text-zinc-950' : 'text-white'}`}>{brand}</span>
+                          <span className={`text-[9px] font-bold ${selectedBrand === brand ? 'text-zinc-500' : 'text-zinc-500'}`}>{count}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="h-px bg-white/5" />
 
@@ -135,10 +185,18 @@ const QuickMenuOverlay = ({
                       <button
                         key={cat}
                         type="button"
-                        onClick={() => { setSelectedCategory(cat); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setNoveltyMode(false); setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); }}
-                        className={`w-full flex items-center justify-between bg-gunmetal/50 rounded-2xl px-4 py-3.5 touch-manipulation active:scale-[0.98] transition-transform border ${selectedCategory === cat ? 'border-flux/30' : 'border-transparent'}`}
+                        onClick={() => { setSelectedCategory(cat); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setNoveltyMode(false); goCatalog(); }}
+                        className={`w-full flex items-center gap-3 bg-gunmetal/50 rounded-2xl pl-2 pr-4 py-2 touch-manipulation active:scale-[0.98] transition-transform border ${selectedCategory === cat ? 'border-flux/30' : 'border-transparent'}`}
                       >
-                        <span className={`font-black text-[12px] uppercase ${selectedCategory === cat ? 'text-flux' : 'text-white'}`}>{cat}</span>
+                        {catInfo[cat]?.image ? (
+                          <img src={optimizeImage(catInfo[cat].image, 120, 75)} alt="" loading="lazy" decoding="async" onError={e => { if (e.currentTarget.src !== catInfo[cat].image) e.currentTarget.src = catInfo[cat].image; }} className="w-11 h-11 rounded-xl object-cover shrink-0 bg-zinc-900" />
+                        ) : (
+                          <span className="w-11 h-11 rounded-xl bg-zinc-900 shrink-0 flex items-center justify-center text-zinc-600 font-black">{cat.charAt(0)}</span>
+                        )}
+                        <span className="flex-1 text-left">
+                          <span className={`block font-black text-[12px] uppercase ${selectedCategory === cat ? 'text-flux' : 'text-white'}`}>{cat}</span>
+                          {catInfo[cat]?.count > 0 && <span className="block text-[9px] font-bold text-zinc-500">{catInfo[cat].count} {catInfo[cat].count === 1 ? 'peça' : 'peças'}</span>}
+                        </span>
                         {selectedCategory === cat ? <Check size={14} className="text-flux shrink-0" /> : <ChevronRight size={14} className="text-zinc-600 shrink-0" />}
                       </button>
                     ))}
@@ -178,6 +236,7 @@ const QuickMenuOverlay = ({
           </motion.div>
         )}
       </AnimatePresence>
-);
+  );
+};
 
 export default QuickMenuOverlay;
