@@ -1,7 +1,7 @@
 project_id = "tapgnlrjhrhewqlpahvg"
 
 # A Edge Function `webhook-meta` é pública (chamada do navegador e do servidor da Meta).
-# Ela usa o header `x-webhook-secret` (<segredo fora do repo>) como autenticação própria,
+# Ela usa o header `x-webhook-secret` (METODOFLUXO) como autenticação própria,
 # por isso desativamos a verificação automática de JWT do gateway do Supabase.
 # Sem isso, o gateway exige um JWT válido no header Authorization e rejeita
 # a `publishable key` (formato `sb_publishable_...`) com "Invalid JWT".
@@ -9,4 +9,13 @@ project_id = "tapgnlrjhrhewqlpahvg"
 verify_jwt = false
 
 [functions.meta-messaging-signals]
+verify_jwt = false
+
+# A Edge Function `mercado-pago` é pública: o navegador chama
+# create_preference/status e o Mercado Pago chama o webhook (?webhook=1),
+# nenhum dos dois com JWT do Supabase. A segurança é própria: pedido é
+# localizado por order_number+telefone e revalidado contra products; o
+# webhook valida x-signature (MP_WEBHOOK_SECRET) e reconsulta o pagamento
+# na API do MP antes de aplicar qualquer baixa.
+[functions.mercado-pago]
 verify_jwt = false

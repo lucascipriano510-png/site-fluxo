@@ -1,0 +1,680 @@
+// =====================================================================
+// FLUXO OUTLET — Edge Function: mercado-pago
+// Pagamento online via Mercado Pago Checkout Pro (página hospedada).
+//
+// Rotas (uma função só, verify_jwt = false no config.toml):
+//   GET  /functions/v1/mercado-pago
+//        -> health: { ok, configured } (nunca expõe segredo)
+//   POST /functions/v1/mercado-pago  { action: "create_preference",
+//                                      order_number, phone, method }
+//        method: "pix" (5% off sobre o valor do pedido) | "card"
+//                (crédito em até 2x, sem prometer acima disso)
+//        -> { ok, init_point, preference_id, amount, method,
+//             reserved_until, order_number }
+//   POST /functions/v1/mercado-pago  { action: "status",
+//                                      order_number, phone }
+//        -> { ok, payment_status, paid, order_status, amount, method }
+//   POST /functions/v1/mercado-pago?webhook=1   (notification_url do MP)
+//        Valida x-signature (se MP_WEBHOOK_SECRET existir), RECONSULTA o
+//        pagamento em GET /v1/payments/:id, confere external_reference e
+//        valor, e aplica via RPC fluxo_mp_apply_payment (idempotente).
+//        Baixa de estoque só no approved, dentro da RPC.
+//
+// Regras de negócio:
+//   * Reserva de ~30 min ao gerar a preferência; baixa só no approved.
+//   * Retirada na loja (sem frete).
+//   * Preço não vem do cliente: itens/valor do pedido são conferidos
+//     contra a tabela products (valor do pedido <= soma dos itens, com
+//     tolerância de cupom para baixo — ver MAX_COUPON_TOLERANCE).
+//   * Sem MP_ACCESS_TOKEN: create_preference responde 503
+//     payment_not_configured e o site segue vendendo pelo WhatsApp.
+//
+// Secrets (Supabase -> Edge Functions -> Secrets), nunca no código:
+//   MP_ACCESS_TOKEN   token da aplicação MP (teste ou produção)
+//   MP_WEBHOOK_SECRET segredo de assinatura dos webhooks (recomendado)
+//   SITE_URL          ex.: https://www.fluxooutlet.com.br
+// SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY são injetados pela plataforma.
+// =====================================================================
+
+// deno-lint-ignore-file no-explicit-any
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers':
+    'Content-Type, Authorization, apikey, x-client-info, x-signature, x-request-id',
+};
+
+const FN_NAME = 'mercado-pago';
+const MP_API = 'https://api.mercadopago.com';
+const RESERVATION_MINUTES = 30;
+const PIX_DISCOUNT = 0.05; // 5% off só no Pix
+const MAX_INSTALLMENTS = 2; // cartão de crédito até 2x
+// O pedido nasce no navegador (INSERT anon), então o valor gravado não é
+// confiável sozinho: ele precisa caber na soma real dos itens. Para baixo,
+// a tolerância cobre cupom (NOVOFLUXO5 = 5%; recompra pode chegar a 15%):
+// abaixo de 80% da soma é tratado como adulteração/erro e não gera cobrança.
+const MAX_COUPON_TOLERANCE = 0.2;
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+function round2(n: number): number {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function digits(raw: unknown): string {
+  return String(raw ?? '').replace(/\D/g, '');
+}
+
+// Telefone comparável: só dígitos, sem o 55 do país quando presente.
+function phoneKey(raw: unknown): string {
+  const d = digits(raw);
+  if (d.startsWith('55') && d.length >= 12) return d.slice(2);
+  return d;
+}
+
+// ISO 8601 com offset -03:00 (America/Sao_Paulo, sem horário de verão),
+// formato que a API de preferências do MP espera nas expirações.
+function mpDate(date: Date): string {
+  const shifted = new Date(date.getTime() - 3 * 60 * 60 * 1000);
+  return shifted.toISOString().replace(/\.\d{3}Z$/, '.000-03:00');
+}
+
+// Preço efetivo igual ao carrinho do site (src/App.jsx): oferta do dia
+// vigente manda; senão o preço cheio. promotional_price é só vitrine em
+// algumas telas e NÃO entra no total do carrinho, por isso fica fora.
+function effectivePrice(product: any, now = Date.now()): number {
+  const base = Number(product?.price) || 0;
+  const pct = Math.round(Number(product?.offer_discount_percent));
+  if (!product?.offer_active || !Number.isFinite(pct) || pct <= 0 || pct >= 100) return base;
+  const raw = String(product?.offer_ends_at ?? '');
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  let end: number;
+  if (m) {
+    // offer_ends_at é o último dia INCLUSIVO; morre à meia-noite seguinte
+    // em America/Sao_Paulo (UTC-3).
+    end = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1, 3, 0, 0, 0);
+  } else {
+    end = new Date(raw).getTime();
+  }
+  if (!Number.isFinite(end) || now >= end) return base;
+  return round2(base * (1 - pct / 100));
+}
+
+function parseItems(raw: any): any[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function adminClient() {
+  const url = Deno.env.get('SUPABASE_URL') || '';
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false } });
+}
+
+// Localiza o pedido por order_number + telefone. order_number NÃO é único
+// (5 dígitos sorteados no checkout), por isso o telefone desempata e, em
+// empate restante, vale o mais recente ainda pagável.
+async function findOrder(admin: any, orderNumber: string, phone: string) {
+  const { data, error } = await admin
+    .from('orders')
+    .select(
+      'id, order_number, name, phone, items, value, status, payment_provider,' +
+        'payment_method, payment_status, payment_preference_id, payment_init_point,' +
+        'payment_id, payment_amount, payment_reserved_until, paid_at, created_at',
+    )
+    .eq('order_number', orderNumber)
+    .order('created_at', { ascending: false })
+    .limit(20);
+  if (error) throw new Error(`orders_read_failed: ${error.message}`);
+  const wanted = phoneKey(phone);
+  const matches = (data || []).filter((o: any) => phoneKey(o.phone) === wanted);
+  if (!matches.length) return null;
+  const payable = matches.find(
+    (o: any) => String(o.status || '').toUpperCase() === 'NOVO' && !o.paid_at,
+  );
+  return payable || matches[0];
+}
+
+// ---------------------------------------------------------------------
+// create_preference
+// ---------------------------------------------------------------------
+async function createPreference(body: any) {
+  const accessToken = Deno.env.get('MP_ACCESS_TOKEN') || '';
+  if (!accessToken) return json({ error: 'payment_not_configured' }, 503);
+
+  const orderNumber = String(body?.order_number ?? '').trim().slice(0, 40);
+  const phone = digits(body?.phone);
+  const method = String(body?.method ?? '').trim().toLowerCase();
+  if (!orderNumber || phone.length < 10 || phone.length > 15) {
+    return json({ error: 'invalid_request', message: 'order_number e phone são obrigatórios' }, 400);
+  }
+  if (method !== 'pix' && method !== 'card') {
+    return json({ error: 'invalid_method', message: 'method deve ser pix ou card' }, 400);
+  }
+
+  const admin = adminClient();
+  if (!admin) return json({ error: 'server_not_configured' }, 500);
+
+  // Housekeeping oportunista: limpa reservas vencidas (a disponibilidade
+  // já as ignora; isto mantém o estado legível para a loja).
+  await admin.rpc('fluxo_mp_expire_reservations').then(
+    () => undefined,
+    () => undefined,
+  );
+
+  let order: any;
+  try {
+    order = await findOrder(admin, orderNumber, phone);
+  } catch (err) {
+    console.error('[mercado-pago] leitura do pedido falhou', String(err));
+    return json({ error: 'order_read_failed' }, 500);
+  }
+  if (!order) return json({ error: 'order_not_found' }, 404);
+  if (order.paid_at || order.payment_status === 'approved') {
+    return json({ error: 'already_paid', message: 'Pedido já pago' }, 409);
+  }
+  if (String(order.status || '').toUpperCase() !== 'NOVO') {
+    return json({ error: 'order_not_payable', message: 'Pedido não está aberto para pagamento' }, 409);
+  }
+
+  const orderValue = round2(order.value);
+  if (!(orderValue > 0)) return json({ error: 'invalid_order_value' }, 409);
+  const amount = method === 'pix' ? round2(orderValue * (1 - PIX_DISCOUNT)) : orderValue;
+
+  // Reuso: mesma tentativa ainda válida (reserva ativa, mesmo método e
+  // valor, preferência viva) devolve o mesmo link em vez de criar outro
+  // cobrável em paralelo.
+  const reservedUntilMs = order.payment_reserved_until
+    ? new Date(order.payment_reserved_until).getTime()
+    : 0;
+  if (
+    order.payment_preference_id &&
+    order.payment_init_point &&
+    order.payment_method === method &&
+    Math.abs(Number(order.payment_amount || 0) - amount) <= 0.01 &&
+    ['pending', 'in_process'].includes(order.payment_status) &&
+    // Não reusar link sandbox depois da troca para produção (nem o inverso).
+    accessToken.startsWith('TEST-') === String(order.payment_init_point).includes('sandbox') &&
+    reservedUntilMs > Date.now() + 5 * 60 * 1000
+  ) {
+    return json({
+      ok: true,
+      reused: true,
+      init_point: order.payment_init_point,
+      preference_id: order.payment_preference_id,
+      amount,
+      method,
+      order_number: order.order_number,
+      reserved_until: order.payment_reserved_until,
+    });
+  }
+
+  // --- Validação contra products (nunca confiar no cliente) ----------
+  const items = parseItems(order.items);
+  if (!items.length || items.length > 100) {
+    return json({ error: 'invalid_items', message: 'Pedido sem itens válidos' }, 409);
+  }
+  const parsedItems: { id: number; qty: number; size: string; price: number }[] = [];
+  for (const item of items) {
+    const id = Number(item?.id);
+    const qty = Number(item?.qty ?? item?.quantity ?? 1);
+    if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(qty) || qty <= 0 || qty > 100) {
+      return json({ error: 'invalid_items', message: 'Item inválido no pedido' }, 409);
+    }
+    parsedItems.push({
+      id,
+      qty,
+      size: String(item?.size ?? 'U').slice(0, 40),
+      price: Number(item?.price) || 0,
+    });
+  }
+
+  const productIds = [...new Set(parsedItems.map((i) => i.id))];
+  const { data: products, error: productsError } = await admin
+    .from('products')
+    .select('id, name, price, offer_active, offer_discount_percent, offer_ends_at, is_active')
+    .in('id', productIds);
+  if (productsError) {
+    console.error('[mercado-pago] leitura de products falhou', productsError.message);
+    return json({ error: 'products_read_failed' }, 500);
+  }
+  const byId = new Map<number, any>((products || []).map((p: any) => [Number(p.id), p]));
+
+  let itemsSum = 0;
+  const descriptionParts: string[] = [];
+  for (const item of parsedItems) {
+    const product = byId.get(item.id);
+    if (!product) {
+      return json(
+        { error: 'product_not_found', message: 'Um item do pedido não existe mais no catálogo' },
+        409,
+      );
+    }
+    if (product.is_active === false) {
+      return json(
+        { error: 'product_unavailable', message: 'Um item do pedido saiu do catálogo' },
+        409,
+      );
+    }
+    const unit = effectivePrice(product);
+    if (!(unit > 0)) {
+      return json({ error: 'invalid_product_price' }, 409);
+    }
+    itemsSum = round2(itemsSum + unit * item.qty);
+    descriptionParts.push(
+      `${item.qty}x ${String(product.name || 'Produto').slice(0, 80)}${item.size ? ` (${item.size})` : ''}`,
+    );
+  }
+
+  // Valor do pedido (já com cupom, sem Pix) tem que caber na soma real:
+  // acima = preço caiu desde o pedido ou adulteração; muito abaixo =
+  // cupom maior que qualquer cupom existente ou adulteração.
+  if (orderValue > itemsSum + 0.01) {
+    return json(
+      {
+        error: 'price_changed',
+        message: 'O valor do pedido não confere com o catálogo atual. Refaça o pedido ou chame no WhatsApp.',
+      },
+      409,
+    );
+  }
+  if (orderValue < round2(itemsSum * (1 - MAX_COUPON_TOLERANCE)) - 0.01) {
+    return json(
+      {
+        error: 'value_below_catalog',
+        message: 'O valor do pedido não confere com o catálogo atual. Refaça o pedido ou chame no WhatsApp.',
+      },
+      409,
+    );
+  }
+
+  // --- Reserva (~30 min) antes de mandar o cliente pagar -------------
+  const { data: reserved, error: reserveError } = await admin.rpc('fluxo_mp_reserve_order', {
+    p_order_id: order.id,
+    p_method: method,
+    p_amount: amount,
+    p_minutes: RESERVATION_MINUTES,
+  });
+  if (reserveError) {
+    const msg = String(reserveError.message || '');
+    console.error('[mercado-pago] reserva recusada', msg);
+    if (msg.includes('insufficient_stock') || msg.includes('size_not_found')) {
+      return json(
+        { error: 'insufficient_stock', message: 'Uma peça do pedido acabou ou está reservada. Chame no WhatsApp.' },
+        409,
+      );
+    }
+    if (msg.includes('already_paid')) return json({ error: 'already_paid' }, 409);
+    return json({ error: 'reserve_failed', message: 'Não foi possível reservar as peças' }, 409);
+  }
+  const reservedOrder = Array.isArray(reserved) ? reserved[0] : reserved;
+  const reservedUntil = reservedOrder?.payment_reserved_until || null;
+
+  // --- Preferência no Mercado Pago -----------------------------------
+  const siteUrl = (Deno.env.get('SITE_URL') || 'https://www.fluxooutlet.com.br').replace(/\/+$/, '');
+  const supabaseUrl = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + RESERVATION_MINUTES * 60 * 1000);
+
+  // Tipos excluídos por método. "Dinheiro em conta" (saldo MP) não é
+  // excluível pela API — pode aparecer nas duas opções.
+  const excludedTypes =
+    method === 'pix'
+      ? ['credit_card', 'debit_card', 'ticket', 'prepaid_card']
+      : ['bank_transfer', 'debit_card', 'ticket', 'prepaid_card'];
+
+  const phoneDigits = phoneKey(order.phone || phone);
+  const preference: any = {
+    items: [
+      {
+        id: `fluxo-${order.id}`,
+        title: `Pedido #${order.order_number} — Fluxo Outlet (retirada na loja)`.slice(0, 256),
+        description: descriptionParts.join(' · ').slice(0, 256),
+        category_id: 'fashion',
+        quantity: 1,
+        currency_id: 'BRL',
+        unit_price: amount,
+      },
+    ],
+    external_reference: `fluxo-${order.id}`,
+    statement_descriptor: 'FLUXO OUTLET',
+    payment_methods: {
+      excluded_payment_types: excludedTypes.map((id) => ({ id })),
+      ...(method === 'card' ? { installments: MAX_INSTALLMENTS } : {}),
+    },
+    expires: true,
+    expiration_date_from: mpDate(now),
+    expiration_date_to: mpDate(expiresAt),
+    date_of_expiration: mpDate(expiresAt),
+    notification_url: `${supabaseUrl}/functions/v1/${FN_NAME}?webhook=1`,
+    back_urls: {
+      success: `${siteUrl}/?pagamento=sucesso&pedido=${encodeURIComponent(order.order_number)}`,
+      failure: `${siteUrl}/?pagamento=falha&pedido=${encodeURIComponent(order.order_number)}`,
+      pending: `${siteUrl}/?pagamento=pendente&pedido=${encodeURIComponent(order.order_number)}`,
+    },
+    auto_return: 'approved',
+    metadata: {
+      order_id: order.id,
+      order_number: String(order.order_number),
+      method,
+      pickup: true,
+    },
+  };
+  if (phoneDigits.length === 10 || phoneDigits.length === 11) {
+    preference.payer = {
+      name: String(order.name || '').slice(0, 100) || undefined,
+      phone: { area_code: phoneDigits.slice(0, 2), number: phoneDigits.slice(2) },
+    };
+  }
+
+  let mpResponse: Response;
+  try {
+    mpResponse = await fetch(`${MP_API}/checkout/preferences`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+        'X-Idempotency-Key': crypto.randomUUID(),
+      },
+      body: JSON.stringify(preference),
+    });
+  } catch (err) {
+    console.error('[mercado-pago] falha de rede ao criar preferência', String(err));
+    await admin.rpc('fluxo_mp_release_reservation', { p_order_id: order.id }).then(
+      () => undefined,
+      () => undefined,
+    );
+    return json({ error: 'mp_unreachable', message: 'Pagamento indisponível no momento' }, 502);
+  }
+
+  const mpBody: any = await mpResponse.json().catch(() => ({}));
+  // Credencial de teste (TEST-...) usa sandbox_init_point; produção usa
+  // init_point. Misturar os dois gera checkout que não paga.
+  const initPoint = accessToken.startsWith('TEST-')
+    ? mpBody?.sandbox_init_point || mpBody?.init_point
+    : mpBody?.init_point;
+  if (!mpResponse.ok || !mpBody?.id || !initPoint) {
+    // Nunca logar o token; o corpo de erro do MP não o contém.
+    console.error(
+      '[mercado-pago] MP recusou a preferência',
+      mpResponse.status,
+      JSON.stringify(mpBody).slice(0, 500),
+    );
+    await admin.rpc('fluxo_mp_release_reservation', { p_order_id: order.id }).then(
+      () => undefined,
+      () => undefined,
+    );
+    return json({ error: 'mp_preference_failed', message: 'Não foi possível gerar o pagamento' }, 502);
+  }
+
+  const { error: attachError } = await admin.rpc('fluxo_mp_attach_preference', {
+    p_order_id: order.id,
+    p_preference_id: String(mpBody.id),
+    p_init_point: String(initPoint),
+    p_amount: amount,
+  });
+  if (attachError) {
+    // A preferência existe no MP e o webhook casa por external_reference,
+    // então o pagamento ainda é aplicável; só perdemos o reuso do link.
+    console.error('[mercado-pago] falha ao anexar preferência', attachError.message);
+  }
+
+  return json({
+    ok: true,
+    init_point: String(initPoint),
+    preference_id: String(mpBody.id),
+    amount,
+    method,
+    order_number: order.order_number,
+    reserved_until: reservedUntil,
+  });
+}
+
+// ---------------------------------------------------------------------
+// status (consulta do front após voltar do Checkout Pro)
+// ---------------------------------------------------------------------
+async function paymentStatus(body: any) {
+  const orderNumber = String(body?.order_number ?? '').trim().slice(0, 40);
+  const phone = digits(body?.phone);
+  if (!orderNumber || phone.length < 10) return json({ error: 'invalid_request' }, 400);
+  const admin = adminClient();
+  if (!admin) return json({ error: 'server_not_configured' }, 500);
+  const order = await findOrder(admin, orderNumber, phone).catch(() => null);
+  if (!order) return json({ error: 'order_not_found' }, 404);
+  return json({
+    ok: true,
+    order_number: order.order_number,
+    order_status: order.status,
+    payment_status: order.payment_status,
+    payment_method: order.payment_method,
+    amount: order.payment_amount != null ? Number(order.payment_amount) : null,
+    paid: !!order.paid_at,
+    paid_at: order.paid_at,
+    reserved_until: order.payment_reserved_until,
+  });
+}
+
+// ---------------------------------------------------------------------
+// Webhook
+// ---------------------------------------------------------------------
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return [...new Uint8Array(signature)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// Manifest oficial do MP: id:<data.id>;request-id:<x-request-id>;ts:<ts>;
+// (par ausente sai do manifest; data.id alfanumérico vai em minúsculas).
+async function validSignature(req: Request, dataId: string): Promise<boolean> {
+  const secret = Deno.env.get('MP_WEBHOOK_SECRET') || '';
+  if (!secret) return true; // sem segredo configurado, vale a reconsulta
+  const header = req.headers.get('x-signature') || '';
+  const parts = new Map(
+    header.split(',').map((part) => {
+      const idx = part.indexOf('=');
+      return idx > 0
+        ? [part.slice(0, idx).trim(), part.slice(idx + 1).trim()] as [string, string]
+        : [part.trim(), ''] as [string, string];
+    }),
+  );
+  const ts = parts.get('ts') || '';
+  const v1 = parts.get('v1') || '';
+  if (!ts || !v1) return false;
+  const requestId = req.headers.get('x-request-id') || '';
+  let manifest = '';
+  if (dataId) manifest += `id:${dataId.toLowerCase()};`;
+  if (requestId) manifest += `request-id:${requestId};`;
+  manifest += `ts:${ts};`;
+  const expected = await hmacSha256Hex(secret, manifest);
+  return timingSafeEqual(expected, v1.toLowerCase());
+}
+
+async function recordEvent(admin: any, event: Record<string, unknown>) {
+  const { error } = await admin.from('payment_events').insert(event);
+  if (error && !String(error.message || '').includes('duplicate')) {
+    console.error('[mercado-pago] falha ao gravar payment_event', error.message);
+  }
+}
+
+async function handleWebhook(req: Request, url: URL, body: any) {
+  const accessToken = Deno.env.get('MP_ACCESS_TOKEN') || '';
+  if (!accessToken) return json({ error: 'payment_not_configured' }, 503);
+
+  const type = String(url.searchParams.get('type') || body?.type || body?.topic || '').toLowerCase();
+  const dataId = String(
+    url.searchParams.get('data.id') || body?.data?.id || url.searchParams.get('id') || '',
+  ).trim();
+
+  if (!(await validSignature(req, dataId))) {
+    console.error('[mercado-pago] webhook com assinatura inválida');
+    return json({ error: 'invalid_signature' }, 401);
+  }
+
+  // Só pagamento interessa; merchant_order etc. são confirmados e ignorados.
+  if (type && type !== 'payment') return json({ ok: true, ignored: type });
+  if (!dataId) return json({ ok: true, ignored: 'missing_payment_id' });
+
+  const admin = adminClient();
+  if (!admin) return json({ error: 'server_not_configured' }, 500);
+
+  // Reconsulta: o corpo do webhook nunca é fonte da verdade.
+  let paymentResponse: Response;
+  try {
+    paymentResponse = await fetch(`${MP_API}/v1/payments/${encodeURIComponent(dataId)}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch (err) {
+    console.error('[mercado-pago] falha de rede na reconsulta', String(err));
+    return json({ error: 'mp_unreachable' }, 502); // MP tenta de novo
+  }
+  if (paymentResponse.status === 404) {
+    return json({ ok: true, ignored: 'payment_not_found' });
+  }
+  if (!paymentResponse.ok) {
+    console.error('[mercado-pago] reconsulta recusada', paymentResponse.status);
+    return json({ error: 'mp_lookup_failed' }, 502);
+  }
+  const payment: any = await paymentResponse.json().catch(() => null);
+  if (!payment?.id) return json({ error: 'mp_lookup_failed' }, 502);
+
+  const externalReference = String(payment.external_reference || '');
+  const match = /^fluxo-(\d+)$/.exec(externalReference);
+  const status = String(payment.status || '').toLowerCase();
+  const amount = payment.transaction_amount != null ? round2(payment.transaction_amount) : null;
+  const method =
+    payment.payment_method_id === 'pix' || payment.payment_type_id === 'bank_transfer'
+      ? 'pix'
+      : payment.payment_type_id === 'credit_card'
+        ? 'card'
+        : null;
+  // Resumo enxuto para auditoria (sem e-mail/documento do pagador).
+  const payloadSummary = {
+    status_detail: payment.status_detail ?? null,
+    payment_method_id: payment.payment_method_id ?? null,
+    payment_type_id: payment.payment_type_id ?? null,
+    installments: payment.installments ?? null,
+    date_approved: payment.date_approved ?? null,
+    external_reference: externalReference || null,
+  };
+
+  if (!match) {
+    await recordEvent(admin, {
+      order_id: null,
+      event_type: 'webhook_unmatched',
+      mp_payment_id: String(payment.id),
+      status,
+      amount,
+      dedupe_key: `mp:${payment.id}:${status}:unmatched`,
+      payload: payloadSummary,
+    });
+    return json({ ok: true, ignored: 'unmatched_external_reference' });
+  }
+  const orderId = Number(match[1]);
+
+  const { data: applied, error: applyError } = await admin.rpc('fluxo_mp_apply_payment', {
+    p_order_id: orderId,
+    p_mp_payment_id: String(payment.id),
+    p_status: status,
+    p_amount: amount,
+    p_method: method,
+    p_payload: payloadSummary,
+  });
+  if (applyError) {
+    const msg = String(applyError.message || '');
+    // Divergências definitivas não adianta o MP repetir: registra e
+    // confirma o recebimento. O resto é transitório -> 500 p/ retry.
+    if (
+      msg.includes('amount_mismatch') ||
+      msg.includes('payment_already_used') ||
+      msg.includes('order_not_found') ||
+      msg.includes('invalid_status')
+    ) {
+      console.error('[mercado-pago] webhook não aplicado', msg);
+      await recordEvent(admin, {
+        order_id: msg.includes('order_not_found') ? null : orderId,
+        event_type: msg.includes('amount_mismatch') ? 'amount_mismatch' : 'webhook_rejected',
+        mp_payment_id: String(payment.id),
+        status,
+        amount,
+        dedupe_key: `mp:${payment.id}:${status}:rejected`,
+        payload: { ...payloadSummary, error: msg.slice(0, 300) },
+      });
+      return json({ ok: true, applied: false, reason: msg.split(':')[0] });
+    }
+    console.error('[mercado-pago] falha ao aplicar pagamento', msg);
+    return json({ error: 'apply_failed' }, 500);
+  }
+
+  if (applied?.needs_attention) {
+    console.error(
+      '[mercado-pago] pagamento precisa de atenção manual',
+      JSON.stringify(applied).slice(0, 500),
+    );
+  }
+  return json({ ok: true, ...applied });
+}
+
+// ---------------------------------------------------------------------
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
+
+  const url = new URL(req.url);
+
+  if (req.method === 'GET') {
+    // Health: só diz se está configurado, nunca expõe segredo.
+    return json({
+      ok: true,
+      fn: FN_NAME,
+      configured: !!(Deno.env.get('MP_ACCESS_TOKEN') || ''),
+    });
+  }
+  if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+
+  const body: any = await req.json().catch(() => ({}));
+  const isWebhook =
+    url.searchParams.get('webhook') === '1' ||
+    url.pathname.endsWith('/webhook') ||
+    body?.type === 'payment' ||
+    String(body?.action || '').startsWith('payment.') ||
+    req.headers.has('x-signature');
+
+  try {
+    if (isWebhook) return await handleWebhook(req, url, body);
+    const action = String(body?.action || 'create_preference');
+    if (action === 'create_preference') return await createPreference(body);
+    if (action === 'status') return await paymentStatus(body);
+    return json({ error: 'unknown_action' }, 400);
+  } catch (err) {
+    console.error('[mercado-pago] erro inesperado', String(err));
+    return json({ error: 'internal_error' }, 500);
+  }
+});
