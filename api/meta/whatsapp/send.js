@@ -1,11 +1,17 @@
+import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { requireMetaAdmin, getServerSupabaseConfig, sendJson } from '../../../server/whatsappAdmin.js';
 import {
+  AUTH_TEMPLATE_NAME,
   WhatsAppCloudError,
   describeRewardsTemplatePayload,
+  ensureAuthTemplate,
+  getAuthTemplateStatus,
+  loadApprovedAuthTemplate,
   loadApprovedRewardsTemplate,
   loadConnectedWhatsApp,
   renderApprovedRewardsTemplate,
   renderRewardsTemplatePreview,
+  sendWhatsAppAuthTemplate,
   sendWhatsAppRewardsTemplate,
   sendWhatsAppText,
 } from '../../../server/whatsappCloudApi.js';
@@ -446,7 +452,9 @@ async function sendRewardsMessage({ req, baseUrl, serviceRoleKey, connection, ph
 // x-fluxo-verify-timestamp / x-fluxo-verify-signature) — navegador não
 // tem a chave e não alcança este modo; admin do CRM não é o chamador.
 // O corpo NÃO aceita texto livre: só {phone, purpose, code} e o texto é
-// montado no servidor. Dentro da janela de 24h envia; fora, responde
+// montado no servidor. Envia pelo template de autenticação aprovado
+// (fluxo_codigo_acesso, fora da janela também); sem template aprovado,
+// texto só dentro da janela de 24h e fora dela responde
 // window_closed/template_required sem enviar nada (regra da Meta).
 // O código nunca é logado, gravado no CRM (registro redigido) nem
 // devolvido na resposta.
@@ -478,6 +486,7 @@ async function handleVerificationCodeSend(req, res) {
     const phone55 = `55${phone}`;
     const store = {
       findContact: (p) => getContactByPhone(baseUrl, crmKey, p),
+      ensureContact: (p) => ensureContact(baseUrl, crmKey, p),
       lastInboundAt: async (contactId) => {
         const { data } = await crmStoreRequest(baseUrl, crmKey, 'whatsapp_crm_messages', {
           params: {
@@ -491,7 +500,7 @@ async function handleVerificationCodeSend(req, res) {
         return data?.[0]?.message_at || null;
       },
       findExistingSend: (key) => findExistingRequest(baseUrl, crmKey, key),
-      recordPending: async ({ contactId, idempotencyKey, phoneNumberId }) => {
+      recordPending: async ({ contactId, idempotencyKey, phoneNumberId, messageType, templateName }) => {
         const { data } = await crmStoreRequest(baseUrl, crmKey, 'whatsapp_crm_messages', {
           method: 'POST',
           params: { select: 'id,delivery_status,idempotency_key' },
@@ -499,7 +508,8 @@ async function handleVerificationCodeSend(req, res) {
             contact_id: contactId,
             idempotency_key: idempotencyKey,
             direction: 'outbound',
-            message_type: 'text',
+            message_type: messageType || 'text',
+            ...(templateName ? { template_name: templateName } : {}),
             content: VERIFICATION_CRM_CONTENT,
             message_at: new Date().toISOString(),
             phone_number_id: phoneNumberId,
@@ -524,23 +534,47 @@ async function handleVerificationCodeSend(req, res) {
         error_detail: 'Envio do código de confirmação recusado pela Meta.',
       }),
     };
+    // Conexão abre uma vez e é reaproveitada (template ou texto).
+    let connectionPromise = null;
+    const getConnection = () => {
+      if (!connectionPromise) connectionPromise = loadConnectedWhatsApp();
+      return connectionPromise;
+    };
     const result = await sendVerificationCode({
       phone: phone55,
       purpose,
       code,
       idempotencyKey: verificationSendIdempotencyKey(signature),
       store,
-      // Conexão só abre se a janela estiver aberta e for enviar mesmo:
-      // janela fechada responde window_closed sem tocar na Meta.
-      sendText: async (to, text) => {
-        const connection = await loadConnectedWhatsApp();
-        return metaMessageId(await sendWhatsAppText(connection, { to, text }));
+      // Template de autenticação aprovado é o caminho principal
+      // (dentro e fora da janela). Não aprovado/inexistente -> null e
+      // o núcleo cai pro texto só dentro da janela; erro transitório
+      // de consulta também vira null lá dentro.
+      prepareTemplate: async () => {
+        const connection = await getConnection();
+        try {
+          await loadApprovedAuthTemplate(connection);
+        } catch (error) {
+          if (error instanceof WhatsAppCloudError
+            && ['auth_template_missing', 'auth_template_not_approved'].includes(error.code)) {
+            return null;
+          }
+          throw error;
+        }
+        return async (to, templateCode) =>
+          metaMessageId(await sendWhatsAppAuthTemplate(connection, { to, code: templateCode }));
       },
+      sendText: async (to, text) =>
+        metaMessageId(await sendWhatsAppText(await getConnection(), { to, text })),
     });
     if (!result.ok) {
       return sendJson(res, result.status, { ok: false, error: result.error, code: result.code });
     }
-    return sendJson(res, 200, { ok: true, sent: true, ...(result.duplicate ? { duplicate: true } : {}) });
+    return sendJson(res, 200, {
+      ok: true, sent: true,
+      ...(result.duplicate ? { duplicate: true } : {}),
+      ...(result.via ? { via: result.via } : {}),
+    });
   } catch (error) {
     // Nunca logar corpo/headers daqui: o código mora neles.
     console.error('[whatsapp-send] verification-code failed', {
@@ -554,11 +588,128 @@ async function handleVerificationCodeSend(req, res) {
   }
 }
 
+// ---------------------------------------------------------------------
+// Modo interno: template de autenticação fluxo_codigo_acesso
+// (submeter/consultar/testar). Protegido pelo segredo do agente
+// (x-webhook-secret, o mesmo do agent-send/webhook-meta) — token da
+// Meta nunca sai do servidor e navegador não alcança este modo.
+//   action=status     -> template existe? id/status/categoria
+//   action=ensure     -> submete se não existe (idempotente)
+//   action=test-send  -> UM código de teste, só pro número da Vitoria
+//                        (trava no servidor), só com template aprovado;
+//                        código gerado aqui e nunca devolvido/logado
+//   action=test-status-> delivery_status do teste no CRM
+// ---------------------------------------------------------------------
+const AUTH_TEMPLATE_TEST_PHONE = '5534998827471';
+
+function agentSecret() {
+  return process.env.META_WEBHOOK_SECRET || 'METODOFLUXO';
+}
+
+function secretMatches(provided) {
+  const a = Buffer.from(String(provided || ''));
+  const b = Buffer.from(agentSecret());
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+async function handleAuthTemplateAdmin(req, res) {
+  if (!secretMatches(req.headers['x-webhook-secret'])) {
+    return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+  }
+  const action = String(req.body?.action || '');
+  if (!['status', 'ensure', 'test-send', 'test-status'].includes(action)) {
+    return sendJson(res, 400, { ok: false, error: 'invalid_action' });
+  }
+  try {
+    if (action === 'test-status') {
+      const requestId = String(req.body?.request_id || '');
+      if (!requestId) return sendJson(res, 400, { ok: false, error: 'invalid_request' });
+      const { baseUrl, serviceRoleKey } = getCrmStoreConfig();
+      const row = await findExistingRequest(baseUrl, serviceRoleKey, requestId);
+      if (!row) return sendJson(res, 404, { ok: false, error: 'not_found' });
+      return sendJson(res, 200, {
+        ok: true,
+        delivery_status: row.delivery_status,
+        delivery_status_at: row.delivery_status_at,
+      });
+    }
+
+    const connection = await loadConnectedWhatsApp();
+
+    if (action === 'status') {
+      const template = await getAuthTemplateStatus(connection);
+      return sendJson(res, 200, { ok: true, exists: Boolean(template), template });
+    }
+    if (action === 'ensure') {
+      const { created, template } = await ensureAuthTemplate(connection);
+      return sendJson(res, 200, { ok: true, created, template });
+    }
+
+    // test-send: número travado no servidor, sem parâmetro de destino.
+    await loadApprovedAuthTemplate(connection);
+    const { baseUrl, serviceRoleKey } = getCrmStoreConfig();
+    const contact = await ensureContact(baseUrl, serviceRoleKey, AUTH_TEMPLATE_TEST_PHONE);
+    if (!contact?.id) throw new Error('Não foi possível carregar o contato de teste no CRM.');
+    const requestId = `auth-template-test:${randomUUID()}`;
+    const code = String(randomInt(0, 1000000)).padStart(6, '0');
+    const { data } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
+      method: 'POST',
+      params: { select: 'id,delivery_status,idempotency_key' },
+      body: {
+        contact_id: contact.id,
+        idempotency_key: requestId,
+        direction: 'outbound',
+        message_type: 'template',
+        template_name: AUTH_TEMPLATE_NAME,
+        content: VERIFICATION_CRM_CONTENT,
+        message_at: new Date().toISOString(),
+        phone_number_id: connection.phoneNumberId,
+        delivery_status: 'pending',
+      },
+      prefer: 'return=representation',
+    });
+    if (!data?.[0]?.id) throw new Error('Não foi possível registrar o envio de teste.');
+    try {
+      const wamid = metaMessageId(
+        await sendWhatsAppAuthTemplate(connection, { to: AUTH_TEMPLATE_TEST_PHONE, code }),
+      );
+      if (!wamid) throw new Error('A Meta não confirmou o identificador da mensagem.');
+      await linkMetaMessageId(baseUrl, serviceRoleKey, requestId, wamid);
+      await updateMessage(baseUrl, serviceRoleKey, requestId, {
+        delivery_status: 'sent',
+        delivery_status_at: new Date().toISOString(),
+      });
+      return sendJson(res, 200, { ok: true, sent: true, request_id: requestId, delivery_status: 'sent' });
+    } catch (error) {
+      await updateMessage(baseUrl, serviceRoleKey, requestId, {
+        delivery_status: 'failed',
+        delivery_status_at: new Date().toISOString(),
+        error_code: error?.code ? String(error.code).slice(0, 80) : null,
+        error_detail: 'Envio de teste do template de autenticação recusado pela Meta.',
+      }).catch(() => null);
+      throw error;
+    }
+  } catch (error) {
+    console.error('[whatsapp-send] auth-template failed', {
+      action,
+      status: error?.status || null,
+      code: error?.code || null,
+    });
+    if (error instanceof WhatsAppCloudError) {
+      return sendJson(res, error.status, { ok: false, error: error.message, code: error.code });
+    }
+    return sendJson(res, 502, { ok: false, error: 'auth_template_failed' });
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
   if (!['GET', 'POST'].includes(req.method)) return sendJson(res, 405, { error: 'Method not allowed.' });
   if (req.method === 'POST' && req.body?.type === 'verification-code') {
     return handleVerificationCodeSend(req, res);
+  }
+  if (req.method === 'POST' && req.body?.type === 'auth-template') {
+    return handleAuthTemplateAdmin(req, res);
   }
   const admin = await requireMetaAdmin(req);
   if (!admin.ok) return sendJson(res, admin.status, { error: admin.error });

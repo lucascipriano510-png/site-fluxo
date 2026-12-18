@@ -297,3 +297,160 @@ export async function sendWhatsAppRewardsTemplate(connection, template, { to, na
     },
   });
 }
+
+// ---------------------------------------------------------------------
+// Template de AUTENTICAÇÃO (código de confirmação, 2026-12-18, sim da
+// Vitoria: "Liga então"). É a única categoria que a Meta aceita pra
+// código de uso único e sai FORA da janela de 24h — cliente novo do
+// site recebe sem precisar chamar a loja antes. Texto é fixo da Meta
+// (não editável): "{{1}} é o seu código de verificação. Por segurança,
+// não compartilhe este código." + rodapé "expira em 10 minutos" +
+// botão copiar código. Custo Brasil R$ 0,035 por código entregue.
+// ---------------------------------------------------------------------
+export const AUTH_TEMPLATE_NAME = 'fluxo_codigo_acesso';
+export const AUTH_TEMPLATE_LANGUAGE = 'pt_BR';
+export const AUTH_TEMPLATE_EXPIRATION_MINUTES = 10;
+
+// Payload de criação (POST /{waba_id}/message_templates). Formato
+// conferido na doc da Meta: categoria authentication, corpo sem texto
+// (só add_security_recommendation), rodapé só com
+// code_expiration_minutes e botão OTP/COPY_CODE. TTL de entrega =
+// validade do código (10 min): código que chegaria vencido não sai.
+export function buildAuthTemplatePayload() {
+  return {
+    name: AUTH_TEMPLATE_NAME,
+    language: AUTH_TEMPLATE_LANGUAGE,
+    category: 'AUTHENTICATION',
+    message_send_ttl_seconds: AUTH_TEMPLATE_EXPIRATION_MINUTES * 60,
+    components: [
+      { type: 'BODY', add_security_recommendation: true },
+      { type: 'FOOTER', code_expiration_minutes: AUTH_TEMPLATE_EXPIRATION_MINUTES },
+      {
+        type: 'BUTTONS',
+        buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copiar código' }],
+      },
+    ],
+  };
+}
+
+// Payload de envio: o código vai DUAS vezes — parâmetro do corpo e
+// parâmetro do botão. A Meta converte o botão OTP em botão URL, por
+// isso o envio endereça sub_type 'url' (não 'copy_code', que é do
+// botão de cupom de marketing) com parâmetro type 'text'.
+export function buildAuthTemplateMessage({ to, code }) {
+  return {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'template',
+    template: {
+      name: AUTH_TEMPLATE_NAME,
+      language: { code: AUTH_TEMPLATE_LANGUAGE },
+      components: [
+        { type: 'body', parameters: [{ type: 'text', text: code }] },
+        {
+          type: 'button',
+          sub_type: 'url',
+          index: '0',
+          parameters: [{ type: 'text', text: code }],
+        },
+      ],
+    },
+  };
+}
+
+function publicAuthTemplate(template) {
+  if (!template) return null;
+  return {
+    id: template.id ? String(template.id) : null,
+    name: template.name || AUTH_TEMPLATE_NAME,
+    language: template.language || AUTH_TEMPLATE_LANGUAGE,
+    status: template.status || null,
+    category: template.category || null,
+    ...(template.rejected_reason ? { rejected_reason: String(template.rejected_reason).slice(0, 200) } : {}),
+  };
+}
+
+export async function findAuthTemplate(connection) {
+  const payload = await graphRequest(
+    connection,
+    `/${connection.wabaId}/message_templates?name=${AUTH_TEMPLATE_NAME}` +
+      '&fields=id,name,status,language,category,rejected_reason,components',
+  );
+  const templates = Array.isArray(payload?.data) ? payload.data : [];
+  return templates.find(
+    (item) => item.name === AUTH_TEMPLATE_NAME && item.language === AUTH_TEMPLATE_LANGUAGE,
+  ) || null;
+}
+
+export async function getAuthTemplateStatus(connection) {
+  return publicAuthTemplate(await findAuthTemplate(connection));
+}
+
+// Submissão idempotente: se o template já existe (qualquer status),
+// devolve o existente sem criar outro. Corrida/duplicidade recusada
+// pela Meta também cai na consulta de volta.
+export async function ensureAuthTemplate(connection) {
+  const existing = await findAuthTemplate(connection);
+  if (existing) return { created: false, template: publicAuthTemplate(existing) };
+  try {
+    const created = await graphRequest(connection, `/${connection.wabaId}/message_templates`, {
+      method: 'POST',
+      body: buildAuthTemplatePayload(),
+    });
+    const after = await findAuthTemplate(connection).catch(() => null);
+    return {
+      created: true,
+      template: publicAuthTemplate(after) || {
+        id: created?.id ? String(created.id) : null,
+        name: AUTH_TEMPLATE_NAME,
+        language: AUTH_TEMPLATE_LANGUAGE,
+        status: created?.status || 'PENDING',
+        category: created?.category || 'AUTHENTICATION',
+      },
+    };
+  } catch (error) {
+    const raced = await findAuthTemplate(connection).catch(() => null);
+    if (raced) return { created: false, template: publicAuthTemplate(raced) };
+    throw error;
+  }
+}
+
+// Só envia se aprovado na categoria certa e com botão de código. O
+// botão volta da Meta como OTP ou já convertido em URL — os dois são
+// o botão copiar código; outro formato bloqueia o envio.
+export async function loadApprovedAuthTemplate(connection) {
+  const template = await findAuthTemplate(connection);
+  if (!template) {
+    throw new WhatsAppCloudError('O template fluxo_codigo_acesso ainda não existe na conta conectada.', {
+      status: 409, code: 'auth_template_missing',
+    });
+  }
+  if (template.status !== 'APPROVED' || template.category !== 'AUTHENTICATION') {
+    throw new WhatsAppCloudError(
+      `O template fluxo_codigo_acesso não está aprovado (status ${template.status || 'desconhecido'}).`,
+      { status: 409, code: 'auth_template_not_approved' },
+    );
+  }
+  const components = Array.isArray(template.components) ? template.components : [];
+  const buttons = components.find((component) => component.type === 'BUTTONS')?.buttons || [];
+  const hasCodeButton = buttons.some((button) => ['OTP', 'URL', 'COPY_CODE'].includes(String(button.type || '').toUpperCase()));
+  if (!hasCodeButton) {
+    throw new WhatsAppCloudError('O template fluxo_codigo_acesso aprovado não tem o botão de copiar código.', {
+      status: 409, code: 'auth_template_button_missing',
+    });
+  }
+  return publicAuthTemplate(template);
+}
+
+export async function sendWhatsAppAuthTemplate(connection, { to, code }) {
+  if (!/^\d{6}$/.test(String(code || ''))) {
+    throw new WhatsAppCloudError('Código de confirmação inválido para o template de autenticação.', {
+      status: 409, code: 'auth_template_code_invalid',
+    });
+  }
+  return graphRequest(connection, `/${connection.phoneNumberId}/messages`, {
+    method: 'POST',
+    body: buildAuthTemplateMessage({ to, code }),
+  });
+}

@@ -12,16 +12,16 @@
 //        -> POST assinado (HMAC derivado da SUPABASE_SERVICE_ROLE_KEY,
 //           que os dois lados já têm) pro endpoint EXISTENTE
 //           api/meta/whatsapp/send.js, modo type=verification-code
-//        -> send.js confere a janela de 24h no CRM e, só dentro dela,
-//           envia texto livre via WhatsApp Cloud API oficial
+//        -> send.js envia pelo template de AUTENTICAÇÃO aprovado
+//           (fluxo_codigo_acesso, sim da Vitoria em 2026-12-18:
+//           R$ 0,035/código entregue) via WhatsApp Cloud API oficial
 //           (server/whatsappCloudApi.js, conexão criptografada com
-//           META_TOKEN_ENCRYPTION_KEY da Vercel).
-//   Fora da janela: NÃO envia texto livre (regra da Meta) — responde
-//   window_closed/template_required e a UI oferece fechar pelo
-//   WhatsApp (a mensagem do cliente abre a janela) ou o código de
-//   recuperação. Template de autenticação aprovado resolveria fora da
-//   janela, mas submeter template exige o sim da Vitoria — nada foi
-//   submetido e nenhum template é inventado aqui.
+//           META_TOKEN_ENCRYPTION_KEY da Vercel) — sai fora da janela
+//           de 24h, cliente novo não precisa chamar a loja antes.
+//   Template ainda não aprovado: fallback texto livre SÓ dentro da
+//   janela de 24h; fora dela responde window_closed/template_required
+//   sem enviar nada (regra da Meta) e a UI oferece fechar pelo
+//   WhatsApp ou o código de recuperação.
 //
 // Este módulo é a fonte da verdade da lógica pura (Node/Vercel).
 // A Edge Function (Deno, arquivo único) espelha canonicalPhoneBR,
@@ -216,17 +216,25 @@ export function verificationSendIdempotencyKey(signature) {
 // ---------------------------------------------------------------------
 // Núcleo do envio (send.js liga no CRM/Cloud API reais; teste usa fake).
 // store: findContact(phone55) -> contato|null
+//        ensureContact(phone55) -> contato (cria se nunca conversou;
+//          só é chamado quando um envio vai acontecer de verdade)
 //        lastInboundAt(contactId) -> ISO|null
 //        findExistingSend(idempotencyKey) -> mensagem|null
-//        recordPending({contactId, idempotencyKey, phoneNumberId})
-//          -> mensagem (lança com code 23505 se já há texto pendente)
+//        recordPending({contactId, idempotencyKey, phoneNumberId,
+//          messageType, templateName}) -> mensagem (lança com code
+//          23505 se já há envio pendente)
 //        markSent(idempotencyKey, wamid) / markFailed(idempotencyKey, erro)
+// prepareTemplate() -> sender(phone55, code) -> wamid, ou null se o
+//        template de autenticação não está aprovado/inexistente.
+//        Erro transitório (Meta fora) também vira null aqui dentro:
+//        com janela aberta cai pro texto; fechada, erro honesto.
 // sendText(phone55, texto) -> wamid (lança se a Meta recusar)
-// Retorna { ok, sent?, duplicate? } ou { ok:false, status, error, code }.
-// O código NUNCA aparece no retorno nem no registro do CRM.
+// Retorna { ok, sent?, duplicate?, via? } ou { ok:false, status,
+// error, code }. O código NUNCA aparece no retorno nem no CRM.
 // ---------------------------------------------------------------------
 export async function sendVerificationCode({
-  phone, purpose, code, idempotencyKey, store, sendText, phoneNumberId = null, now = Date.now(),
+  phone, purpose, code, idempotencyKey, store, sendText,
+  prepareTemplate = null, phoneNumberId = null, now = Date.now(),
 }) {
   const existente = await store.findExistingSend(idempotencyKey);
   if (existente) {
@@ -236,18 +244,47 @@ export async function sendVerificationCode({
     return { ok: true, sent: true, duplicate: true };
   }
 
-  const contato = await store.findContact(phone);
+  let contato = await store.findContact(phone);
   const lastInboundAt = contato ? await store.lastInboundAt(contato.id) : null;
-  if (!isWhatsAppWindowOpen({ lastInboundAt, now })) {
-    // Fora da janela NÃO se envia texto livre. Quem resolve é o cliente
-    // chamando a loja no WhatsApp (abre a janela) — ou, no futuro, um
-    // template de autenticação aprovado (exige o sim da Vitoria).
+  const windowOpen = isWhatsAppWindowOpen({ lastInboundAt, now });
+
+  // Template aprovado é o caminho principal, dentro ou fora da janela
+  // (código de uso único fora da categoria autenticação pode ser
+  // recategorizado/rejeitado pela Meta).
+  let templateSender = null;
+  let templateCheckFailed = false;
+  if (prepareTemplate) {
+    try {
+      templateSender = await prepareTemplate();
+    } catch {
+      templateSender = null;
+      templateCheckFailed = true;
+    }
+  }
+
+  if (!templateSender && !windowOpen) {
+    if (templateCheckFailed) {
+      // Não deu pra confirmar o template e texto livre fora da janela
+      // é proibido: erro honesto, nada enviado, cliente pode repetir.
+      return { ok: false, status: 502, error: 'whatsapp_send_failed', code: 'auth_template_check_failed' };
+    }
+    // Fora da janela e sem template aprovado NÃO se envia texto livre.
     return { ok: false, status: 409, error: 'window_closed', code: 'template_required' };
   }
 
+  if (!contato) contato = await store.ensureContact(phone);
+  if (!contato?.id) throw new Error('Não foi possível carregar o contato do CRM.');
+
+  const via = templateSender ? 'template' : 'text';
   let pendente;
   try {
-    pendente = await store.recordPending({ contactId: contato.id, idempotencyKey, phoneNumberId });
+    pendente = await store.recordPending({
+      contactId: contato.id,
+      idempotencyKey,
+      phoneNumberId,
+      messageType: via === 'template' ? 'template' : 'text',
+      templateName: via === 'template' ? 'fluxo_codigo_acesso' : null,
+    });
   } catch (error) {
     if (String(error?.code || '').includes('23505')) {
       return { ok: false, status: 409, error: 'send_in_progress', code: 'send_pending' };
@@ -257,11 +294,15 @@ export async function sendVerificationCode({
   if (!pendente?.id) throw new Error('Não foi possível registrar o envio do código.');
 
   try {
-    const wamid = await sendText(phone, verificationMessageText({ code, purpose }));
+    const wamid = templateSender
+      ? await templateSender(phone, code)
+      : await sendText(phone, verificationMessageText({ code, purpose }));
     if (!wamid) throw new Error('A Meta não confirmou o identificador da mensagem.');
     await store.markSent(idempotencyKey, wamid);
-    return { ok: true, sent: true };
+    return { ok: true, sent: true, via };
   } catch (error) {
+    // Sem fallback template->texto depois de chamar a Meta: se ela
+    // aceitou e a resposta se perdeu, reenviar duplicaria o código.
     await store.markFailed(idempotencyKey, error).catch(() => null);
     return {
       ok: false,
