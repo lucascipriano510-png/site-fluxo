@@ -2774,7 +2774,7 @@ function App() {
       <UserDrawerOverlay {...{ accountToken, authForm, authLoading, authMode, config, drawerTab, handleAuthSubmit, handleSearchMyOrders, myOrdersLoading, myOrdersResults, recoveryToShow, sairDaConta, saveUserProfile, setAuthForm, setAuthMode, setCurrentLead, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setRecoveryToShow, setShowUserDrawer, showToast, showUserDrawer, userProfile, viewportOverlayStyle, viewportPanelMaxHeight }} />
 
       {/* ── Quick Menu Drawer ── */}
-      <QuickMenuOverlay {...{ categories, categorySizesMap, config, expandedSizeCategory, handleOpenUserDrawer, kitsOnly, noveltyMode, products, searchQuery, selectedBrand, selectedCategory, selectedSize, setExpandedSizeCategory, setKitsOnly, setNoveltyMode, setSearchQuery, setSelectedCategory, setSelectedSize, setSelectedSubcategory, setShowQuickMenu, setShowSizeFilter, showQuickMenu, showSizeFilter }} />
+      <QuickMenuOverlay {...{ categories, categorySizesMap, config, expandedSizeCategory, handleOpenUserDrawer, kitsOnly, noveltyMode, products, searchQuery, selectedBrand, selectedCategory, selectedSize, setExpandedSizeCategory, setKitsOnly, setNoveltyMode, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedSize, setSelectedSubcategory, setShowQuickMenu, setShowSizeFilter, showQuickMenu, showSizeFilter }} />
 
       <GlobalStyles />
     </div>

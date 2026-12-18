@@ -51,7 +51,7 @@ const QuickMenuOverlay = ({
     cur.count += 1;
     if (!cur.image && p.image) cur.image = p.image;
   });
-  const goCatalog = () => { setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); };
+  const goCatalog = () => { setShowQuickMenu(false); setTimeout(() => (document.getElementById('products-grid-anchor') || document.getElementById('catalog-section'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); };
   return (
 <AnimatePresence>
         {showQuickMenu && (
@@ -85,7 +85,7 @@ const QuickMenuOverlay = ({
                     placeholder="Peça ou marca" aria-label="Buscar peça, marca ou tamanho"
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') { setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } }}
+                    onKeyDown={e => { if (e.key === 'Enter') goCatalog(); }}
                     className="w-full bg-gunmetal border border-white/10 rounded-2xl py-4 pl-12 pr-10 text-[16px] font-bold text-white outline-none focus:border-flux/40"
                   />
                   {searchQuery && (
@@ -98,9 +98,9 @@ const QuickMenuOverlay = ({
                 {/* Bloco B — Atalhos de descoberta */}
                 <div className="grid grid-cols-3 gap-2">
                   {[
-                    { Icon: Flame, label: 'Novidades', active: noveltyMode, action: () => { setNoveltyMode(true); setSelectedCategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } },
-                    { Icon: Star, label: 'Ver tudo', active: !noveltyMode && !kitsOnly && selectedCategory === 'TODOS' && selectedSize === 'TODOS', action: () => { setSelectedCategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setNoveltyMode(false); setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } },
-                    { Icon: Zap, label: 'Kits', active: kitsOnly, action: () => { setKitsOnly(true); setNoveltyMode(false); setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } },
+                    { Icon: Flame, label: 'Novidades', active: noveltyMode, action: () => { setNoveltyMode(true); setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setSearchQuery(''); goCatalog(); } },
+                    { Icon: Star, label: 'Ver tudo', active: !noveltyMode && !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && selectedSize === 'TODOS' && !searchQuery, action: () => { setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setNoveltyMode(false); setSearchQuery(''); goCatalog(); } },
+                    { Icon: Zap, label: 'Kits', active: kitsOnly, action: () => { setKitsOnly(true); setNoveltyMode(false); setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setSearchQuery(''); goCatalog(); } },
                   ].map(({ Icon, label, active, action }) => (
                     <button key={label} type="button" onClick={action} className={`bg-gunmetal border rounded-2xl py-3 flex flex-col items-center gap-1.5 touch-manipulation active:scale-95 transition-transform ${active ? 'border-flux/50' : 'border-white/10'}`}>
                       <Icon size={18} className={active ? 'text-flux' : 'text-zinc-400'} strokeWidth={2.2} />
@@ -120,7 +120,8 @@ const QuickMenuOverlay = ({
                         <button
                           key={brand}
                           type="button"
-                          onClick={() => { setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand); setSelectedCategory('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setNoveltyMode(false); goCatalog(); }}
+                          onClick={() => { setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand); setSelectedCategory('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setNoveltyMode(false); setSearchQuery(''); goCatalog(); }}
+                          data-testid={`menu-brand-${brand}`}
                           className={`min-h-[44px] px-3.5 rounded-full border touch-manipulation active:scale-95 transition-transform flex items-center gap-1.5 ${selectedBrand === brand ? 'bg-white border-white' : 'bg-gunmetal border-white/10'}`}
                         >
                           <span className={`text-[11px] font-black uppercase tracking-wide ${selectedBrand === brand ? 'text-zinc-950' : 'text-white'}`}>{brand}</span>
@@ -162,7 +163,7 @@ const QuickMenuOverlay = ({
                                   <button
                                     key={sz}
                                     type="button"
-                                    onClick={() => { setSelectedCategory(cat); setSelectedSize(sz); setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); }}
+                                    onClick={() => { setSelectedCategory(cat); setSelectedSize(sz); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setKitsOnly(false); setNoveltyMode(false); setSearchQuery(''); goCatalog(); }}
                                     className={`px-3 py-1.5 rounded-lg text-[11px] font-black border touch-manipulation transition-all ${selectedSize === sz && selectedCategory === cat ? 'bg-white text-zinc-950 border-white' : 'bg-zinc-800 border-white/10 text-zinc-400'}`}
                                   >
                                     {sz}
@@ -187,7 +188,7 @@ const QuickMenuOverlay = ({
                       <button
                         key={cat}
                         type="button"
-                        onClick={() => { setSelectedCategory(cat); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setNoveltyMode(false); goCatalog(); }}
+                        onClick={() => { setSelectedCategory(cat); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setNoveltyMode(false); setKitsOnly(false); setSearchQuery(''); goCatalog(); }}
                         className={`w-full flex items-center gap-3 bg-gunmetal/50 rounded-2xl pl-2 pr-4 py-2 touch-manipulation active:scale-[0.98] transition-transform border ${selectedCategory === cat ? 'border-flux/30' : 'border-transparent'}`}
                       >
                         {catInfo[cat]?.image ? (
