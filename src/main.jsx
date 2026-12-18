@@ -12,12 +12,29 @@ function AppWithBootShellRelease({ Component }) {
     const html = document.documentElement;
     const shell = document.getElementById("boot-shell");
     if (!html.classList.contains("boot-shell-active")) return;
-    if (shell) {
-      shell.setAttribute("aria-hidden", "true");
-      shell.classList.add("boot-shell-exiting");
-    }
-    html.classList.remove("boot-shell-active");
-    if (shell) window.setTimeout(() => shell.remove(), 220);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      // Dois frames com o App já pintado sob o shell: a troca é crossfade
+      // entre réplica e site idênticos, nunca um salto de layout.
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+        if (shell) {
+          shell.setAttribute("aria-hidden", "true");
+          shell.classList.add("boot-shell-exiting");
+        }
+        html.classList.remove("boot-shell-active");
+        if (shell) window.setTimeout(() => shell.remove(), 220);
+      }));
+    };
+    // Fonte trocando depois da revelação = texto pulando na frente do
+    // cliente. Espera a fonte (teto 900ms pra nunca travar a loja).
+    if (document.fonts && document.fonts.ready) {
+      Promise.race([
+        document.fonts.ready,
+        new Promise((resolve) => window.setTimeout(resolve, 900)),
+      ]).then(release).catch(release);
+    } else release();
   }, []);
   return <Component />;
 }
@@ -44,18 +61,12 @@ function startApp() {
 }
 
 function startAfterFirstPaint() {
-  const startWhenIdle = () => {
-    if ("requestIdleCallback" in window) {
-      window.requestIdleCallback(startApp, { timeout: 1200 });
-    } else {
-      window.setTimeout(startApp, 300);
-    }
-  };
-
+  // Shell pintado (2 frames) -> bundle já. Esperar idle só atrasava a
+  // interatividade sem ganho visual: o shell é réplica do site montado.
   if (window.requestAnimationFrame) {
-    window.requestAnimationFrame(() => window.requestAnimationFrame(startWhenIdle));
+    window.requestAnimationFrame(() => window.requestAnimationFrame(startApp));
   } else {
-    window.setTimeout(startApp, 300);
+    window.setTimeout(startApp, 50);
   }
 }
 
