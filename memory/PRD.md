@@ -14,7 +14,6 @@ O usuário tinha várias falhas acumuladas no seu site catálogo:
 - **Tabelas:**
   - `products` — `id, sku, name, price, category, image, stock, sales, sizes (jsonb), featured, updated_at`
   - `orders` — `id, order_number, name, phone, items (jsonb), value, status, created_at`
-- **Credenciais admin:** user `Fluxo034` / senha `METODOFLUXO` (gesto duplo-toque no footer abre login)
 
 ## Correções aplicadas (22/04/2026)
 ### Passo 1 — Checkout / Supabase / WhatsApp

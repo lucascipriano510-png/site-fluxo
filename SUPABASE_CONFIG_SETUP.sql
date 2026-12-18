@@ -5,8 +5,8 @@
 -- 1. Abra https://supabase.com/dashboard/project/tapgnlrjhrhewqlpahvg/sql/new
 -- 2. Cole TODO este arquivo e clique em "Run"
 -- 3. Vá em Authentication → Users → "Add user" e cadastre:
---        Email: lucascipriano510@gmail.com
---        Password: METODOFLUXO
+--        Email: <email do admin, fora do repo>
+--        Password: <definir no painel, nunca no repo; rotacionada em 2026-12-17 apos exposicao>
 --        Auto Confirm User: ✅ marcado
 -- =====================================================================
 

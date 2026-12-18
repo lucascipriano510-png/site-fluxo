@@ -241,7 +241,7 @@ const MAX_MEDIA_BYTES = 4 * 1024 * 1024; // Teto do proxy de mídia (resposta da
 // contexto da conversa (nunca pede escrito — ordem da Vitoria,
 // 2026-12-17) sem quebrar o atendimento.
 async function handleMediaDownload(req, res) {
-  if ((req.headers['x-webhook-secret'] || '') !== agentSecret()) {
+  if (!agentSecret() || (req.headers['x-webhook-secret'] || '') !== agentSecret()) {
     return sendJson(res, 401, { error: 'Unauthorized.' });
   }
   const query = Object.fromEntries(new URL(req.url || '/', 'https://localhost').searchParams.entries());
@@ -325,10 +325,10 @@ async function handleMediaAnalysis(res, body) {
 }
 
 function agentSecret() {
-  // Mesmo segredo da webhook-meta. Ele já circula no código do site
-  // (src/lib/capi.js), então o fallback mantém o mesmo nível de sigilo
-  // atual; o ideal é configurar META_WEBHOOK_SECRET no Vercel.
-  return process.env.META_WEBHOOK_SECRET || 'METODOFLUXO';
+  // Segredo só por env (Vercel META_WEBHOOK_SECRET). Sem fallback em código:
+  // o fallback antigo era a credencial exposta no repo (rotacionado 2026-12-17).
+  // Sem env, a rota fecha (fail-closed nas checagens acima).
+  return process.env.META_WEBHOOK_SECRET || '';
 }
 
 function metaMessageId(payload) {
@@ -345,7 +345,7 @@ export default async function handler(req, res) {
     return handlePending(res);
   }
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
-  if ((req.headers['x-webhook-secret'] || '') !== agentSecret()) {
+  if (!agentSecret() || (req.headers['x-webhook-secret'] || '') !== agentSecret()) {
     return sendJson(res, 401, { error: 'Unauthorized.' });
   }
 

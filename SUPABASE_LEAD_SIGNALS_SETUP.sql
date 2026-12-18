@@ -38,7 +38,7 @@ create index if not exists idx_lead_signals_product_views_recent
   on public.site_lead_signals (created_at desc, product_id)
   where event = 'produto_visto' and product_id is not null;
 
--- RLS: o site insere com a anon key (igual aos pedidos). Liberar só INSERT + SELECT.
+-- RLS: site insere com anon key; leitura só do admin (PII). Contagem agregada via funcao security definer.
 alter table public.site_lead_signals enable row level security;
 
 do $$
@@ -47,14 +47,14 @@ begin
     create policy lead_signals_insert on public.site_lead_signals for insert to anon, authenticated with check (true);
   end if;
   if not exists (select 1 from pg_policies where tablename='site_lead_signals' and policyname='lead_signals_select') then
-    create policy lead_signals_select on public.site_lead_signals for select to anon, authenticated using (true);
+    create policy lead_signals_select on public.site_lead_signals for select to authenticated using (auth.uid() = '4a7db6e4-766d-4bd1-9db1-d0494a1b9f25'::uuid);
   end if;
 end $$;
 
 -- Contagem agregada usada apenas quando "Mais vistos" está ativo no catálogo.
 create or replace function public.get_catalog_product_view_counts(p_days integer default 30)
 returns table(product_id text, view_count bigint)
-language sql stable security invoker
+language sql stable security definer
 set search_path = public
 as $$
   select s.product_id, count(*)::bigint as view_count
@@ -67,3 +67,9 @@ $$;
 
 revoke all on function public.get_catalog_product_view_counts(integer) from public;
 grant execute on function public.get_catalog_product_view_counts(integer) to anon, authenticated;
+
+-- Fechamento 2026-12-17: anon nao le PII.
+revoke select, update, delete on public.site_lead_signals from anon;
+revoke all on public.site_lead_signals from public;
+grant insert on public.site_lead_signals to anon, authenticated;
+grant select, update, delete on public.site_lead_signals to authenticated;
