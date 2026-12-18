@@ -170,8 +170,8 @@ function normalizeVerifyCode(value: unknown): string | null {
 
 // HMAC com chave derivada da service key (espelho de
 // server/phoneVerification.js — mudou lá, muda aqui).
-async function hmacHex(label: string, message: string): Promise<string> {
-  const material = await crypto.subtle.digest('SHA-256', enc.encode(`${SERVICE_KEY}::${label}`))
+async function hmacHex(label: string, message: string, base = SERVICE_KEY): Promise<string> {
+  const material = await crypto.subtle.digest('SHA-256', enc.encode(`${base}::${label}`))
   const key = await crypto.subtle.importKey('raw', material, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
   const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(message)))
   return [...sig].map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -192,9 +192,13 @@ function timingSafeEqHex(a: string, b: string) {
 // POST server-to-server assinado; nunca é logado nem volta ao site.
 async function enviaCodigoWhatsApp(phone: string, purpose: string, code: string) {
   const timestamp = Date.now()
+  // Segredo compartilhado dedicado: a service key injetada aqui pode
+  // ser a chave nova (sb_secret) e a env da Vercel a legada — assinar
+  // com ela gerava 401 no endpoint (2026-12-18).
   const signature = await hmacHex(
     'site-account-verify-send-v1',
     `${timestamp}.${phone}.${purpose}.${code}`,
+    Deno.env.get('VERIFY_SEND_SECRET') ?? SERVICE_KEY,
   )
   let response: Response
   try {

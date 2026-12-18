@@ -471,14 +471,19 @@ async function handleVerificationCodeSend(req, res) {
     return sendJson(res, 503, { ok: false, error: 'verification_send_not_configured' });
   }
   const signature = String(req.headers['x-fluxo-verify-signature'] || '');
-  const autorizado = verifyVerificationSendSignature({
-    serviceRoleKey,
+  // A Edge Function assina com VERIFY_SEND_SECRET (segredo compartilhado
+  // dedicado); a service key injetada no Supabase pode ser a chave nova
+  // (sb_secret) enquanto a env da Vercel guarda a legada — strings
+  // diferentes, HMAC não bate (401 em 2026-12-18). Aceita as duas bases.
+  const bases = [process.env.META_WEBHOOK_SECRET, serviceRoleKey].filter(Boolean);
+  const autorizado = bases.some((base) => verifyVerificationSendSignature({
+    serviceRoleKey: base,
     timestamp: req.headers['x-fluxo-verify-timestamp'],
     phone,
     purpose,
     code,
     signature,
-  });
+  }));
   if (!autorizado) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
 
   try {
