@@ -72,3 +72,9 @@ function startAfterFirstPaint() {
 
 if (hasBootShell) startAfterFirstPaint();
 else startApp();
+
+// PWA seguro (passo 8): SW network-first, dado nunca em cache. Import
+// dinâmico fora do caminho crítico; registro só após load+idle.
+import("./lib/registerServiceWorker.js")
+  .then((m) => m.registerServiceWorker())
+  .catch(() => {});

@@ -77,9 +77,12 @@
         }
       } catch (e) { /* o shell é um ganho progressivo */ }
     </script>
-    <!-- PWA instalável (manifest só — SEM service worker de propósito: cache de SW
-         já causou site desatualizado neste projeto; o ganho aqui é o "instalar app"
-         com ícone/standalone, sem risco de servir versão velha) -->
+    <!-- PWA instalável + SW SEGURO (passo 8, 18/12): public/sw.js é
+         network-first pra HTML e NEM intercepta dado (Supabase//api) —
+         preço/estoque sempre da rede, nunca de cache. Cache só de assets
+         com hash e imagens (SWR). Registro em src/lib/registerServiceWorker.js,
+         após load+idle. O medo antigo (SW servindo versão velha/esgotado)
+         fica travado por desenho, não por ausência de SW. -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/og-image.jpg" />
