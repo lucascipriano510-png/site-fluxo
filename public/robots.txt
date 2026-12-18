@@ -2,4 +2,27 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
+# Crawlers de IA liberados (2026-12-17): a loja quer ser encontrada pelo
+# agente do cliente. Catálogo estruturado em /catalogo-agente.json e
+# /llms.txt. /api/ segue fechado pra todo mundo.
+User-agent: meta-externalagent
+Allow: /
+Disallow: /api/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /api/
+
 Sitemap: https://www.fluxooutlet.com.br/sitemap.xml

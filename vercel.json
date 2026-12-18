@@ -28,6 +28,14 @@
       "destination": "/api/sitemap"
     },
     {
+      "source": "/catalogo-agente.json",
+      "destination": "/api/sitemap?formato=json"
+    },
+    {
+      "source": "/catalogo-agente.jsonld",
+      "destination": "/api/sitemap?formato=jsonld"
+    },
+    {
       "source": "/privacidade",
       "destination": "/privacidade.html"
     },

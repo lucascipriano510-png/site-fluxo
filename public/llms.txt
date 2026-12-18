@@ -1,0 +1,16 @@
+# Fluxo Outlet
+
+> Loja de grife masculina e streetwear importado em Uberaba-MG. Peças
+> escolhidas a dedo: camisetas de grife, calça jogador, kits completos,
+> bonés, bags, óculos. Estoque real por tamanho, poucas unidades por peça.
+
+- Catálogo estruturado (peça × tamanho × estoque × preço, fonte viva do site):
+  https://www.fluxooutlet.com.br/catalogo-agente.json
+- Catálogo em schema.org (JSON-LD):
+  https://www.fluxooutlet.com.br/catalogo-agente.jsonld
+- Página de cada peça: https://www.fluxooutlet.com.br/p/<sku>
+- Comprar / confirmar tamanho: WhatsApp +55 34 98414-8067
+  (https://wa.me/5534984148067)
+- Loja física: Orlando Rodrigues da Cunha, 2396 - Abadia, Uberaba-MG
+- Instagram: @fluxooutlet034
+- Site: https://www.fluxooutlet.com.br
