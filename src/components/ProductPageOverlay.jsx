@@ -200,7 +200,9 @@ const ProductPageOverlay = ({
             ? { label: pluralCat(selectedProduct.category), onClick: () => goCategory(selectedProduct.category) } : null,
           selectedProduct.subcategory
             ? { label: selectedProduct.subcategory, onClick: () => goCategory(selectedProduct.category, selectedProduct.subcategory) } : null,
-          { label: selectedProduct.name, current: true },
+          // Sem o nome da peça no caminho: repete o H1 logo abaixo, truncava
+          // no mobile ("CAL…") e no desktop era espremido a 0px pelo flex,
+          // sobrando um ponto solto no fim.
         ].filter(Boolean);
         const renderBreadcrumb = (className) => (
           <nav
@@ -211,13 +213,9 @@ const ProductPageOverlay = ({
             {crumbs.map((c, i) => (
               <React.Fragment key={i}>
                 {i > 0 && (
-                  // No mobile o nome da peça sai do caminho (repete o H1 logo
-                  // abaixo e truncava em "CAL…"); separador dele sai junto.
-                  <span className={`${c.current ? 'hidden lg:inline ' : ''}text-[13px] font-black select-none leading-none`} style={{ color: 'var(--text-muted)' }}>.</span>
+                  <span className="text-[13px] font-black select-none leading-none" style={{ color: 'var(--text-muted)' }}>.</span>
                 )}
-                {c.current
-                  ? <span className="hidden lg:inline text-[13px] font-black uppercase tracking-[0.18em] max-w-[200px] truncate leading-none min-w-0" style={{ color: 'var(--text-secondary)' }}>{c.label}</span>
-                  : <button
+                {<button
                       onClick={c.onClick}
                       className="text-[13px] font-black uppercase tracking-[0.18em] leading-none transition-colors hover:text-white active:text-white touch-manipulation shrink-0 whitespace-nowrap"
                       style={{ color: 'var(--text-secondary)' }}
