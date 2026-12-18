@@ -6,14 +6,20 @@
 //   GET  /functions/v1/mercado-pago
 //        -> health: { ok, configured } (nunca expõe segredo)
 //   POST /functions/v1/mercado-pago  { action: "create_preference",
-//                                      order_number, phone, method }
+//                                      order_number, phone, method,
+//                                      account_token }
+//        TRAVA PRÉ-PAGAMENTO: exige token de conta válido, telefone
+//        verificado (phone_verified_at) e telefone do pedido == conta;
+//        carimba orders.account_id ANTES da reserva. Sem isso, 401/403
+//        e nenhuma cobrança nasce. WhatsApp não passa por aqui.
 //        method: "pix" (5% off sobre o valor do pedido) | "card"
 //                (crédito em até 2x, sem prometer acima disso)
 //        -> { ok, init_point, preference_id, amount, method,
 //             reserved_until, order_number }
 //   POST /functions/v1/mercado-pago  { action: "status",
-//                                      order_number, phone }
-//        -> { ok, payment_status, paid, order_status, amount, method }
+//                                      order_number, phone, account_token }
+//        -> recibo autenticado { ok, paid, paid_at, amount, method,
+//             items, value, reserved_until, order_status }
 //   POST /functions/v1/mercado-pago?webhook=1   (notification_url do MP)
 //        Valida x-signature (se MP_WEBHOOK_SECRET existir), RECONSULTA o
 //        pagamento em GET /v1/payments/:id, confere external_reference e
@@ -72,11 +78,63 @@ function digits(raw: unknown): string {
   return String(raw ?? '').replace(/\D/g, '');
 }
 
-// Telefone comparável: só dígitos, sem o 55 do país quando presente.
+// Telefone canônico BR: DDD + número (espelho de
+// server/phoneVerification.js — mudou lá, muda aqui).
 function phoneKey(raw: unknown): string {
-  const d = digits(raw);
-  if (d.startsWith('55') && d.length >= 12) return d.slice(2);
+  let d = digits(raw);
+  if ((d.length === 12 || d.length === 13) && d.startsWith('55')) d = d.slice(2);
+  if (d.length === 10 && /^[6789]/.test(d.slice(2))) d = `${d.slice(0, 2)}9${d.slice(2)}`;
   return d;
+}
+function phoneVariants(raw: unknown): string[] {
+  const canon = phoneKey(raw);
+  if (!canon) return [];
+  const out = new Set([canon, `55${canon}`]);
+  if (canon.length === 11 && canon[2] === '9') {
+    const sem9 = canon.slice(0, 2) + canon.slice(3);
+    out.add(sem9);
+    out.add(`55${sem9}`);
+  }
+  return [...out];
+}
+
+// Token da conta (site-account): payload HMAC-SHA256 com chave derivada
+// da service key. Espelho da validação de lá — sem token válido, sem
+// pagamento online e sem recibo.
+const b64urlDecode = (str: string) =>
+  atob(str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (str.length % 4)) % 4));
+async function phoneFromAccountToken(token: unknown): Promise<string | null> {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  if (!serviceKey) return null;
+  const [payload, sigPart] = token.split('.');
+  let sig: Uint8Array;
+  try { sig = Uint8Array.from(b64urlDecode(sigPart), (c) => c.charCodeAt(0)); } catch { return null; }
+  const material = await crypto.subtle.digest(
+    'SHA-256', new TextEncoder().encode(serviceKey + '::site-account-v1'));
+  const key = await crypto.subtle.importKey(
+    'raw', material, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('HMAC', key, sig, new TextEncoder().encode(payload));
+  if (!ok) return null;
+  try {
+    const data = JSON.parse(b64urlDecode(payload));
+    if (!data?.p || Date.now() > Number(data.exp)) return null;
+    return phoneKey(String(data.p));
+  } catch { return null; }
+}
+
+// Conta dona do token. phone_verified_at ausente (migration
+// pré-pagamento não rodou) = verificationAvailable false -> trava
+// fecha (503), nunca libera pagamento sem verificação.
+async function findAccount(admin: any, phone: string) {
+  const variants = phoneVariants(phone);
+  const full = await admin.from('site_accounts')
+    .select('id, name, phone, phone_verified_at').in('phone', variants).limit(1).maybeSingle();
+  if (!full.error) return full.data ? { ...full.data, verificationAvailable: true } : null;
+  const legacy = await admin.from('site_accounts')
+    .select('id, name, phone').in('phone', variants).limit(1).maybeSingle();
+  if (legacy.error || !legacy.data) return null;
+  return { ...legacy.data, phone_verified_at: null, verificationAvailable: false };
 }
 
 // ISO 8601 com offset -03:00 (America/Sao_Paulo, sem horário de verão),
@@ -131,16 +189,23 @@ function adminClient() {
 // (5 dígitos sorteados no checkout), por isso o telefone desempata e, em
 // empate restante, vale o mais recente ainda pagável.
 async function findOrder(admin: any, orderNumber: string, phone: string) {
-  const { data, error } = await admin
-    .from('orders')
-    .select(
-      'id, order_number, name, phone, items, value, status, payment_provider,' +
-        'payment_method, payment_status, payment_preference_id, payment_init_point,' +
-        'payment_id, payment_amount, payment_reserved_until, paid_at, created_at',
-    )
+  const baseSelect =
+    'id, order_number, name, phone, items, value, status, payment_provider,' +
+    'payment_method, payment_status, payment_preference_id, payment_init_point,' +
+    'payment_id, payment_amount, payment_reserved_until, paid_at, created_at';
+  let result = await admin.from('orders')
+    .select(`${baseSelect}, account_id, checkout_request_id`)
     .eq('order_number', orderNumber)
     .order('created_at', { ascending: false })
     .limit(20);
+  if (result.error) {
+    // Migration pré-pagamento ainda não rodou: lê sem as colunas novas.
+    result = await admin.from('orders').select(baseSelect)
+      .eq('order_number', orderNumber)
+      .order('created_at', { ascending: false })
+      .limit(20);
+  }
+  const { data, error } = result;
   if (error) throw new Error(`orders_read_failed: ${error.message}`);
   const wanted = phoneKey(phone);
   const matches = (data || []).filter((o: any) => phoneKey(o.phone) === wanted);
@@ -186,6 +251,44 @@ async function createPreference(body: any) {
     return json({ error: 'order_read_failed' }, 500);
   }
   if (!order) return json({ error: 'order_not_found' }, 404);
+
+  // --- Trava pré-pagamento (conta + telefone verificado) -----------
+  // Pix/cartão só pra conta logada com posse do número provada no
+  // WhatsApp e telefone do pedido igual ao da conta. Falha fechada:
+  // sem migration/verificação, nenhuma cobrança nasce (WhatsApp segue).
+  const tokenPhone = await phoneFromAccountToken(body?.account_token);
+  if (!tokenPhone) {
+    return json({ error: 'account_required', message: 'Entre na sua conta pra pagar online.' }, 401);
+  }
+  const account = await findAccount(admin, tokenPhone).catch(() => null);
+  if (!account) return json({ error: 'account_not_found' }, 401);
+  if (!account.verificationAvailable) {
+    return json({ error: 'verification_not_configured', message: 'Pagamento online ainda não liberado.' }, 503);
+  }
+  if (phoneKey(account.phone) !== tokenPhone) {
+    return json({ error: 'phone_mismatch', message: 'O telefone da conta não confere.' }, 403);
+  }
+  if (!account.phone_verified_at) {
+    return json({ error: 'phone_not_verified', message: 'Confirme seu número no WhatsApp pra pagar online.' }, 403);
+  }
+  if (phoneKey(order.phone) !== phoneKey(account.phone) || phoneKey(phone) !== phoneKey(account.phone)) {
+    return json({ error: 'phone_mismatch', message: 'O telefone do pedido é diferente do telefone da conta.' }, 403);
+  }
+  if (order.account_id && String(order.account_id) !== String(account.id)) {
+    return json({ error: 'phone_mismatch', message: 'Este pedido pertence a outra conta.' }, 403);
+  }
+  // Carimba o dono ANTES da reserva: recibo/Meus Pedidos leem por
+  // account_id e pedido pago nunca fica órfão de conta.
+  if (!order.account_id) {
+    const { error: stampError } = await admin.from('orders')
+      .update({ account_id: account.id }).eq('id', order.id);
+    if (stampError) {
+      console.error('[mercado-pago] carimbo account_id falhou', stampError.message);
+      return json({ error: 'verification_not_configured', message: 'Pagamento online ainda não liberado.' }, 503);
+    }
+    order.account_id = account.id;
+  }
+
   if (order.paid_at || order.payment_status === 'approved') {
     return json({ error: 'already_paid', message: 'Pedido já pago' }, 409);
   }
@@ -452,11 +555,20 @@ async function createPreference(body: any) {
 async function paymentStatus(body: any) {
   const orderNumber = String(body?.order_number ?? '').trim().slice(0, 40);
   const phone = digits(body?.phone);
-  if (!orderNumber || phone.length < 10) return json({ error: 'invalid_request' }, 400);
+  if (!orderNumber) return json({ error: 'invalid_request' }, 400);
+  // Recibo é autenticado: só o dono da conta lê o próprio pagamento.
+  const tokenPhone = await phoneFromAccountToken(body?.account_token);
+  if (!tokenPhone) return json({ error: 'account_required' }, 401);
   const admin = adminClient();
   if (!admin) return json({ error: 'server_not_configured' }, 500);
-  const order = await findOrder(admin, orderNumber, phone).catch(() => null);
+  const account = await findAccount(admin, tokenPhone).catch(() => null);
+  if (!account) return json({ error: 'account_not_found' }, 401);
+  const order = await findOrder(admin, orderNumber, phone || tokenPhone).catch(() => null);
   if (!order) return json({ error: 'order_not_found' }, 404);
+  const ownsOrder =
+    (order.account_id && String(order.account_id) === String(account.id)) ||
+    phoneKey(order.phone) === phoneKey(account.phone);
+  if (!ownsOrder) return json({ error: 'order_not_found' }, 404);
   return json({
     ok: true,
     order_number: order.order_number,
@@ -464,6 +576,8 @@ async function paymentStatus(body: any) {
     payment_status: order.payment_status,
     payment_method: order.payment_method,
     amount: order.payment_amount != null ? Number(order.payment_amount) : null,
+    value: order.value != null ? Number(order.value) : null,
+    items: parseItems(order.items),
     paid: !!order.paid_at,
     paid_at: order.paid_at,
     reserved_until: order.payment_reserved_until,
