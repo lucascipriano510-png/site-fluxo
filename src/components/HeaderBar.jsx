@@ -131,7 +131,7 @@ const HeaderBar = ({
           </button>
 
           {/* SEARCH — mobile: ícone à esquerda, desktop: some (busca está no main) */}
-          <button aria-label="Abrir menu" className="w-11 h-11 -ml-2 flex items-center justify-center text-zinc-300 hover:text-white shrink-0 touch-manipulation lg:hidden order-first rounded-full active:bg-white/10" onClick={() => setShowQuickMenu(true)} data-testid="btn-header-menu"><Menu size={24} /></button>
+          <button aria-label="Abrir menu" aria-haspopup="dialog" className="w-11 h-11 -ml-2 flex items-center justify-center text-zinc-300 hover:text-white shrink-0 touch-manipulation lg:hidden order-first rounded-full active:bg-white/10" onClick={() => setShowQuickMenu(true)} data-testid="btn-header-menu"><Menu size={24} /></button>
 
           {/* NAV desktop — categorias horizontais */}
           <nav className="hidden lg:flex flex-1 items-center justify-center gap-7 px-8 overflow-x-auto no-scrollbar">
@@ -177,7 +177,7 @@ const HeaderBar = ({
                 </button>
               );
             })()}
-            <button onClick={() => setShowCart(true)} data-testid="btn-header-cart" className="relative p-2 touch-manipulation">
+            <button onClick={() => setShowCart(true)} data-testid="btn-header-cart" aria-label="Abrir sacola" aria-haspopup="dialog" className="relative p-2 touch-manipulation">
               <motion.div
                 animate={cartBounce ? { scale: [1, 1.3, 0.9, 1.1, 1], rotate: [0, -8, 6, -3, 0] } : { scale: 1 }}
                 transition={{ duration: 0.4, ease: 'easeOut' }}

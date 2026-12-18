@@ -31,10 +31,7 @@ import { fetchOrders } from './lib/orders';
 import { requestStockAlert, fetchStockAlerts } from './lib/stockAlerts';
 import { buildSizeGrid } from './lib/sizeGrid';
 import { supabase } from './lib/supabaseClient';
-import { getSessionToken, saveSession, clearSession, registerAccount, loginAccount, recoverAccount, fetchAccountOrders, fetchAccountProfile } from './lib/account';
-import { canonicalPhoneBR } from './lib/phone';
-import { decidePaymentGate } from './lib/paymentGate';
-import { createPaymentPreference, fetchPaymentStatus } from './lib/payment';
+import { getSessionToken, saveSession, clearSession, registerAccount, loginAccount, recoverAccount, fetchAccountOrders } from './lib/account';
 import { fetchSiteConfig, upsertSiteConfig, DEFAULT_CONFIG as SITE_DEFAULT_CONFIG } from './lib/siteConfig';
 import { createMetaEventId } from './lib/capi';
 import { initMetaPixel, trackEvent, getMetaBrowserParams, getStoredUtm, markOwnerDevice } from './lib/metaPixel';
@@ -116,7 +113,6 @@ import ProductPageOverlay from './components/ProductPageOverlay';
 import CartOverlay from './components/CartOverlay';
 import LeadModalOverlay from './components/LeadModalOverlay';
 import MyOrdersOverlay from './components/MyOrdersOverlay';
-import PaymentReceiptOverlay from './components/PaymentReceiptOverlay';
 import UserDrawerOverlay from './components/UserDrawerOverlay';
 import QuickMenuOverlay from './components/QuickMenuOverlay';
 import GlobalStyles from './components/GlobalStyles';
@@ -742,14 +738,9 @@ function App() {
   // Código de recuperação recém-gerado: mostrado UMA vez, até o cliente confirmar
   const [recoveryToShow, setRecoveryToShow] = useState(null);
 
-  // Perfil da conta logada (inclui phone_verified_at). null = ainda não
-  // conferido no servidor; o gate do pagamento confere antes de decidir.
-  const [accountProfile, setAccountProfile] = useState(null);
-
   const entrarNaConta = ({ token, profile }) => {
     saveSession(token);
     setAccountToken(token);
-    setAccountProfile(profile || null);
     saveUserProfile({ ...(userProfile || {}), name: profile.name, phone: profile.phone });
     setAuthForm({ phone: '', name: '', password: '', recovery: '' });
   };
@@ -757,21 +748,8 @@ function App() {
   const sairDaConta = () => {
     clearSession();
     setAccountToken(null);
-    setAccountProfile(null);
     clearUserProfile();
   };
-
-  // Sessão restaurada: confere perfil/verificação no servidor uma vez.
-  // Backend antigo (sem phone_verified_at) devolve profile sem o campo:
-  // trata como não verificado e o gate resolve inline, sem quebrar.
-  useEffect(() => {
-    const token = getSessionToken();
-    if (!token) return;
-    fetchAccountProfile(token)
-      .then((data) => { if (data?.profile) setAccountProfile(data.profile); })
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const handleAuthSubmit = async () => {
     if (authLoading) return;
@@ -818,15 +796,6 @@ function App() {
   // e o aviso honesto quando o pagamento online não libera (pedido já registrado).
   const [finalizeMode, setFinalizeMode] = useState(null);
   const [checkoutPaymentNotice, setCheckoutPaymentNotice] = useState(null);
-  // Gate do pagamento online: passo inline no LeadModal quando falta
-  // conta/verificação/telefone igual. null = sem gate (WhatsApp nunca
-  // entra aqui; verificado+logado também não).
-  const [paymentGate, setPaymentGate] = useState(null);
-  const [gatePassword, setGatePassword] = useState('');
-  const [gateAuthMode, setGateAuthMode] = useState('signup');
-  // Idempotência do checkout: mesmo carrinho+telefone reutiliza
-  // request_id e número do pedido em retry (não duplica pedido).
-  const checkoutRequestRef = useRef(null);
   const featuredRailRef = useRef(null);
   const featuredPeekedRef = useRef(false);
   // Início do toque na galeria do produto aberto (swipe lateral troca a foto).
@@ -989,109 +958,30 @@ function App() {
     toastTimerRef.current = setTimeout(() => setToast(null), opts.duration || 3000);
   };
 
-  // Retorno do Mercado Pago (?pagamento=sucesso|pendente|falha&pedido=N):
-  // a URL NÃO é prova de pagamento. Abre o recibo, consulta o status
-  // AUTENTICADO com polling curto e só limpa a sacola com paid
-  // confirmado pelo servidor. Pendente/falha/indisponível mantêm a
-  // sacola e dizem a verdade.
-  const [paymentReceipt, setPaymentReceipt] = useState(null);
-  const [resumingOrder, setResumingOrder] = useState(null);
+  // Retorno do Mercado Pago (?pagamento=sucesso|pendente|falha): toast claro,
+  // limpa o parâmetro da URL e só esvazia a sacola se o pagamento aprovou —
+  // pendente/falha mantêm os itens pra não perder a compra.
   const pagamentoRetornoRef = useRef(false);
   useEffect(() => {
     if (pagamentoRetornoRef.current) return;
     pagamentoRetornoRef.current = true;
-    let cancelado = false;
-    (async () => {
-      try {
-        const url = new URL(window.location.href);
-        const retorno = String(url.searchParams.get('pagamento') || '').toLowerCase();
-        if (!['sucesso', 'pendente', 'falha'].includes(retorno)) return;
-        let pendente = null;
-        try { pendente = JSON.parse(sessionStorage.getItem('@fluxo-outlet:pending-payment') || 'null'); } catch {}
-        const orderNumber = String(url.searchParams.get('pedido') || pendente?.order_number || '');
-        url.searchParams.delete('pagamento');
-        url.searchParams.delete('pedido');
-        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-        if (retorno === 'falha') {
-          setPaymentReceipt({ status: 'failed', orderNumber });
-          return;
-        }
-        if (!orderNumber || !getSessionToken()) {
-          setPaymentReceipt({ status: 'unavailable', orderNumber });
-          return;
-        }
-        setPaymentReceipt({ status: 'confirming', orderNumber });
-        const tentativas = retorno === 'sucesso' ? 8 : 4;
-        for (let i = 0; i < tentativas && !cancelado; i += 1) {
-          try {
-            const data = await fetchPaymentStatus({
-              orderNumber,
-              phone: pendente?.phone || accountProfile?.phone || userProfile?.phone || '',
-              accountToken: getSessionToken(),
-            });
-            if (data?.paid) {
-              try { sessionStorage.removeItem('@fluxo-outlet:pending-payment'); } catch {}
-              setCart([]);
-              setPaymentReceipt({ status: 'paid', orderNumber, data });
-              return;
-            }
-            if (i === tentativas - 1) {
-              setPaymentReceipt({ status: 'pending', orderNumber, data });
-              return;
-            }
-          } catch (e) {
-            if (e?.status === 401 || e?.status === 404) {
-              setPaymentReceipt({ status: 'unavailable', orderNumber });
-              return;
-            }
-            if (i === tentativas - 1) {
-              setPaymentReceipt({ status: 'unavailable', orderNumber });
-              return;
-            }
-          }
-          await new Promise((r) => setTimeout(r, 3000));
-        }
-      } catch { /* URL inválida: nada a fazer */ }
-    })();
-    return () => { cancelado = true; };
+    try {
+      const url = new URL(window.location.href);
+      const retorno = String(url.searchParams.get('pagamento') || '').toLowerCase();
+      if (!['sucesso', 'pendente', 'falha'].includes(retorno)) return;
+      url.searchParams.delete('pagamento');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      if (retorno === 'sucesso') {
+        setCart([]);
+        showToast('Pagamento aprovado! A loja te chama no WhatsApp pra combinar a retirada.', 'success', 6000);
+      } else if (retorno === 'pendente') {
+        showToast('Pagamento pendente — assim que confirmar, a loja te chama no WhatsApp. Não precisa pagar de novo.', 'success', 6000);
+      } else {
+        showToast('Pagamento não concluído. Sua sacola continua aqui — tenta de novo ou finaliza pelo WhatsApp.', 'error', 6000);
+      }
+    } catch { /* URL inválida: nada a fazer */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Retomar pagamento de reserva viva (Meus Pedidos/drawer): mesma
-  // preferência server-side, com a trava de conta verificada valendo.
-  const handleResumePayment = async (order) => {
-    if (!order?.order_number || resumingOrder) return;
-    setResumingOrder(order.order_number);
-    try {
-      const data = await createPaymentPreference({
-        orderNumber: order.order_number,
-        phone: accountProfile?.phone || userProfile?.phone || '',
-        method: order.payment_method === 'card' ? 'card' : 'pix',
-        accountToken: getSessionToken(),
-      });
-      const initPoint = String(data?.init_point || '');
-      let ok = false;
-      try { ok = new URL(initPoint).protocol === 'https:'; } catch { ok = false; }
-      if (!ok) throw new Error('sem init_point');
-      try {
-        sessionStorage.setItem('@fluxo-outlet:pending-payment', JSON.stringify({
-          order_number: order.order_number,
-          phone: accountProfile?.phone || userProfile?.phone || '',
-          method: order.payment_method || 'pix',
-        }));
-      } catch {}
-      window.location.assign(initPoint);
-    } catch (e) {
-      console.warn('[pagamento] retomar falhou:', e?.code || e?.message);
-      showToast(
-        e?.code === 'phone_not_verified'
-          ? 'Confirma seu número na conta pra pagar online.'
-          : 'Pagamento online ainda não liberado — fecha pelo WhatsApp que a gente resolve.',
-        'error', 5000,
-      );
-      setResumingOrder(null);
-    }
-  };
 
   const handleSecretDoubleTap = async (e) => {
     e.preventDefault();
@@ -1627,59 +1517,19 @@ function App() {
     if (isLoading) return;
     let redirectingToPayment = false;
     try {
-      // Validação básica (antes de qualquer estado de carregando/gate)
-      const customerName = String(currentLead?.name ?? '').trim();
-      const customerPhone = canonicalPhoneBR(currentLead?.phone);
-      if (!customerName) { showToast('Informe seu nome.', 'error'); return; }
-      if (customerPhone.length < 10) { showToast('Informe um WhatsApp válido com DDD.', 'error'); return; }
-      if (!cart || cart.length === 0) { showToast('Carrinho vazio.', 'error'); return; }
-      setKnownLead(customerPhone, customerName); // identifica o lead p/ os sinais
-
-      // Gate SÓ do pagamento online, ANTES de criar pedido ou queimar
-      // cupom: logado + número confirmado + mesmo telefone = zero
-      // atrito. Senão passo inline no LeadModal e retoma daqui.
-      // WhatsApp nunca ganha parede.
-      if (finalizeVia !== 'whatsapp') {
-        let profile = accountProfile;
-        const token = getSessionToken();
-        if (token && !profile) {
-          try {
-            const data = await fetchAccountProfile(token);
-            profile = data?.profile || null;
-            if (profile) setAccountProfile(profile);
-          } catch { profile = null; }
-        }
-        const gate = decidePaymentGate({ token, profile, leadPhone: customerPhone });
-        if (!gate.ok) {
-          setGatePassword('');
-          setGateAuthMode(token ? 'login' : 'signup');
-          setPaymentGate({
-            mode: finalizeVia,
-            step: gate.step,
-            accountPhone: gate.accountPhone || profile?.phone || customerPhone,
-            error: null,
-            busy: false,
-            recovery: null,
-          });
-          return;
-        }
-      }
-      setPaymentGate(null);
       setIsLoading(true);
       setFinalizeMode(finalizeVia);
       setCheckoutPaymentNotice(null);
 
-      // Retry do mesmo checkout reusa request_id + número (idempotência);
-      // carrinho/telefone mudou, é pedido novo.
-      const checkoutSignature = `${customerPhone}|${(cart || []).map((i) => `${i.id}-${i.size}-${i.quantity}`).join(',')}`;
-      if (checkoutRequestRef.current?.signature !== checkoutSignature) {
-        checkoutRequestRef.current = {
-          signature: checkoutSignature,
-          requestId: crypto.randomUUID(),
-          orderNum: String(Math.floor(10000 + Math.random() * 90000)),
-        };
-      }
-      const orderNum = checkoutRequestRef.current.orderNum;
+      // Validação básica
+      const customerName = String(currentLead?.name ?? '').trim();
+      const customerPhone = String(currentLead?.phone ?? '').replace(/\D/g, '');
+      setKnownLead(customerPhone, customerName); // identifica o lead p/ os sinais
+      if (!customerName) { showToast('Informe seu nome.', 'error'); setIsLoading(false); return; }
+      if (customerPhone.length < 10) { showToast('Informe um WhatsApp válido com DDD.', 'error'); setIsLoading(false); return; }
+      if (!cart || cart.length === 0) { showToast('Carrinho vazio.', 'error'); setIsLoading(false); return; }
+
+      const orderNum = String(Math.floor(10000 + Math.random() * 90000));
       // Total do pedido JÁ com cupom (o Pix é forma de pagamento, negociada
       // no WhatsApp — o value gravado é o total "cheio" pós-cupom).
       const totalPedido = Math.max(0, (Number(subtotal) || 0) - (Number(cupomDiscount) || 0));
@@ -1715,20 +1565,9 @@ function App() {
         utm: getStoredUtm(), // de qual anúncio/campanha o cliente veio (last-touch)
       };
 
-      payload.checkout_request_id = checkoutRequestRef.current.requestId;
+      console.log('[checkout] enviando pedido:', payload);
 
-      let { error } = await supabase.from('orders').insert([payload]);
-      if (error && /checkout_request_id/.test(error.message || '')) {
-        // Migration pré-pagamento ainda não rodou: pedido segue sem a
-        // chave de idempotência, checkout não quebra.
-        delete payload.checkout_request_id;
-        ({ error } = await supabase.from('orders').insert([payload]));
-      }
-      if (error && /duplicate|unique/i.test(error.message || '')) {
-        // Mesmo checkout_request_id: o pedido já existe (retry) —
-        // segue com ele em vez de duplicar.
-        error = null;
-      }
+      const { error } = await supabase.from('orders').insert([payload]);
       if (error) throw new Error(error.message);
 
       // Monta mensagem WhatsApp
@@ -1816,27 +1655,18 @@ function App() {
       if (finalizeVia !== 'whatsapp') {
         let initPoint = '';
         try {
-          const data = await createPaymentPreference({
-            orderNumber: orderNum,
-            phone: customerPhone,
-            method: finalizeVia,
-            accountToken: getSessionToken(),
+          const { data, error: paymentError } = await supabase.functions.invoke('mercado-pago', {
+            body: { action: 'create_preference', order_number: orderNum, phone: customerPhone, method: finalizeVia },
           });
+          if (paymentError) throw paymentError;
           initPoint = String(data?.init_point || '');
         } catch (paymentError) {
-          console.warn('[pagamento] create_preference falhou:', paymentError?.code || paymentError?.message || paymentError);
+          console.warn('[pagamento] create_preference falhou:', paymentError?.message || paymentError);
         }
         let initPointOk = false;
         try { initPointOk = new URL(initPoint).protocol === 'https:'; } catch { initPointOk = false; }
         if (initPointOk) {
           redirectingToPayment = true;
-          // Contexto do recibo: na volta do MP, o status autenticado
-          // confirma o pago antes de limpar a sacola.
-          try {
-            sessionStorage.setItem('@fluxo-outlet:pending-payment', JSON.stringify({
-              order_number: orderNum, phone: customerPhone, method: finalizeVia,
-            }));
-          } catch {}
           showToast('Redirecionando pro pagamento seguro...', 'success', 6000);
           window.location.assign(initPoint);
           return;
@@ -1870,110 +1700,6 @@ function App() {
       }
     }
   };
-
-
-  // ── Gate do pagamento online: handlers do passo inline ────────────
-  // Depois de conta/verificação resolvidos, retoma o finalize sozinho
-  // (o pedido ainda não existia: gate roda antes de criar/queimar).
-  const gateResume = (profile) => {
-    const mode = paymentGate?.mode || 'pix';
-    if (profile) setAccountProfile(profile);
-    setPaymentGate(null);
-    setTimeout(() => handleFinalize(mode), 50);
-  };
-
-  const gateNextStep = (profile) => {
-    const gate = decidePaymentGate({
-      token: getSessionToken(),
-      profile,
-      leadPhone: canonicalPhoneBR(currentLead?.phone),
-    });
-    if (gate.ok) { gateResume(profile); return; }
-    setPaymentGate((g) => ({
-      ...(g || {}),
-      step: gate.step,
-      accountPhone: gate.accountPhone || profile?.phone,
-      error: null,
-      busy: false,
-      recovery: null,
-    }));
-  };
-
-  const gateAuthSubmit = async () => {
-    if (!paymentGate || paymentGate.busy) return;
-    const phone = canonicalPhoneBR(currentLead?.phone);
-    const name = String(currentLead?.name ?? '').trim();
-    if (phone.length < 10) { setPaymentGate((g) => ({ ...g, error: 'Informe um WhatsApp válido com DDD.' })); return; }
-    if (gateAuthMode === 'signup' && name.length < 2) { setPaymentGate((g) => ({ ...g, error: 'Informe seu nome.' })); return; }
-    if (gatePassword.length < 6) { setPaymentGate((g) => ({ ...g, error: 'Senha muito curta (mínimo 6 caracteres).' })); return; }
-    setPaymentGate((g) => ({ ...g, busy: true, error: null }));
-    try {
-      if (gateAuthMode === 'signup') {
-        const data = await registerAccount({ phone, name, password: gatePassword });
-        entrarNaConta(data);
-        setGatePassword('');
-        // Código de recuperação aparece UMA vez, aqui mesmo no gate.
-        setPaymentGate((g) => ({ ...g, busy: false, recovery: data.recovery, pendingProfile: data.profile }));
-      } else {
-        const data = await loginAccount({ phone, password: gatePassword });
-        entrarNaConta(data);
-        setGatePassword('');
-        gateNextStep(data.profile);
-      }
-    } catch (e) {
-      if (gateAuthMode === 'signup' && e?.status === 409) {
-        // Já tem conta nesse número: vira login sem beco.
-        setGateAuthMode('login');
-        setPaymentGate((g) => ({ ...g, busy: false, error: 'Já existe conta com esse WhatsApp — entra com sua senha pra continuar.' }));
-        return;
-      }
-      setPaymentGate((g) => ({ ...g, busy: false, error: e?.message || 'Erro. Tenta de novo.' }));
-    }
-  };
-
-  const paymentGateProps = paymentGate ? {
-    ...paymentGate,
-    authMode: gateAuthMode,
-    setAuthMode: setGateAuthMode,
-    password: gatePassword,
-    setPassword: setGatePassword,
-    accountToken: accountToken || getSessionToken(),
-    onAuthSubmit: gateAuthSubmit,
-    onRecoveryOk: () => gateNextStep(paymentGate.pendingProfile || accountProfile),
-    onUseAccountPhone: () => {
-      setCurrentLead((lead) => ({ ...lead, phone: paymentGate.accountPhone }));
-      const profile = accountProfile;
-      setTimeout(() => {
-        const gate = decidePaymentGate({ token: getSessionToken(), profile, leadPhone: paymentGate.accountPhone });
-        if (gate.ok) gateResume(profile);
-        else setPaymentGate((g) => ({ ...g, step: gate.step, error: null }));
-      }, 50);
-    },
-    onSwitchAccount: () => {
-      sairDaConta();
-      setGateAuthMode('login');
-      setPaymentGate((g) => ({ ...g, step: 'account', error: null }));
-    },
-    onVerified: (data) => {
-      const profile = data?.profile || { ...(accountProfile || {}), phone_verified_at: data?.phone_verified_at || new Date().toISOString() };
-      showToast('Número confirmado!', 'success');
-      gateResume(profile);
-    },
-    onVerifyUnavailable: () => {
-      // Backend da verificação ainda não está no ar: honesto, sem
-      // beco — o WhatsApp fecha a compra do mesmo jeito.
-      setPaymentGate((g) => ({
-        ...g,
-        step: 'account',
-        error: 'A confirmação de número ainda não foi liberada, então o pagamento online segue fechado por enquanto. Fecha pelo WhatsApp aqui embaixo que a gente resolve na conversa — sua sacola continua guardada.',
-      }));
-    },
-    onFallbackWhatsapp: () => {
-      setPaymentGate(null);
-      handleFinalize('whatsapp');
-    },
-    onCancel: () => setPaymentGate(null),
-  } : null;
 
   // BUSCA IMERSIVA: a grade reage à query com ~260ms de respiro — sem isso,
   // cada letra dispara uma coreografia por cima da anterior e o cliente não
@@ -2379,6 +2105,22 @@ function App() {
   ].filter(Boolean);
   const closeTopRef = React.useRef(null);
   closeTopRef.current = backLayers[0] || null; // sempre aponta pra camada do topo atual
+
+  // ESC = mesmo "fechar o topo" do botão voltar (passo 7 atrito 18/12):
+  // uma ordem só (backLayers), sem pilha paralela — zoom/guia/lead acima
+  // da sacola/produto/menu fecham antes deles. O sheet de filtros fecha
+  // sozinho (estado local do CatalogMain) e as sugestões da busca já
+  // deram preventDefault; nos dois casos o Esc não desce pra camada abaixo.
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || isAdminRef.current) return;
+      if (document.querySelector('[data-testid="filters-sheet"]')) return;
+      const close = closeTopRef.current;
+      if (typeof close === 'function') { e.preventDefault(); close(); }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // ── ÂNCORA DE HISTÓRICO ────────────────────────────────────────
   // Mantém SEMPRE 1 entrada-âncora no topo do histórico e a re-arma a cada
@@ -3238,12 +2980,11 @@ function App() {
         }}
       />
 
-      <LeadModalOverlay {...{ cart, checkoutOrderNumber, checkoutPaymentNotice, checkoutSuccess, currentLead, finalizeMode, handleFinalize, isLoading, paymentGate: paymentGateProps, storeWhatsapp: config?.whatsapp, onCloseSuccess: () => { if (!checkoutPaymentNotice) setCart([]); setCheckoutPaymentNotice(null); }, setCheckoutSuccess, setCurrentLead, setShowLeadModal, showLeadModal, showToast, totalCheio: Math.max(0, subtotal - cupomDiscount), totalPix: totalComPix, viewportOverlayStyle, whatsappLink }} />
+      <LeadModalOverlay {...{ cart, checkoutOrderNumber, checkoutPaymentNotice, checkoutSuccess, currentLead, finalizeMode, handleFinalize, isLoading, onCloseSuccess: () => { if (!checkoutPaymentNotice) setCart([]); setCheckoutPaymentNotice(null); }, setCheckoutSuccess, setCurrentLead, setShowLeadModal, showLeadModal, showToast, totalCheio: Math.max(0, subtotal - cupomDiscount), totalPix: totalComPix, viewportOverlayStyle, whatsappLink }} />
 
-      <MyOrdersOverlay {...{ accountToken, myOrdersResults, onResumePayment: handleResumePayment, resumingOrder, setAuthForm, setAuthMode, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setShowMyOrders, setShowUserDrawer, showMyOrders, userProfile, viewportOverlayStyle }} />
-      <PaymentReceiptOverlay receipt={paymentReceipt} onClose={() => setPaymentReceipt(null)} storeWhatsapp={config?.whatsapp} viewportOverlayStyle={viewportOverlayStyle} />
+      <MyOrdersOverlay {...{ accountToken, myOrdersResults, setAuthForm, setAuthMode, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setShowMyOrders, setShowUserDrawer, showMyOrders, userProfile, viewportOverlayStyle }} />
 
-      <UserDrawerOverlay {...{ accountProfile, accountToken, authForm, onAccountVerified: (data) => setAccountProfile(data?.profile || { ...(accountProfile || {}), phone_verified_at: data?.phone_verified_at || new Date().toISOString() }), onResumePayment: handleResumePayment, onWhatsappRecovered: (data) => { entrarNaConta(data); setRecoveryToShow(data.recovery); showToast('Senha redefinida!', 'success'); }, resumingOrder, authLoading, authMode, config, drawerTab, handleAuthSubmit, handleSearchMyOrders, myOrdersLoading, myOrdersResults, recoveryToShow, sairDaConta, saveUserProfile, setAuthForm, setAuthMode, setCurrentLead, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setRecoveryToShow, setShowUserDrawer, showToast, showUserDrawer, userProfile, viewportOverlayStyle, viewportPanelMaxHeight }} />
+      <UserDrawerOverlay {...{ accountToken, authForm, authLoading, authMode, config, drawerTab, handleAuthSubmit, handleSearchMyOrders, myOrdersLoading, myOrdersResults, recoveryToShow, sairDaConta, saveUserProfile, setAuthForm, setAuthMode, setCurrentLead, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setRecoveryToShow, setShowUserDrawer, showToast, showUserDrawer, userProfile, viewportOverlayStyle, viewportPanelMaxHeight }} />
 
       {/* ── Quick Menu Drawer ── */}
       <QuickMenuOverlay {...{ resetCatalog, categories, categorySizesMap, config, expandedSizeCategory, handleOpenUserDrawer, kitsOnly, noveltyMode, products, searchQuery, selectedBrand, selectedCategory, selectedSize, setExpandedSizeCategory, setKitsOnly, setNoveltyMode, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedSize, setSelectedSubcategory, setShowQuickMenu, setShowSizeFilter, showQuickMenu, showSizeFilter }} />

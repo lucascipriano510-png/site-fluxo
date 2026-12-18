@@ -1,4 +1,6 @@
+import React from 'react';
 import PixIcon from './PixIcon';
+import { useDialogLayer } from '../hooks/useDialogLayer';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Flame, MapPin, Minus, Plus, Share2, ShoppingBag, Ticket, Trash2, Truck, X, Zap } from 'lucide-react';
 import { cartSnapshot, emitSignal } from '../lib/leadSignals';
@@ -30,7 +32,21 @@ const CartOverlay = ({
   subtotal,
   totalComPix,
   viewportOverlayStyle,
-}) => (
+}) => {
+  // Camada de app: foco entra/preso/devolvido (Esc e voltar fecham pelo
+  // App, na ordem das camadas). Arrastar pra fechar pelo cabeçalho, como
+  // o sheet de filtros; no desktop, clicar fora da coluna (backdrop) fecha.
+  useDialogLayer('sacola', showCart, '[data-testid="btn-header-cart"]');
+  const [dragY, setDragY] = React.useState(0);
+  const [dragging, setDragging] = React.useState(false);
+  const dragRef = React.useRef(null);
+  React.useEffect(() => { if (showCart) { setDragY(0); setDragging(false); dragRef.current = null; } }, [showCart]);
+  const endDrag = () => {
+    const d = dragRef.current; dragRef.current = null; setDragging(false);
+    const y = dragY; setDragY(0);
+    if (y > 90 || (d && d.vel > 0.6 && y > 24)) setShowCart(false);
+  };
+  return (
 <AnimatePresence>
       {showCart && (
         <motion.div
@@ -39,9 +55,18 @@ const CartOverlay = ({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 16 }}
           transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed inset-x-0 z-[150] bg-asphalt overflow-y-auto" style={viewportOverlayStyle}>
-          <div className="max-w-md mx-auto min-h-dvh flex flex-col bg-asphalt relative">
-            <div className="sticky top-0 bg-asphalt/88 backdrop-blur-xl border-b border-white/5 px-6 py-6 flex justify-between items-center h-20 z-10">
+          className="fixed inset-x-0 z-[150] bg-asphalt overflow-y-auto" style={viewportOverlayStyle}
+          role="dialog" aria-modal="true" aria-label="Sua sacola" data-dialog-layer="sacola" data-testid="cart-overlay"
+          onClick={(e) => { if (e.target === e.currentTarget) setShowCart(false); }}>
+          <div className="max-w-md mx-auto min-h-dvh flex flex-col bg-asphalt relative"
+            style={{ transform: dragY > 0 ? `translateY(${dragY}px)` : undefined, transition: dragging ? 'none' : 'transform 0.25s cubic-bezier(0.22,1,0.36,1)' }}>
+            <div className="sticky top-0 bg-asphalt/88 backdrop-blur-xl border-b border-white/5 px-6 py-6 flex justify-between items-center h-20 z-10 select-none cursor-grab active:cursor-grabbing"
+              style={{ touchAction: 'none' }} data-testid="cart-drag-handle"
+              onPointerDown={(e) => { if (e.target.closest('button, input, a')) return; dragRef.current = { startY: e.clientY, lastY: e.clientY, lastT: performance.now(), vel: 0 }; setDragging(true); e.currentTarget.setPointerCapture?.(e.pointerId); }}
+              onPointerMove={(e) => { const d = dragRef.current; if (!d) return; const now = performance.now(); if (now > d.lastT) d.vel = (e.clientY - d.lastY) / (now - d.lastT); d.lastY = e.clientY; d.lastT = now; setDragY(Math.max(0, e.clientY - d.startY)); }}
+              onPointerUp={endDrag}
+              onPointerCancel={() => { dragRef.current = null; setDragging(false); setDragY(0); }}>
+              <div className="absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full bg-white/25 lg:hidden" aria-hidden="true" />
               <h2 className="text-xl font-black uppercase text-white">Sua Sacola <span className="bg-white text-zinc-950 text-[10px] px-2 py-0.5 rounded-full ml-2">{cart.length}</span></h2>
               <div className="flex items-center gap-2">
                 {cart.length > 0 && (
@@ -64,7 +89,7 @@ const CartOverlay = ({
                     aria-label="Compartilhar sacola"
                   ><Share2 size={18}/></button>
                 )}
-                <button onClick={() => setShowCart(false)} aria-label="Fechar sacola" className="p-2 text-zinc-400 bg-zinc-900 rounded-full touch-manipulation"><X size={18}/></button>
+                <button onClick={() => setShowCart(false)} aria-label="Fechar sacola" data-dialog-autofocus data-testid="btn-close-cart" className="p-2 text-zinc-400 bg-zinc-900 rounded-full touch-manipulation"><X size={18}/></button>
               </div>
             </div>
             
@@ -211,6 +236,7 @@ const CartOverlay = ({
         </motion.div>
       )}
       </AnimatePresence>
-);
+  );
+};
 
 export default CartOverlay;

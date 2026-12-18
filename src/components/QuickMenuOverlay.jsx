@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
+import { useDialogLayer } from '../hooks/useDialogLayer';
 import { Check, ChevronDown, ChevronRight, Clock, Flame, MapPin, MessageCircle, Package, Search, Star, X, Zap } from 'lucide-react';
 import { brandOf } from '../lib/catalogUi';
 import { optimizeImage } from '../lib/images';
@@ -52,17 +53,21 @@ const QuickMenuOverlay = ({
     cur.count += 1;
     if (!cur.image && p.image) cur.image = p.image;
   });
+  // Camada de app: foco entra no fechar (não na busca — sem subir o
+  // teclado), preso dentro e devolvido ao hambúrguer. Esc/voltar fecham
+  // pelo App; backdrop e arrastar pra esquerda já fechavam.
+  useDialogLayer('menu', showQuickMenu, '[data-testid="btn-header-menu"]');
   const goCatalog = () => { setShowQuickMenu(false); setTimeout(() => (document.getElementById('products-grid-anchor') || document.getElementById('catalog-section'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); };
   return (
 <AnimatePresence>
         {showQuickMenu && (
           <motion.div
             key="quick-menu-overlay"
-            className="fixed inset-0 z-[200] flex" role="dialog" aria-modal="true" aria-label="Menu da loja" onKeyDown={e => { if (e.key === 'Escape') setShowQuickMenu(false); }}
+            className="fixed inset-0 z-[200] flex" role="dialog" aria-modal="true" aria-label="Menu da loja" data-dialog-layer="menu" data-testid="quick-menu"
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
           >
-            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setShowQuickMenu(false)} />
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" data-testid="menu-backdrop" onClick={() => setShowQuickMenu(false)} />
             <motion.div
               className="relative bg-zinc-950 border-r border-white/10 rounded-r-[28px] shadow-2xl overflow-y-auto flex flex-col"
               style={{ width: '82vw', maxWidth: '340px', height: '100dvh', paddingTop: 'env(safe-area-inset-top)', touchAction: 'pan-y' }}
@@ -74,7 +79,7 @@ const QuickMenuOverlay = ({
               {/* Header */}
               <div className="flex items-center justify-between px-5 pt-6 pb-4 border-b border-white/5 shrink-0">
                 <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500">Peça escolhida a dedo · Uberaba</span>
-                <button type="button" onClick={() => setShowQuickMenu(false)} aria-label="Fechar menu" className="text-zinc-400 hover:text-white touch-manipulation w-11 h-11 -mr-2 flex items-center justify-center rounded-full active:bg-white/10"><X size={20} /></button>
+                <button type="button" onClick={() => setShowQuickMenu(false)} aria-label="Fechar menu" data-dialog-autofocus data-testid="btn-close-menu" className="text-zinc-400 hover:text-white touch-manipulation w-11 h-11 -mr-2 flex items-center justify-center rounded-full active:bg-white/10"><X size={20} /></button>
               </div>
               <div className="px-5 space-y-5 py-4 flex-1 overflow-y-auto" style={{ paddingBottom: 'max(40px, env(safe-area-inset-bottom))' }}>
 

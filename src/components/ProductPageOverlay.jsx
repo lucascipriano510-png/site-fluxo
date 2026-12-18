@@ -17,6 +17,7 @@ import { hasSizeGuide } from './SizeGuideModal';
 import { isOfferLive, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
 import { buildMobileSrcSet, buildSrcSet, optimizeImage, supabaseTransform, warmImages } from '../lib/images';
 import PixIcon from './PixIcon';
+import { useDialogLayer } from '../hooks/useDialogLayer';
 import { emitSignal } from '../lib/leadSignals';
 import { trackEvent } from '../lib/metaPixel';
 import { isHighlightExcluded } from '../lib/highlights';
@@ -745,7 +746,14 @@ const ProductPageOverlay = ({
   setZoomImage,
   showToast,
   userProfile,
-}) => (
+}) => {
+  // Camada de app: foco entra no Voltar/Fechar, preso dentro e devolvido
+  // ao card que abriu (Esc/voltar fecham pelo App, na ordem das camadas —
+  // guia de tamanho/zoom acima fecham antes). Sem backdrop/arrastar: é
+  // página, não folha (galeria já usa o gesto horizontal).
+  useDialogLayer('produto', !!(selectedProduct && !selectedProduct.is_kit),
+    selectedProduct ? `[data-testid="product-card-${selectedProduct.id}"]` : null);
+  return (
 <AnimatePresence>
       {selectedProduct && !selectedProduct.is_kit && (() => {
         const productGallery = [selectedProduct.image, ...((Array.isArray(selectedProduct.gallery) ? selectedProduct.gallery : []) || [])].filter(Boolean);
@@ -815,6 +823,7 @@ const ProductPageOverlay = ({
           {/* A barra real (hambúrguer/logo/perfil/sacola) fica sticky logo acima — barra compartilhada com o home. */}
           <motion.div
             className="lg:hidden min-h-dvh"
+            role="dialog" aria-modal="true" aria-label={selectedProduct.name} data-dialog-layer="produto" data-testid="product-page-mobile"
             style={{ background: 'var(--flux-surface)' }}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -824,7 +833,7 @@ const ProductPageOverlay = ({
               {/* Gallery — full-bleed, colada na barra (sem puxador) */}
               <div className="relative w-full bg-zinc-900">
                 {/* Voltar — flutua sobre a imagem, logo abaixo da barra Fluxo */}
-                <button onClick={() => { setSelectedProduct(null); setSelectedSizes({}); }} className="absolute top-3 left-3 z-20 flex items-center gap-1 text-white bg-black/50 backdrop-blur-md rounded-full pl-2 pr-3 py-2 touch-manipulation border border-white/10 active:scale-90 transition-transform text-[10px] font-black uppercase tracking-widest"><ChevronLeft size={16}/> Voltar</button>
+                <button onClick={() => { setSelectedProduct(null); setSelectedSizes({}); }} data-dialog-autofocus data-testid="btn-product-back" className="absolute top-3 left-3 z-20 flex items-center gap-1 text-white bg-black/50 backdrop-blur-md rounded-full pl-2 pr-3 py-2 touch-manipulation border border-white/10 active:scale-90 transition-transform text-[10px] font-black uppercase tracking-widest"><ChevronLeft size={16}/> Voltar</button>
                 <button onClick={() => handleShareProduct(selectedProduct)} aria-label="Compartilhar" className="absolute top-3 right-3 z-20 flex items-center justify-center text-white bg-black/50 backdrop-blur-md rounded-full w-9 h-9 touch-manipulation border border-white/10 active:scale-90 transition-transform"><Share2 size={15}/></button>
                 <MobileGallery
                   gallery={productGallery}
@@ -1002,6 +1011,7 @@ const ProductPageOverlay = ({
           {/* ── DESKTOP: página de produto real (oculto no mobile) ── */}
           <motion.div
             className="hidden lg:block fixed inset-0 z-30 overflow-y-auto"
+            role="dialog" aria-modal="true" aria-label={selectedProduct.name} data-dialog-layer="produto" data-testid="product-page-desktop"
             style={{ background: 'var(--flux-surface)' }}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -1042,7 +1052,7 @@ const ProductPageOverlay = ({
                       </button>
                       <button
                         onClick={() => { setSelectedProduct(null); setSelectedSizes({}); }}
-                        aria-label="Fechar"
+                        aria-label="Fechar" data-dialog-autofocus data-testid="btn-product-close"
                         className="w-9 h-9 flex items-center justify-center rounded-full text-zinc-400 hover:text-white bg-zinc-900 border border-white/10 transition-colors hover:bg-zinc-800"
                       >
                         <X size={16}/>
@@ -1206,6 +1216,7 @@ const ProductPageOverlay = ({
         );
       })()}
       </AnimatePresence>
-);
+  );
+};
 
 export default ProductPageOverlay;
