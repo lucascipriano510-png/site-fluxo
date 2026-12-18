@@ -109,6 +109,49 @@ const CatalogMain = ({
   // (dezenas de peças) o cap raramente ativa.
   const searchGridCap = isLowEndDevice() ? 40 : 120;
   const gridProducts = searchMode ? (sortedProducts || []).slice(0, searchGridCap) : paginatedProducts;
+  // GRADE COM RITMO EDITORIAL (mobile, home limpa — ordem 17/12): a grade
+  // comeca cedo (bloco de 10 pecas) e as vitrines respiram ENTRE blocos
+  // (ofertas/destaque/kits/novidades via order CSS), em vez de enterradas
+  // depois de 20 cards + paginacao. Carregar mais sob demanda: botao +
+  // auto-load ao aproximar do fim (sem botao morto, sem paginacao numerada
+  // no mobile). Desktop e visao filtrada/busca: grade paginada intacta.
+  const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+  const editorialMobile = !isDesktopViewport && isDefaultView && !searchMode;
+  const BLOCO = 10;
+  const [visibleCount, setVisibleCount] = React.useState(BLOCO);
+  React.useEffect(() => { setVisibleCount(BLOCO); }, [sortMode, editorialMobile]);
+  const editorialTotal = (sortedProducts || []).length;
+  const editorialProducts = editorialMobile ? (sortedProducts || []).slice(0, visibleCount) : [];
+  const hasMoreEditorial = editorialMobile && visibleCount < editorialTotal;
+  const loadMoreRef = React.useRef(null);
+  React.useEffect(() => {
+    if (!hasMoreEditorial) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    // Observer sozinho falha no pulo direto pro fim da pagina: o botao passa
+    // do viewport e o clipping do #root zera a intersecao (carga 17/12).
+    // Checagem por posicao no scroll cobre pulo, fling e rolagem normal.
+    const check = () => {
+      const node = loadMoreRef.current;
+      if (node && node.getBoundingClientRect().top < window.innerHeight + 900) {
+        setVisibleCount(v => v + BLOCO);
+      }
+    };
+    let ob = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      ob = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) check(); }, { rootMargin: '900px' });
+      ob.observe(el);
+    }
+    const scroller = document.getElementById('root');
+    scroller?.addEventListener('scroll', check, { passive: true });
+    window.addEventListener('scroll', check, { passive: true });
+    check();
+    return () => {
+      ob?.disconnect();
+      scroller?.removeEventListener('scroll', check);
+      window.removeEventListener('scroll', check);
+    };
+  }, [hasMoreEditorial, visibleCount]);
   // GRADE VIVA só em touch — no desktop transform persistente borra a imagem.
   const gradeViva = !isDesktopViewport && !prefersReducedMotion;
   // Título do card (auditoria 2026-12-16): 36 de 75 nomes se repetem entre peças
@@ -142,7 +185,7 @@ const CatalogMain = ({
     const limpar = () => { setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setSelectedColor('TODOS'); setPriceRange('TODOS'); setKitsOnly(false); setSearchQuery(''); setActiveCollectionFilter(null); setSelectionSkus(null); setNoveltyMode(false); };
     const sugerir = (t) => { setKitsOnly(false); setSearchQuery(t); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350); };
     return (
-      <div className="text-center py-14 animate-in px-2">
+      <div className="text-center py-14 animate-in px-2" data-testid="empty-state">
         <Package size={44} className="mx-auto mb-4 text-zinc-600" />
         <h3 className="font-black uppercase text-sm tracking-widest text-zinc-300">
           {termo ? `Não achamos "${termo}"` : 'Nenhum produto encontrado'}
@@ -193,654 +236,9 @@ const CatalogMain = ({
   // grade viva fica só pras TROCAS (categoria/busca), e sem mexer em opacidade.
   const firstPaintRef = React.useRef(true);
   React.useEffect(() => { firstPaintRef.current = false; }, []);
-  return (
-<main className="w-full px-6 lg:px-10 mt-6 lg:mt-12 space-y-5 lg:space-y-12 min-h-dvh lg:max-w-[1500px] lg:mx-auto" data-testid="catalog-main">
-        <div id="search-dock" className="group" style={{ scrollMarginTop: '88px' }} onPointerDown={() => dropletRef.current?.wobble()}>
-          <SearchDropBar ref={dropletRef} focused={searchFocused}>
-            <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" size={18} />
-            <input
-              id="search-input" placeholder="Busque peça, cor, tamanho, preço" data-testid="input-search"
-              className={`w-full bg-transparent py-4 pl-12 ${searchQuery ? 'pr-12' : 'pr-5'} text-[16px] font-bold outline-none client-input`}
-              style={{ color: 'var(--text-primary)' }}
-              value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onFocus={handleSearchFocus} onBlur={handleSearchBlur}
-              onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
-            />
-            {searchQuery && (
-              <button onClick={() => { setSearchQuery(''); dropletRef.current?.wobble(); }} aria-label="Limpar busca" className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white bg-zinc-800/60 rounded-full p-1.5 touch-manipulation active:scale-90 transition-all"><X size={13} /></button>
-            )}
-          </SearchDropBar>
-        </div>
-        {/* Chips do que a busca entendeu — feedback de busca inteligente */}
-        {searchActive && (() => {
-          const chips = [];
-          if (searchIntent.onlyOffer) chips.push({ k: 'promo', label: 'Em promoção', icon: <Flame size={10} className="fill-amber-400 text-amber-400" /> });
-          if (searchIntent.onlyNew) chips.push({ k: 'novo', label: 'Novidades' });
-          if (searchIntent.priceMin != null && searchIntent.priceMax != null) chips.push({ k: 'faixa', label: `${formatBRL(searchIntent.priceMin)} – ${formatBRL(searchIntent.priceMax)}` });
-          else if (searchIntent.priceMax != null) chips.push({ k: 'ate', label: `Até ${formatBRL(searchIntent.priceMax)}` });
-          else if (searchIntent.priceMin != null) chips.push({ k: 'apartir', label: `A partir de ${formatBRL(searchIntent.priceMin)}` });
-          if (searchIntent.sizes.length > 0) chips.push({ k: 'tam', label: `Tam: ${searchIntent.sizes.join(', ')}` });
-          if (chips.length === 0) return null;
-          return (
-            <div className="flex flex-wrap items-center gap-2 -mt-2">
-              <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500">Filtrando:</span>
-              {chips.map(c => (
-                <span key={c.k} className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wide text-amber-300 bg-amber-400/10 border border-amber-400/25 rounded-full px-2.5 py-1">
-                  {c.icon}{c.label}
-                </span>
-              ))}
-            </div>
-          );
-        })()}
-
-        {/* BUSCA IMERSIVA: no searchMode a mesa limpa TUDO — categorias e
-            barras de filtro inclusive. Sobra barra + rótulo + grade. */}
-        {!searchMode && (
-        <div>
-        {/* Título da fileira — nem todo mundo deduz que os tiles são categorias.
-            min-h na fileira: tiles chegam com os produtos; altura reservada
-            = nada pula na frente do cliente (visita limpa 17/12). */}
-        <p className="flux-section-eyebrow lg:text-center">Categorias</p>
-        <div id="catalog-section" ref={catRailRef} onScroll={onCatRailScroll} className="flex gap-3 lg:gap-5 overflow-x-auto lg:overflow-x-visible lg:flex-wrap lg:justify-center no-scrollbar pb-1 lg:pb-0 mask-linear lg:[mask-image:none] native-x-scroll items-start min-h-[119px] lg:min-h-[150px]" style={{ touchAction: 'pan-x pan-y' }}>
-          {(() => {
-            // Fileira renderizada por função p/ permitir o LOOP INFINITO: no mobile
-            // são 3 cópias idênticas + teleporte nas bordas (onCatRailScroll).
-            // SEM tile "TODOS" (padrão das grandes): clicar na categoria ATIVA
-            // desmarca; voltar do Android, logo e breadcrumb também limpam.
-            const hasKits = (products || []).some(p => p.is_kit);
-            const kitCover = hasKits ? ((products || []).find(p => p.is_kit && p.is_active !== false && p.image)?.image) : null;
-            const realCats = categories.filter(c => c !== 'TODOS');
-            // Fallback de foto do tile: categoria sem imagem configurada em
-            // config.category_images (ex.: BAG/BOLSA, CINTO) usava só a letra
-            // inicial. Agora usa a foto da primeira peça da categoria (prefere
-            // com estoque) — o tile nunca mais fica só com a letra.
-            const fallbackCatProduct = {};
-            (products || []).forEach(p => {
-              if (!p || p.is_active === false || !p.image || !p.category) return;
-              const cur = fallbackCatProduct[p.category];
-              if (!cur || ((cur.stock || 0) <= 0 && (p.stock || 0) > 0)) fallbackCatProduct[p.category] = p;
-            });
-
-            const renderKitsTile = (copy) => (
-              <button
-                key={`__kits__${copy}`}
-                onClick={() => { setKitsOnly(v => !v); }}
-                data-testid="category-filter-KITS"
-                className={`relative shrink-0 w-[92px] h-[115px] lg:w-[120px] lg:h-[150px] rounded-2xl overflow-hidden border-2 transition-all duration-200 touch-manipulation bg-zinc-950 ${kitsOnly
-                  ? 'border-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.45)]'
-                  : 'border-amber-400/40 hover:border-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.15)]'}`}
-              >
-                {kitCover ? (
-                  <img src={optimizeImage(kitCover, 300, 82)} alt="Kits" className="absolute inset-0 w-full h-full object-cover" loading="lazy" decoding="async" />
-                ) : (
-                  <span className="absolute inset-0 bg-offer flex items-center justify-center">
-                    <Zap size={30} className="-mt-4 text-zinc-950 fill-zinc-950" />
-                  </span>
-                )}
-                <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-black/85 via-black/35 to-transparent pointer-events-none" />
-                <span className="absolute top-2 left-2 w-6 h-6 lg:w-7 lg:h-7 rounded-full bg-offer flex items-center justify-center shadow-[0_2px_8px_rgba(251,191,36,0.32)]">
-                  <Zap size={13} className="text-zinc-950 fill-zinc-950" />
-                </span>
-                <span
-                  className={`absolute bottom-2.5 left-2.5 right-2.5 text-left text-[10px] lg:text-[11px] font-black uppercase tracking-wider leading-tight transition-colors ${kitsOnly ? 'text-amber-300' : 'text-white'}`}
-                  style={{ textShadow: '0 1px 8px rgba(0,0,0,0.8)' }}
-                >
-                  Kits
-                </span>
-              </button>
-            );
-
-            const renderCatTile = (cat, copy) => {
-              const isActive = selectedCategory === cat;
-              const catImgData = getCatImgData((config.category_images || {})[cat]);
-              const imgUrl = catImgData.url || (fallbackCatProduct[cat] || {}).image || null;
-              const imgPos = catImgData.url ? catImgData.pos : '50% 50%';
-              return (
-                <motion.button
-                  key={`${cat}-${copy}`}
-                  onClick={() => setSelectedCategory(isActive ? 'TODOS' : cat)}
-                  data-testid={`category-filter-${cat}`}
-                  whileTap={{ scale: 0.96 }}
-                  className={`relative shrink-0 w-[92px] h-[115px] lg:w-[120px] lg:h-[150px] rounded-2xl overflow-hidden border-2 transition-all duration-200 touch-manipulation bg-zinc-950 ${
-                    isActive
-                      ? 'border-flux shadow-[0_0_18px_rgba(232,234,236,0.25)]'
-                      : 'border-white/10 hover:border-white/30'
-                  }`}
-                >
-                  {imgUrl ? (
-                    <img src={optimizeImage(imgUrl, 300, 82)} alt={cat} className="absolute inset-0 w-full h-full object-cover" style={{ objectPosition: imgPos }} loading="lazy" decoding="async" />
-                  ) : (
-                    <span className="absolute inset-0 flex items-center justify-center -mt-4">
-                      <span className={`text-3xl font-black select-none transition-colors ${isActive ? 'text-flux/80' : 'text-white/25'}`}>
-                        {(cat || '?').charAt(0)}
-                      </span>
-                    </span>
-                  )}
-                  <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-black/85 via-black/35 to-transparent pointer-events-none" />
-                  <span
-                    className={`absolute bottom-2.5 left-2.5 right-2.5 text-left text-[10px] lg:text-[11px] font-black uppercase tracking-wider leading-tight transition-colors ${isActive ? 'text-flux' : 'text-white'}`}
-                    style={{ textShadow: '0 1px 8px rgba(0,0,0,0.8)' }}
-                  >
-                    {pluralCat(cat)}
-                  </span>
-                </motion.button>
-              );
-            };
-
-            if (kitsOnly) return (
-              <>
-                {hasKits && renderKitsTile(0)}
-                <button
-                  onClick={() => setKitsOnly(false)}
-                  className="relative px-3 py-2.5 rounded-xl text-[10px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation flex items-center gap-1 shrink-0 self-center text-amber-400 border-amber-400/25 bg-amber-400/5 hover:bg-amber-400/10 hover:border-amber-400/50 active:scale-95"
-                >
-                  <ChevronLeft size={12} /> Voltar
-                </button>
-              </>
-            );
-
-            return (isDesktopViewport ? [0] : [0, 1, 2]).map((copy) => (
-              <React.Fragment key={copy}>
-                {hasKits && renderKitsTile(copy)}
-                {realCats.map((cat) => renderCatTile(cat, copy))}
-              </React.Fragment>
-            ));
-          })()}
-        </div>
-        </div>
-        )}
-
-        {/* Filtros reorganizados (2026-12-16): painel unico, ordem logica
-            Marca > Tamanho > Cor > Preco > Modelo, rotulos alinhados. */}
-        {!searchMode && !kitsOnly && (
-        <div className="flux-filters min-h-[186px] lg:min-h-0" data-testid="filters-panel">
-        {/* Filtro de MARCA — visível já na home. Marca deriva da subcategoria
-            (lista de marcas conhecidas); modelo (Jogador/Destroyed/Linho)
-            não entra aqui, fica na barra de modelos abaixo. */}
-        {!searchMode && !kitsOnly && (availableBrands || []).length > 1 && (
-          <div className="flux-filter-bar" data-testid="brand-bar">
-            <span className="flux-filter-label">Marca</span>
-            <button onClick={() => setSelectedBrand('TODOS')} data-testid="brand-filter-TODOS" className={`flux-chip ${selectedBrand === 'TODOS' ? 'flux-chip--active' : ''}`}>Todas</button>
-            {availableBrands.map(({ brand, count }) => (
-              <button key={brand} onClick={() => setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand)} data-testid={`brand-filter-${brand}`} className={`flux-chip ${selectedBrand === brand ? 'flux-chip--active' : ''}`}>{brand} <span className="opacity-50">{count}</span></button>
-            ))}
-          </div>
-        )}
-
-        {!searchMode && !kitsOnly && availableSizes.length > 1 && (
-          <div className="flux-filter-bar">
-            <span className="flux-filter-label">Tamanho</span>
-            {availableSizes.map(sz => (
-              <button key={sz} onClick={() => setSelectedSize(sz)} data-testid={`size-filter-${sz}`} className={`flux-chip ${selectedSize === sz ? 'flux-chip--active' : ''}`}>{sz === 'TODOS' ? 'Todos tamanhos' : sz}</button>
-            ))}
-          </div>
-        )}
-
-        {/* Filtro de COR — também na home (cor é decisão de compra) */}
-        {!searchMode && !kitsOnly && availableColors.length > 1 && (
-          <div className="flux-filter-bar" data-testid="color-bar">
-            <span className="flux-filter-label">Cor</span>
-            {availableColors.map(c => {
-              const active = selectedColor === c;
-              const dot = c !== 'TODOS' ? colorDot(c) : null;
-              return (
-                <button key={c} onClick={() => setSelectedColor(c)} data-testid={`color-filter-${c}`} className={`flex items-center gap-1.5 flux-chip ${active ? 'flux-chip--active' : ''}`}>
-                  {c !== 'TODOS' && (
-                    <span className="w-2.5 h-2.5 rounded-full border border-white/20 shrink-0" style={dot ? { background: dot } : { background: 'conic-gradient(from 0deg,#f87171,#fbbf24,#34d399,#60a5fa,#c084fc,#f87171)' }} />
-                  )}
-                  {c === 'TODOS' ? 'Todas as cores' : c}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-
-        {/* Filtro de PREÇO por faixa (a busca segue entendendo "até 100") */}
-        {!searchMode && !kitsOnly && (
-          <div className="flux-filter-bar" data-testid="price-bar">
-            <span className="flux-filter-label">Preço</span>
-            <button onClick={() => setPriceRange('TODOS')} data-testid="price-filter-TODOS" className={`flux-chip ${priceRange === 'TODOS' ? 'flux-chip--active' : ''}`}>Todos</button>
-            {PRICE_RANGES.map(r => (
-              <button key={r.key} onClick={() => setPriceRange(priceRange === r.key ? 'TODOS' : r.key)} data-testid={`price-filter-${r.key}`} className={`flux-chip ${priceRange === r.key ? 'flux-chip--active' : ''}`}>{r.label}</button>
-            ))}
-          </div>
-        )}
-
-        {/* Modelos da categoria (subcategorias que NÃO são marca) */}
-        {!searchMode && !kitsOnly && selectedCategory !== 'TODOS' && availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).length > 1 && (
-          <div className="flux-filter-bar" data-testid="subcategory-bar">
-            <span className="flux-filter-label">Modelo</span>
-            {availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).map(sub => (
-              <button key={sub} onClick={() => setSelectedSubcategory(sub)} data-testid={`subcategory-filter-${sub}`} className={`flux-chip ${selectedSubcategory === sub ? 'flux-chip--active' : ''}`}>{sub === 'TODOS' ? 'Todos os modelos' : sub}</button>
-            ))}
-          </div>
-        )}
-
-        </div>
-        )}
-
-        {activeCollectionFilter && (
-          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in">
-            <div className="flex flex-col">
-              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Coleção Ativa</span>
-              <span className="text-xs font-black uppercase text-white">{activeCollectionFilter}</span>
-            </div>
-            <button onClick={() => setActiveCollectionFilter(null)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform"><X size={14}/></button>
-          </div>
-        )}
-        {selectionSkus && (
-          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in" data-testid="selection-chip">
-            <div className="flex flex-col">
-              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Seleção montada pra você</span>
-              <span className="text-xs font-black uppercase text-white">{selectionSkus.length} peça(s) escolhida(s)</span>
-            </div>
-            <button onClick={() => setSelectionSkus(null)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform" aria-label="Ver loja toda"><X size={14}/></button>
-          </div>
-        )}
-        {noveltyMode && (
-          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in">
-            <div className="flex flex-col">
-              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Filtro Ativo</span>
-              <span className="text-xs font-black uppercase text-white">🔥 Novidades</span>
-            </div>
-            <button onClick={() => setNoveltyMode(false)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform"><X size={14}/></button>
-          </div>
-        )}
-
-        {/* OFERTAS — carrosséis por campanha (Dia/Semana/Mês), na ordem do Setup */}
-        {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
-          if (!isDefaultView) return null;
-          const orderCfg = Array.isArray(config?.offerCampaignOrder) && config.offerCampaignOrder.length > 0 ? config.offerCampaignOrder : OFFER_CAMPAIGNS;
-          const campaignsOrdered = [...orderCfg.filter(c => OFFER_CAMPAIGNS.includes(c)), ...OFFER_CAMPAIGNS.filter(c => !orderCfg.includes(c))];
-
-          const sections = campaignsOrdered.map(camp => ({
-            camp,
-            list: (products || [])
-              .filter(p => isOfferLive(p) && offerCampaign(p) === camp && (p.is_kit || (p.stock || 0) > 0))
-              .sort((a, b) =>
-                ((a.offer_order ?? 999) - (b.offer_order ?? 999)) ||
-                ((offerEndsAt(a)?.getTime() || 0) - (offerEndsAt(b)?.getTime() || 0))
-              ),
-          })).filter(s => s.list.length > 0);
-          if (sections.length === 0) return null;
-
-          return sections.map(({ camp, list }, secIdx) => {
-            const suffix = (CAMPAIGN_LABELS[camp] || 'Ofertas').replace(/^Ofertas\s*/i, '');
-            return (
-              <section
-                key={camp}
-                className="relative -mx-6 lg:mx-0 lg:rounded-3xl overflow-hidden animate-in"
-                data-testid={`offers-section-${camp}`}
-                style={{ background: 'radial-gradient(120% 80% at 50% 0%, rgba(245,158,11,0.08) 0%, rgba(9,9,11,0) 58%)' }}
-              >
-                <div className="absolute top-0 left-[12%] right-[12%] h-px bg-offer/35" aria-hidden="true" />
-                <div className="px-6 pt-9 pb-5">
-                  <div className="flex items-end justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-2 mb-2.5">
-                        <Flame size={13} className="fill-amber-400 text-amber-400" />
-                        <span className="text-[9px] font-black uppercase tracking-[0.4em]" style={{ color: '#fbbf24' }}>Por tempo limitado</span>
-                        <span className="h-px w-6 bg-amber-400/40" />
-                      </div>
-                      <h2 className="font-black uppercase text-white leading-[0.88] tracking-tight" style={{ fontSize: '2.35rem' }}>
-                        Ofertas<br/>
-                        <span className="italic font-serif text-offer" style={{ fontWeight: 500 }}>{suffix}</span>
-                      </h2>
-                    </div>
-                    <div className="flex flex-col items-end pb-1">
-                      <span className="text-[8px] font-black uppercase tracking-[0.3em] text-white/35">Acaba à 00h</span>
-                      <span className="text-[10px] font-black tabular-nums text-amber-300/80">
-                        {String(list.length).padStart(2, '0')} <span className="text-white/30">{list.length === 1 ? 'peça' : 'peças'}</span>
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  className="flex gap-3 overflow-x-auto overflow-y-hidden no-scrollbar snap-x snap-mandatory pb-9 px-6 carousel-scroll"
-                  style={{ touchAction: 'pan-x pan-y' }}
-                  data-testid={`offers-rail-${camp}`}
-                >
-                  {list.map((product, idx) => {
-                    const pct = offerPercent(product);
-                    const novo = offerPrice(product);
-                    return (
-                      <motion.div
-                        key={product.id}
-                        initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true, margin: '80px' }}
-                        transition={{ duration: 0.5, delay: Math.min(idx, 6) * 0.06, ease: [0.16, 1, 0.3, 1] }}
-                        className="shrink-0 w-[52%] max-w-[200px] snap-start touch-manipulation"
-                        data-testid={`offer-card-${product.id}`}
-                      >
-                        <div className="rounded-2xl border border-offer/35 bg-[var(--flux-surface)]">
-                          <button
-                            type="button"
-                            onClick={() => handleProductClick(product)}
-                            className="block w-full text-left rounded-[15px] overflow-hidden bg-[var(--flux-void)] shadow-[0_5px_8px_rgba(0,0,0,0.34)]"
-                          >
-                            <div className="aspect-[4/5] relative overflow-hidden">
-                              <ProductImage src={product.image} alt={displayName(product)} order={10 + secIdx * 40 + idx} sizes="(min-width: 385px) 200px, 52vw" />
-                              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/10 to-transparent pointer-events-none" />
-                              <div className="absolute top-2 left-2 z-10 flex items-center gap-1 text-flux-ink text-[10px] font-black px-2 py-1 rounded-md bg-offer shadow-[0_2px_8px_rgba(245,158,11,0.28)]">
-                                <Flame size={9} className="fill-flux-ink" /> -{pct}%
-                              </div>
-                              <div className="absolute bottom-2 left-2 right-2 z-10 flex justify-center">
-                                <OfferCountdown target={offerEndsAt(product)} variant="compact" onExpire={bumpOffers} />
-                              </div>
-                            </div>
-                            <div className="p-3">
-                              {/* Nome no card de oferta — mesmo tratamento do catálogo (legível, 2 linhas reservadas) */}
-                              <h3 className="uppercase line-clamp-2 mb-1.5" style={{ color: '#E4E4E7', fontSize: '11px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: 1.35, minHeight: '2.7em' }}>{displayName(product)}</h3>
-                              <div className="flex items-baseline gap-2">
-                                <span style={{ color: 'var(--flux-offer)', fontSize: '14.5px', fontFamily: "'Archivo', sans-serif", fontWeight: 800, letterSpacing: '-0.02em' }}>{formatBRL(novo)}</span>
-                                <span style={{ color: '#71717A', fontSize: '10px', fontWeight: 600, textDecoration: 'line-through' }}>{formatBRL(product.price || 0)}</span>
-                              </div>
-                            </div>
-                          </button>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                  <div className="shrink-0 w-2" aria-hidden="true" />
-                </div>
-                <div className="h-px bg-gradient-to-r from-transparent via-amber-400/20 to-transparent mb-2" aria-hidden="true" />
-              </section>
-            );
-          });
-        })()}
-
-        {/* DESTAQUES */}
-        {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
-          if (!isDefaultView) return null;
-          const featured = (products || [])
-            .filter(p => p.featured && !isHighlightExcluded(p) && (p.is_kit || (p.stock || 0) > 0))
-            .sort((a, b) => (a.featured_order ?? 999) - (b.featured_order ?? 999));
-          if (featured.length === 0) return null;
-          return (
-            <section
-              className="relative -mx-6 lg:mx-0 lg:rounded-3xl overflow-hidden animate-in"
-              data-testid="featured-section"
-              style={{ background: 'radial-gradient(120% 80% at 50% 0%, rgba(228,228,231,0.06) 0%, rgba(9,9,11,0) 55%), linear-gradient(180deg, rgba(9,9,11,0) 0%, rgba(9,9,11,0) 100%)' }}
-            >
-              {/* Linha luminosa superior */}
-              <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent" aria-hidden="true" />
-
-              {/* Carrossel — cada destaque é O MESMO bloco (N.º + Em Destaque + card), lado a lado */}
-              <div
-                className="flex gap-4 overflow-x-auto overflow-y-hidden no-scrollbar snap-x snap-mandatory px-6 lg:px-8 carousel-scroll"
-                data-testid="featured-carousel"
-              >
-                {featured.map((product, idx) => {
-                  const imgs = [product.image, ...((Array.isArray(product.gallery) ? product.gallery : []))].filter(Boolean);
-                  return (
-                    <div
-                      key={product.id}
-                      data-testid={`featured-slide-${product.id}`}
-                      className="snap-center shrink-0 w-[88%] max-w-[480px] lg:w-[420px] lg:max-w-none"
-                    >
-                      {/* Cabeçalho editorial — idêntico ao original; N.º por produto */}
-                      <div className="pt-10 pb-6">
-                        <div className="flex items-end justify-between gap-4">
-                          <div>
-                            <div className="flex items-center gap-2 mb-3">
-                              <span className="text-[9px] font-black uppercase tracking-[0.45em] text-white/40">N.º {String(idx + 1).padStart(2, '0')}</span>
-                              <span className="h-px w-6 bg-white/25" />
-                            </div>
-                            <h2 className="font-black uppercase text-white leading-[0.88] tracking-tight" style={{ fontSize: '2.35rem' }}>
-                              Em<br/>
-                              <span className="italic font-serif text-white/85" style={{ fontWeight: 500 }}>Destaque</span>
-                            </h2>
-                          </div>
-                          <div className="flex flex-col items-end pb-1">
-                            <span className="text-[8px] font-black uppercase tracking-[0.3em] text-white/35">Seleção</span>
-                            <span className="text-[10px] font-black tabular-nums text-white/70">
-                              {String(featured.length).padStart(2, '0')} <span className="text-white/30">peças</span>
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* HERO — card grande, presença de loja real */}
-                      <div className="block w-full text-left touch-manipulation">
-                        <div className="relative">
-                          {/* Glow ambiente */}
-                          <div className="absolute -inset-x-3 -top-2 -bottom-7 bg-gradient-to-b from-white/7 via-white/[0.015] to-transparent rounded-t-[14px] rounded-b-[36px] blur-2xl opacity-70 pointer-events-none" aria-hidden="true" />
-                          {/* Borda platina */}
-                          <div className="relative p-[1.5px] rounded-t-[12px] rounded-b-[28px] bg-gradient-to-b from-white/26 via-white/10 to-white/5">
-                            <div className="rounded-t-[10.5px] rounded-b-[26.5px] overflow-hidden bg-zinc-950 shadow-[0_22px_32px_-18px_rgba(0,0,0,0.96),0_34px_48px_-28px_rgba(232,234,236,0.16)]">
-                              <div className="aspect-[4/5] relative" onClick={() => handleProductClick(product)} style={{ cursor: 'pointer' }}>
-                                <AutoScrollGallery auto startDelay={2000} count={imgs.length}>
-                                  {imgs.map((imgSrc, i) => (
-                                    <div key={i} style={{ scrollSnapAlign: 'start', scrollSnapStop: 'always', flexShrink: 0, width: '100%', height: '100%', position: 'relative' }}>
-                                      <ProductImage src={imgSrc} alt={displayName(product)} priority={idx === 0 && i === 0} order={i === 0 ? 20 + idx : 1500 + idx * 10 + i} sizes="(min-width: 1024px) 420px, (min-width: 545px) 480px, 88vw" />
-                                    </div>
-                                  ))}
-                                </AutoScrollGallery>
-                                {/* Vinheta lateral premium */}
-                                <div className="absolute inset-0 pointer-events-none" style={{ background: 'radial-gradient(120% 80% at 50% 35%, transparent 50%, rgba(0,0,0,0.45) 100%)' }} />
-                                {/* Gradient inferior */}
-                                <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-zinc-950 via-zinc-950/55 to-transparent pointer-events-none" />
-                                {/* Conteúdo sobre a imagem */}
-                                <div className="absolute inset-x-0 bottom-0 p-5 z-10">
-                                  <div className="flex items-center gap-2 mb-2.5">
-                                    <span className="text-[8px] font-black uppercase tracking-[0.35em] text-white/55">Em destaque</span>
-                                    <span className="h-px flex-1 bg-white/15" />
-                                  </div>
-                                  {!product.is_kit && (
-                                    <h3 className="font-black text-white text-[15px] uppercase leading-tight mb-3 line-clamp-2 drop-shadow-lg">{displayName(product)}</h3>
-                                  )}
-                                  <div className="flex items-end justify-between">
-                                    <div className="flex flex-col">
-                                      <span className="text-[8px] font-black uppercase tracking-[0.3em] text-white/45">A partir de</span>
-                                      <span className="font-black text-white text-2xl leading-none mt-1 drop-shadow-lg">{formatBRL(product.price || 0)}</span>
-                                    </div>
-                                    <span className="flex items-center gap-2 bg-white text-zinc-950 px-4 py-2.5 rounded-full font-black text-[9px] uppercase tracking-[0.2em] shadow-[0_8px_30px_rgba(255,255,255,0.18)]">
-                                      Ver peça <ArrowRight size={11} />
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-                <div className="shrink-0 w-2" aria-hidden="true" />
-              </div>
-
-              {/* Linha luminosa inferior */}
-              <div className="h-px bg-gradient-to-r from-transparent via-white/15 to-transparent mt-8 mb-2" aria-hidden="true" />
-            </section>
-          );
-        })()}
-
-        {/* SUB-BANNER (meio) — vídeo/faixa entre Destaques e Peças */}
-        {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
-          if (!isDefaultView || !midBanner) return null;
-          // Destino do CTA = campanha atual do sub-banner (hoje: bermudas destroyed).
-          const goToCampaign = () => navigateToSubcategory('BERMUDA', 'DESTROYED');
-          return <SubBanner banner={midBanner} whatsapp={config?.whatsapp} onCta={goToCampaign} />;
-        })()}
-
-        {/* ── LETREIRO DE MARCA (marquee streetwear) — só na home limpa.
-            (O spotlight "A mais pedida" foi removido em 2026-07-11: brigava
-            com a seção "Em Destaque", que já faz o papel de vitrine premium.) */}
-        {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
-          if (!isDefaultView) return null;
-          return (
-            <div className="-mx-6 lg:mx-0 marquee-wrap" aria-hidden="true">
-              {/* Só IDENTIDADE aqui — as promessas de compra (frete, 4x,
-                  retire) já vivem na faixa do topo; repetir = redundância. */}
-              <div className="marquee-track">
-                {[0, 1].map(i => (
-                  <span key={i} className="marquee-seg">
-                    <span className="mq-solid">Fluxo Outlet</span><span className="mq-sep">✦</span>
-                    <span className="mq-outline">Streetwear premium</span><span className="mq-sep">✦</span>
-                    <span className="mq-solid">Uberaba</span><span className="mq-sep">✦</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* NOVIDADES — peças mais recentes (created_at/id) com estoque, só na
-            home limpa. "Ver todas" ordena a grade por novidades. */}
-        {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
-          if (!isDefaultView || newestProducts.length === 0) return null;
-          return (
-            <section className="pt-1 animate-in" data-testid="novidades-section">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <p className="flux-section-title flex items-center gap-2.5">
-                  <Zap size={12} className="text-flux" /> Novidades
-                </p>
-                <button
-                  type="button"
-                  onClick={() => { setSortMode('novidades'); setCurrentPage(1); document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
-                  data-testid="novidades-ver-todas"
-                  className="flux-chip flux-chip--ghost"
-                >
-                  Ver todas
-                </button>
-              </div>
-              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 lg:mx-0 lg:px-0" style={{ touchAction: 'pan-x pan-y' }} data-testid="novidades-rail">
-                {newestProducts.map(p => {
-                  const live = isOfferLive(p);
-                  const eff = live ? offerPrice(p) : ((p.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p.price || 0));
-                  return (
-                    <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-36 lg:w-44 text-left group" data-testid={`novidade-card-${p.id}`}>
-                      <div className="flux-rail-card aspect-[4/5] relative mb-2.5">
-                        <img src={optimizeImage(p.image, 400, 80)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
-                      </div>
-                      <p className="flux-rail-name">{displayName(p)}</p>
-                      <p className="flux-rail-price">{formatBRL(eff)}</p>
-                      {!live && <p className="text-[9px] font-bold" style={{ color: '#32BCAD' }}>{formatBRL(eff * 0.95)} no Pix</p>}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          );
-        })()}
-
-        {/* KITS PRONTOS — carrossel na home (pedido da Vitoria 2026-12-16):
-            a área de kits sozinha não é intuitiva pra leigo; aqui o kit
-            aparece na jornada, tocar abre o modal com as peças vinculadas
-            e "Ver tudo" leva à área de kits filtrada. Só na home limpa. */}
-        {(() => {
-          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
-          const kits = (products || []).filter(p => p.is_kit && p.is_active !== false && p.image);
-          if (!isDefaultView || kits.length === 0) return null;
-          return (
-            <section className="pt-1 animate-in" data-testid="kits-section">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <p className="flux-section-title flex items-center gap-2.5">
-                  <Zap size={12} className="text-amber-300 fill-amber-300" /> Kits prontos
-                </p>
-                <button
-                  type="button"
-                  onClick={() => { setKitsOnly(true); setCurrentPage(1); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
-                  data-testid="kits-ver-tudo"
-                  className="flux-chip flux-chip--ghost"
-                >
-                  Ver tudo
-                </button>
-              </div>
-              <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory -mx-5 px-5 lg:mx-0 lg:px-0 pb-1" style={{ touchAction: 'pan-x pan-y', scrollPaddingLeft: '20px' }} data-testid="kits-rail">
-                {kits.map(p => {
-                  const live = isOfferLive(p);
-                  const eff = live ? offerPrice(p) : ((p.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p.price || 0));
-                  return (
-                    <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-44 lg:w-52 text-left group snap-start" data-testid={`kit-card-${p.id}`}>
-                      <div className="flux-rail-card aspect-[4/5] relative mb-2.5">
-                        <img src={optimizeImage(p.image, 500, 80)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
-                      </div>
-                      <p className="flux-kit-name">{displayName(p)}</p>
-                      <p className="flux-rail-price">{formatBRL(eff)}</p>
-                      <p className="text-[9px] font-bold mt-0.5" style={{ color: '#32BCAD' }}>{formatBRL(eff * 0.95)} no Pix <span className="text-zinc-500 font-semibold">· 4x de {formatBRL(eff / 4)}</span></p>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          );
-        })()}
-
-        {/* Vistos recentemente — trilha horizontal (só fora de busca, p/ não poluir) */}
-        {recentlyViewedProducts.length > 0 && !searchActive && !searchFocused && (
-          <div className="pt-1 animate-in">
-            <p className="flux-section-title mb-4">Vistos recentemente</p>
-            <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 lg:mx-0 lg:px-0" style={{ touchAction: 'pan-x pan-y' }}>
-              {recentlyViewedProducts.filter(p => p.is_kit || (p.stock || 0) > 0).map(p => (
-                <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-24 lg:w-32 text-left group">
-                  <div className="aspect-[3/4] rounded-xl overflow-hidden bg-zinc-900 border border-white/5 relative mb-1.5">
-                    <img src={optimizeImage(p.image, 300, 78)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
-                    {p.is_kit && <span className="absolute top-1.5 left-1.5 z-10 flex items-center gap-1 bg-offer text-flux-ink text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md"><Zap size={8} className="fill-flux-ink"/> Kit</span>}
-                  </div>
-                  <p className="text-[9px] font-black uppercase text-zinc-300 truncate">{displayName(p)}</p>
-                  <p className="text-[10px] font-black text-flux">{formatBRL(p.promotional_price || p.price || 0)}</p>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {(filteredProducts.length > 0 || searchMode) && (
-          <div id="products-grid-anchor" className="flex items-center justify-between gap-3 pt-1 animate-in" style={{ scrollMarginTop: '88px' }}>
-            <span className="flux-section-title shrink-0">{searchMode ? 'Produtos Disponíveis' : 'Peças Disponíveis'}</span>
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="text-[9px] font-bold uppercase tracking-[0.2em] text-zinc-300 flex items-center gap-1.5 shrink-0" data-testid="products-count">
-                <span className="w-1.5 h-1.5 rounded-full bg-zinc-300 animate-pulse"></span>
-                {filteredProducts.length} {filteredProducts.length === 1 ? 'peça' : 'peças'}
-              </span>
-              {!searchMode && <select
-                value={sortMode}
-                onChange={(e) => { setSortMode(e.target.value); setCurrentPage(1); }}
-                aria-label="Ordenar"
-                className="bg-gunmetal border border-white/10 rounded-lg text-[10px] font-black uppercase tracking-wider text-zinc-200 px-2.5 py-1.5 outline-none focus:border-flux/60 cursor-pointer appearance-none"
-                style={{ backgroundImage: 'none' }}
-              >
-                <option value="relevancia">Ordenar: Padrão da loja</option>
-                <option value="novidades">Novidades</option>
-                <option value="menor_preco">Menor preço</option>
-                <option value="maior_preco">Maior preço</option>
-              </select>}
-            </div>
-          </div>
-        )}
-
-        {!productsLoaded && (products || []).length === 0 ? (
-           /* SKELETON — 1º acesso sem cache: nunca mostrar catálogo vazio nem produto demo */
-           <div className="products-grid-container grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-2.5 lg:gap-4 -mx-5 lg:mx-0 px-1 lg:px-0 w-[calc(100%+40px)] lg:w-full" data-testid="products-skeleton">
-             {Array.from({ length: 8 }).map((_, i) => (
-               <div key={i} className="rounded-2xl overflow-hidden border flex flex-col" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}>
-                 <div className="aspect-[4/5] bg-zinc-800/50 animate-pulse" />
-                 <div className="p-3 space-y-2">
-                   <div className="h-2.5 w-3/4 bg-zinc-800/60 rounded animate-pulse" />
-                   <div className="h-4 w-1/2 bg-zinc-800/60 rounded animate-pulse" />
-                   <div className="h-8 w-full bg-zinc-800/40 rounded-md animate-pulse" />
-                 </div>
-               </div>
-             ))}
-           </div>
-        ) : filteredProducts.length === 0 && !searchMode ? (
-           renderEmptyState()
-        ) : (
-           <>
-           {/* `relative`: popLayout tira o card que SAI do fluxo com position
-               absolute — sem ancestral posicionado ele saltaria pro lugar errado. */}
-           <div className="products-grid-container relative grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-2.5 lg:gap-4 -mx-5 lg:mx-0 px-1 lg:px-0 w-[calc(100%+40px)] lg:w-full" data-testid="products-grid">
-             {(() => {
-             const cards = gridProducts.map((product, idx) => {
+  // Card da grade (extraido p/ renderizar em blocos no mobile editorial;
+  // mesmo JSX/comportamento de antes, desktop incluso).
+  const renderCard = (product, idx) => {
                const isOutOfStock = !product.is_kit && product.stock <= 0;
                 // GRADE VIVA (só touch): ao filtrar/buscar, card que PERMANECE
                 // desliza pra nova posição (FLIP, layout='position'), card que
@@ -1124,19 +522,679 @@ const CatalogMain = ({
                       </motion.div>
                   </CardShell>
                 )
-             });
-             // Touch: AnimatePresence roda o exit fade de quem sai (popLayout
-             // tira do fluxo pros vizinhos FLIParem na hora). Desktop: cards
-             // crus, fora do AnimatePresence (mina do transform/imagem borrada).
-             return gradeViva ? <AnimatePresence mode="popLayout">{cards}</AnimatePresence> : cards;
-             })()}
+  };
+  const renderBloco = (list, offset, testid, extraClass) => (
+    <div className={`products-grid-container relative grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-2.5 lg:gap-4 -mx-5 lg:mx-0 px-1 lg:px-0 w-[calc(100%+40px)] lg:w-full ${extraClass}`} data-testid={testid}>
+      {(() => {
+        const cards = list.map((product, i) => renderCard(product, offset + i));
+        // Touch: AnimatePresence roda o exit fade de quem sai (popLayout
+        // tira do fluxo pros vizinhos FLIParem na hora). Desktop: cards
+        // crus, fora do AnimatePresence (mina do transform/imagem borrada).
+        return gradeViva ? <AnimatePresence mode="popLayout">{cards}</AnimatePresence> : cards;
+      })()}
+    </div>
+  );
+
+  return (
+<main className="w-full px-6 lg:px-10 mt-6 lg:mt-12 space-y-5 lg:space-y-12 min-h-dvh lg:max-w-[1500px] lg:mx-auto" data-testid="catalog-main">
+        <div id="search-dock" className="group" style={{ scrollMarginTop: '88px' }} onPointerDown={() => dropletRef.current?.wobble()}>
+          <SearchDropBar ref={dropletRef} focused={searchFocused}>
+            <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" size={18} />
+            <input
+              id="search-input" placeholder="Busque peça, cor, tamanho, preço" data-testid="input-search"
+              className={`w-full bg-transparent py-4 pl-12 ${searchQuery ? 'pr-12' : 'pr-5'} text-[16px] font-bold outline-none client-input`}
+              style={{ color: 'var(--text-primary)' }}
+              value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onFocus={handleSearchFocus} onBlur={handleSearchBlur}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
+            />
+            {searchQuery && (
+              <button onClick={() => { setSearchQuery(''); dropletRef.current?.wobble(); }} aria-label="Limpar busca" className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white bg-zinc-800/60 rounded-full p-1.5 touch-manipulation active:scale-90 transition-all"><X size={13} /></button>
+            )}
+          </SearchDropBar>
+        </div>
+        {/* Chips do que a busca entendeu — feedback de busca inteligente */}
+        {searchActive && (() => {
+          const chips = [];
+          if (searchIntent.onlyOffer) chips.push({ k: 'promo', label: 'Em promoção', icon: <Flame size={10} className="fill-amber-400 text-amber-400" /> });
+          if (searchIntent.onlyNew) chips.push({ k: 'novo', label: 'Novidades' });
+          if (searchIntent.priceMin != null && searchIntent.priceMax != null) chips.push({ k: 'faixa', label: `${formatBRL(searchIntent.priceMin)} – ${formatBRL(searchIntent.priceMax)}` });
+          else if (searchIntent.priceMax != null) chips.push({ k: 'ate', label: `Até ${formatBRL(searchIntent.priceMax)}` });
+          else if (searchIntent.priceMin != null) chips.push({ k: 'apartir', label: `A partir de ${formatBRL(searchIntent.priceMin)}` });
+          if (searchIntent.sizes.length > 0) chips.push({ k: 'tam', label: `Tam: ${searchIntent.sizes.join(', ')}` });
+          if (chips.length === 0) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-2 -mt-2">
+              <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500">Filtrando:</span>
+              {chips.map(c => (
+                <span key={c.k} className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wide text-amber-300 bg-amber-400/10 border border-amber-400/25 rounded-full px-2.5 py-1">
+                  {c.icon}{c.label}
+                </span>
+              ))}
+            </div>
+          );
+        })()}
+
+        {/* BUSCA IMERSIVA: no searchMode a mesa limpa TUDO — categorias e
+            barras de filtro inclusive. Sobra barra + rótulo + grade. */}
+        {!searchMode && (
+        <div>
+        {/* Título da fileira — nem todo mundo deduz que os tiles são categorias.
+            min-h na fileira: tiles chegam com os produtos; altura reservada
+            = nada pula na frente do cliente (visita limpa 17/12). */}
+        <p className="flux-section-eyebrow lg:text-center">Categorias</p>
+        <div id="catalog-section" ref={catRailRef} onScroll={onCatRailScroll} className="flex gap-3 lg:gap-5 overflow-x-auto lg:overflow-x-visible lg:flex-wrap lg:justify-center no-scrollbar pb-1 lg:pb-0 mask-linear lg:[mask-image:none] native-x-scroll items-start min-h-[119px] lg:min-h-[150px]" style={{ touchAction: 'pan-x pan-y' }}>
+          {(() => {
+            // Fileira renderizada por função p/ permitir o LOOP INFINITO: no mobile
+            // são 3 cópias idênticas + teleporte nas bordas (onCatRailScroll).
+            // SEM tile "TODOS" (padrão das grandes): clicar na categoria ATIVA
+            // desmarca; voltar do Android, logo e breadcrumb também limpam.
+            const hasKits = (products || []).some(p => p.is_kit);
+            const kitCover = hasKits ? ((products || []).find(p => p.is_kit && p.is_active !== false && p.image)?.image) : null;
+            const realCats = categories.filter(c => c !== 'TODOS');
+            // Fallback de foto do tile: categoria sem imagem configurada em
+            // config.category_images (ex.: BAG/BOLSA, CINTO) usava só a letra
+            // inicial. Agora usa a foto da primeira peça da categoria (prefere
+            // com estoque) — o tile nunca mais fica só com a letra.
+            const fallbackCatProduct = {};
+            (products || []).forEach(p => {
+              if (!p || p.is_active === false || !p.image || !p.category) return;
+              const cur = fallbackCatProduct[p.category];
+              if (!cur || ((cur.stock || 0) <= 0 && (p.stock || 0) > 0)) fallbackCatProduct[p.category] = p;
+            });
+
+            const renderKitsTile = (copy) => (
+              <button
+                key={`__kits__${copy}`}
+                onClick={() => { setKitsOnly(v => !v); }}
+                data-testid="category-filter-KITS"
+                className={`relative shrink-0 w-[92px] h-[115px] lg:w-[120px] lg:h-[150px] rounded-2xl overflow-hidden border-2 transition-all duration-200 touch-manipulation bg-zinc-950 ${kitsOnly
+                  ? 'border-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.45)]'
+                  : 'border-amber-400/40 hover:border-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.15)]'}`}
+              >
+                {kitCover ? (
+                  <img src={optimizeImage(kitCover, 300, 82)} alt="Kits" className="absolute inset-0 w-full h-full object-cover" loading="lazy" decoding="async" />
+                ) : (
+                  <span className="absolute inset-0 bg-offer flex items-center justify-center">
+                    <Zap size={30} className="-mt-4 text-zinc-950 fill-zinc-950" />
+                  </span>
+                )}
+                <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-black/85 via-black/35 to-transparent pointer-events-none" />
+                <span className="absolute top-2 left-2 w-6 h-6 lg:w-7 lg:h-7 rounded-full bg-offer flex items-center justify-center shadow-[0_2px_8px_rgba(251,191,36,0.32)]">
+                  <Zap size={13} className="text-zinc-950 fill-zinc-950" />
+                </span>
+                <span
+                  className={`absolute bottom-2.5 left-2.5 right-2.5 text-left text-[10px] lg:text-[11px] font-black uppercase tracking-wider leading-tight transition-colors ${kitsOnly ? 'text-amber-300' : 'text-white'}`}
+                  style={{ textShadow: '0 1px 8px rgba(0,0,0,0.8)' }}
+                >
+                  Kits
+                </span>
+              </button>
+            );
+
+            const renderCatTile = (cat, copy) => {
+              const isActive = selectedCategory === cat;
+              const catImgData = getCatImgData((config.category_images || {})[cat]);
+              const imgUrl = catImgData.url || (fallbackCatProduct[cat] || {}).image || null;
+              const imgPos = catImgData.url ? catImgData.pos : '50% 50%';
+              return (
+                <motion.button
+                  key={`${cat}-${copy}`}
+                  onClick={() => setSelectedCategory(isActive ? 'TODOS' : cat)}
+                  data-testid={`category-filter-${cat}`}
+                  whileTap={{ scale: 0.96 }}
+                  className={`relative shrink-0 w-[92px] h-[115px] lg:w-[120px] lg:h-[150px] rounded-2xl overflow-hidden border-2 transition-all duration-200 touch-manipulation bg-zinc-950 ${
+                    isActive
+                      ? 'border-flux shadow-[0_0_18px_rgba(232,234,236,0.25)]'
+                      : 'border-white/10 hover:border-white/30'
+                  }`}
+                >
+                  {imgUrl ? (
+                    <img src={optimizeImage(imgUrl, 300, 82)} alt={cat} className="absolute inset-0 w-full h-full object-cover" style={{ objectPosition: imgPos }} loading="lazy" decoding="async" />
+                  ) : (
+                    <span className="absolute inset-0 flex items-center justify-center -mt-4">
+                      <span className={`text-3xl font-black select-none transition-colors ${isActive ? 'text-flux/80' : 'text-white/25'}`}>
+                        {(cat || '?').charAt(0)}
+                      </span>
+                    </span>
+                  )}
+                  <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-black/85 via-black/35 to-transparent pointer-events-none" />
+                  <span
+                    className={`absolute bottom-2.5 left-2.5 right-2.5 text-left text-[10px] lg:text-[11px] font-black uppercase tracking-wider leading-tight transition-colors ${isActive ? 'text-flux' : 'text-white'}`}
+                    style={{ textShadow: '0 1px 8px rgba(0,0,0,0.8)' }}
+                  >
+                    {pluralCat(cat)}
+                  </span>
+                </motion.button>
+              );
+            };
+
+            if (kitsOnly) return (
+              <>
+                {hasKits && renderKitsTile(0)}
+                <button
+                  onClick={() => setKitsOnly(false)}
+                  className="relative px-3 py-2.5 rounded-xl text-[10px] font-black uppercase whitespace-nowrap border transition-all touch-manipulation flex items-center gap-1 shrink-0 self-center text-amber-400 border-amber-400/25 bg-amber-400/5 hover:bg-amber-400/10 hover:border-amber-400/50 active:scale-95"
+                >
+                  <ChevronLeft size={12} /> Voltar
+                </button>
+              </>
+            );
+
+            return (isDesktopViewport ? [0] : [0, 1, 2]).map((copy) => (
+              <React.Fragment key={copy}>
+                {hasKits && renderKitsTile(copy)}
+                {realCats.map((cat) => renderCatTile(cat, copy))}
+              </React.Fragment>
+            ));
+          })()}
+        </div>
+        </div>
+        )}
+
+        {/* Filtros reorganizados (2026-12-16): painel unico, ordem logica
+            Marca > Tamanho > Cor > Preco > Modelo, rotulos alinhados. */}
+        {!searchMode && !kitsOnly && (
+        <div className="flux-filters min-h-[186px] lg:min-h-0" data-testid="filters-panel">
+        {/* Filtro de MARCA — visível já na home. Marca deriva da subcategoria
+            (lista de marcas conhecidas); modelo (Jogador/Destroyed/Linho)
+            não entra aqui, fica na barra de modelos abaixo. */}
+        {!searchMode && !kitsOnly && (availableBrands || []).length > 1 && (
+          <div className="flux-filter-bar" data-testid="brand-bar">
+            <span className="flux-filter-label">Marca</span>
+            <button onClick={() => setSelectedBrand('TODOS')} data-testid="brand-filter-TODOS" className={`flux-chip ${selectedBrand === 'TODOS' ? 'flux-chip--active' : ''}`}>Todas</button>
+            {availableBrands.map(({ brand, count }) => (
+              <button key={brand} onClick={() => setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand)} data-testid={`brand-filter-${brand}`} className={`flux-chip ${selectedBrand === brand ? 'flux-chip--active' : ''}`}>{brand} <span className="opacity-50">{count}</span></button>
+            ))}
+          </div>
+        )}
+
+        {!searchMode && !kitsOnly && availableSizes.length > 1 && (
+          <div className="flux-filter-bar">
+            <span className="flux-filter-label">Tamanho</span>
+            {availableSizes.map(sz => (
+              <button key={sz} onClick={() => setSelectedSize(sz)} data-testid={`size-filter-${sz}`} className={`flux-chip ${selectedSize === sz ? 'flux-chip--active' : ''}`}>{sz === 'TODOS' ? 'Todos tamanhos' : sz}</button>
+            ))}
+          </div>
+        )}
+
+        {/* Filtro de COR — também na home (cor é decisão de compra) */}
+        {!searchMode && !kitsOnly && availableColors.length > 1 && (
+          <div className="flux-filter-bar" data-testid="color-bar">
+            <span className="flux-filter-label">Cor</span>
+            {availableColors.map(c => {
+              const active = selectedColor === c;
+              const dot = c !== 'TODOS' ? colorDot(c) : null;
+              return (
+                <button key={c} onClick={() => setSelectedColor(c)} data-testid={`color-filter-${c}`} className={`flex items-center gap-1.5 flux-chip ${active ? 'flux-chip--active' : ''}`}>
+                  {c !== 'TODOS' && (
+                    <span className="w-2.5 h-2.5 rounded-full border border-white/20 shrink-0" style={dot ? { background: dot } : { background: 'conic-gradient(from 0deg,#f87171,#fbbf24,#34d399,#60a5fa,#c084fc,#f87171)' }} />
+                  )}
+                  {c === 'TODOS' ? 'Todas as cores' : c}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+
+        {/* Filtro de PREÇO por faixa (a busca segue entendendo "até 100") */}
+        {!searchMode && !kitsOnly && (
+          <div className="flux-filter-bar" data-testid="price-bar">
+            <span className="flux-filter-label">Preço</span>
+            <button onClick={() => setPriceRange('TODOS')} data-testid="price-filter-TODOS" className={`flux-chip ${priceRange === 'TODOS' ? 'flux-chip--active' : ''}`}>Todos</button>
+            {PRICE_RANGES.map(r => (
+              <button key={r.key} onClick={() => setPriceRange(priceRange === r.key ? 'TODOS' : r.key)} data-testid={`price-filter-${r.key}`} className={`flux-chip ${priceRange === r.key ? 'flux-chip--active' : ''}`}>{r.label}</button>
+            ))}
+          </div>
+        )}
+
+        {/* Modelos da categoria (subcategorias que NÃO são marca) */}
+        {!searchMode && !kitsOnly && selectedCategory !== 'TODOS' && availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).length > 1 && (
+          <div className="flux-filter-bar" data-testid="subcategory-bar">
+            <span className="flux-filter-label">Modelo</span>
+            {availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).map(sub => (
+              <button key={sub} onClick={() => setSelectedSubcategory(sub)} data-testid={`subcategory-filter-${sub}`} className={`flux-chip ${selectedSubcategory === sub ? 'flux-chip--active' : ''}`}>{sub === 'TODOS' ? 'Todos os modelos' : sub}</button>
+            ))}
+          </div>
+        )}
+
+        </div>
+        )}
+
+        {activeCollectionFilter && (
+          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in" data-testid="filter-chip">
+            <div className="flex flex-col">
+              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Coleção Ativa</span>
+              <span className="text-xs font-black uppercase text-white">{activeCollectionFilter}</span>
+            </div>
+            <button onClick={() => setActiveCollectionFilter(null)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform"><X size={14}/></button>
+          </div>
+        )}
+        {selectionSkus && (
+          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in" data-testid="selection-chip">
+            <div className="flex flex-col">
+              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Seleção montada pra você</span>
+              <span className="text-xs font-black uppercase text-white">{selectionSkus.length} peça(s) escolhida(s)</span>
+            </div>
+            <button onClick={() => setSelectionSkus(null)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform" aria-label="Ver loja toda"><X size={14}/></button>
+          </div>
+        )}
+        {noveltyMode && (
+          <div className="flex items-center justify-between bg-zinc-500/10 border border-zinc-400/20 p-4 rounded-2xl animate-in" data-testid="filter-chip">
+            <div className="flex flex-col">
+              <span className="text-[8px] font-black uppercase text-zinc-300 tracking-widest">Filtro Ativo</span>
+              <span className="text-xs font-black uppercase text-white">🔥 Novidades</span>
+            </div>
+            <button onClick={() => setNoveltyMode(false)} className="p-2 bg-zinc-300 text-zinc-950 rounded-xl active:scale-90 transition-transform"><X size={14}/></button>
+          </div>
+        )}
+
+        {/* OFERTAS — carrosséis por campanha (Dia/Semana/Mês), na ordem do Setup */}
+        {(() => {
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          if (!isDefaultView) return null;
+          const orderCfg = Array.isArray(config?.offerCampaignOrder) && config.offerCampaignOrder.length > 0 ? config.offerCampaignOrder : OFFER_CAMPAIGNS;
+          const campaignsOrdered = [...orderCfg.filter(c => OFFER_CAMPAIGNS.includes(c)), ...OFFER_CAMPAIGNS.filter(c => !orderCfg.includes(c))];
+
+          const sections = campaignsOrdered.map(camp => ({
+            camp,
+            list: (products || [])
+              .filter(p => isOfferLive(p) && offerCampaign(p) === camp && (p.is_kit || (p.stock || 0) > 0))
+              .sort((a, b) =>
+                ((a.offer_order ?? 999) - (b.offer_order ?? 999)) ||
+                ((offerEndsAt(a)?.getTime() || 0) - (offerEndsAt(b)?.getTime() || 0))
+              ),
+          })).filter(s => s.list.length > 0);
+          if (sections.length === 0) return null;
+
+          return sections.map(({ camp, list }, secIdx) => {
+            const suffix = (CAMPAIGN_LABELS[camp] || 'Ofertas').replace(/^Ofertas\s*/i, '');
+            return (
+              <section
+                key={camp}
+                className="relative -mx-6 lg:mx-0 lg:rounded-3xl overflow-hidden animate-in"
+                data-testid={`offers-section-${camp}`}
+                style={{ background: 'radial-gradient(120% 80% at 50% 0%, rgba(245,158,11,0.08) 0%, rgba(9,9,11,0) 58%)' }}
+              >
+                <div className="absolute top-0 left-[12%] right-[12%] h-px bg-offer/35" aria-hidden="true" />
+                <div className="px-6 pt-9 pb-5">
+                  <div className="flex items-end justify-between gap-4">
+                    <div>
+                      <div className="flex items-center gap-2 mb-2.5">
+                        <Flame size={13} className="fill-amber-400 text-amber-400" />
+                        <span className="text-[9px] font-black uppercase tracking-[0.4em]" style={{ color: '#fbbf24' }}>Por tempo limitado</span>
+                        <span className="h-px w-6 bg-amber-400/40" />
+                      </div>
+                      <h2 className="font-black uppercase text-white leading-[0.88] tracking-tight" style={{ fontSize: '2.35rem' }}>
+                        Ofertas<br/>
+                        <span className="italic font-serif text-offer" style={{ fontWeight: 500 }}>{suffix}</span>
+                      </h2>
+                    </div>
+                    <div className="flex flex-col items-end pb-1">
+                      <span className="text-[8px] font-black uppercase tracking-[0.3em] text-white/35">Acaba à 00h</span>
+                      <span className="text-[10px] font-black tabular-nums text-amber-300/80">
+                        {String(list.length).padStart(2, '0')} <span className="text-white/30">{list.length === 1 ? 'peça' : 'peças'}</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className="flex gap-3 overflow-x-auto overflow-y-hidden no-scrollbar snap-x snap-mandatory pb-9 px-6 carousel-scroll"
+                  style={{ touchAction: 'pan-x pan-y' }}
+                  data-testid={`offers-rail-${camp}`}
+                >
+                  {list.map((product, idx) => {
+                    const pct = offerPercent(product);
+                    const novo = offerPrice(product);
+                    return (
+                      <motion.div
+                        key={product.id}
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, margin: '80px' }}
+                        transition={{ duration: 0.5, delay: Math.min(idx, 6) * 0.06, ease: [0.16, 1, 0.3, 1] }}
+                        className="shrink-0 w-[52%] max-w-[200px] snap-start touch-manipulation"
+                        data-testid={`offer-card-${product.id}`}
+                      >
+                        <div className="rounded-2xl border border-offer/35 bg-[var(--flux-surface)]">
+                          <button
+                            type="button"
+                            onClick={() => handleProductClick(product)}
+                            className="block w-full text-left rounded-[15px] overflow-hidden bg-[var(--flux-void)] shadow-[0_5px_8px_rgba(0,0,0,0.34)]"
+                          >
+                            <div className="aspect-[4/5] relative overflow-hidden">
+                              <ProductImage src={product.image} alt={displayName(product)} order={10 + secIdx * 40 + idx} sizes="(min-width: 385px) 200px, 52vw" />
+                              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/10 to-transparent pointer-events-none" />
+                              <div className="absolute top-2 left-2 z-10 flex items-center gap-1 text-flux-ink text-[10px] font-black px-2 py-1 rounded-md bg-offer shadow-[0_2px_8px_rgba(245,158,11,0.28)]">
+                                <Flame size={9} className="fill-flux-ink" /> -{pct}%
+                              </div>
+                              <div className="absolute bottom-2 left-2 right-2 z-10 flex justify-center">
+                                <OfferCountdown target={offerEndsAt(product)} variant="compact" onExpire={bumpOffers} />
+                              </div>
+                            </div>
+                            <div className="p-3">
+                              {/* Nome no card de oferta — mesmo tratamento do catálogo (legível, 2 linhas reservadas) */}
+                              <h3 className="uppercase line-clamp-2 mb-1.5" style={{ color: '#E4E4E7', fontSize: '11px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: 1.35, minHeight: '2.7em' }}>{displayName(product)}</h3>
+                              <div className="flex items-baseline gap-2">
+                                <span style={{ color: 'var(--flux-offer)', fontSize: '14.5px', fontFamily: "'Archivo', sans-serif", fontWeight: 800, letterSpacing: '-0.02em' }}>{formatBRL(novo)}</span>
+                                <span style={{ color: '#71717A', fontSize: '10px', fontWeight: 600, textDecoration: 'line-through' }}>{formatBRL(product.price || 0)}</span>
+                              </div>
+                            </div>
+                          </button>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                  <div className="shrink-0 w-2" aria-hidden="true" />
+                </div>
+                <div className="h-px bg-gradient-to-r from-transparent via-amber-400/20 to-transparent mb-2" aria-hidden="true" />
+              </section>
+            );
+          });
+        })()}
+
+        {/* DESTAQUES */}
+        {(() => {
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          if (!isDefaultView) return null;
+          const featured = (products || [])
+            .filter(p => p.featured && !isHighlightExcluded(p) && (p.is_kit || (p.stock || 0) > 0))
+            .sort((a, b) => (a.featured_order ?? 999) - (b.featured_order ?? 999));
+          if (featured.length === 0) return null;
+          return (
+            <section
+              className="relative -mx-6 lg:mx-0 lg:rounded-3xl overflow-hidden animate-in"
+              data-testid="featured-section"
+              style={{ background: 'radial-gradient(120% 80% at 50% 0%, rgba(228,228,231,0.06) 0%, rgba(9,9,11,0) 55%), linear-gradient(180deg, rgba(9,9,11,0) 0%, rgba(9,9,11,0) 100%)' }}
+            >
+              {/* Linha luminosa superior */}
+              <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent" aria-hidden="true" />
+
+              {/* Carrossel — cada destaque é O MESMO bloco (N.º + Em Destaque + card), lado a lado */}
+              <div
+                className="flex gap-4 overflow-x-auto overflow-y-hidden no-scrollbar snap-x snap-mandatory px-6 lg:px-8 carousel-scroll"
+                data-testid="featured-carousel"
+              >
+                {featured.map((product, idx) => {
+                  const imgs = [product.image, ...((Array.isArray(product.gallery) ? product.gallery : []))].filter(Boolean);
+                  return (
+                    <div
+                      key={product.id}
+                      data-testid={`featured-slide-${product.id}`}
+                      className="snap-center shrink-0 w-[88%] max-w-[480px] lg:w-[420px] lg:max-w-none"
+                    >
+                      {/* Cabeçalho editorial — idêntico ao original; N.º por produto */}
+                      <div className="pt-10 pb-6">
+                        <div className="flex items-end justify-between gap-4">
+                          <div>
+                            <div className="flex items-center gap-2 mb-3">
+                              <span className="text-[9px] font-black uppercase tracking-[0.45em] text-white/40">N.º {String(idx + 1).padStart(2, '0')}</span>
+                              <span className="h-px w-6 bg-white/25" />
+                            </div>
+                            <h2 className="font-black uppercase text-white leading-[0.88] tracking-tight" style={{ fontSize: '2.35rem' }}>
+                              Em<br/>
+                              <span className="italic font-serif text-white/85" style={{ fontWeight: 500 }}>Destaque</span>
+                            </h2>
+                          </div>
+                          <div className="flex flex-col items-end pb-1">
+                            <span className="text-[8px] font-black uppercase tracking-[0.3em] text-white/35">Seleção</span>
+                            <span className="text-[10px] font-black tabular-nums text-white/70">
+                              {String(featured.length).padStart(2, '0')} <span className="text-white/30">peças</span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* HERO — card grande, presença de loja real */}
+                      <div className="block w-full text-left touch-manipulation">
+                        <div className="relative">
+                          {/* Glow ambiente */}
+                          <div className="absolute -inset-x-3 -top-2 -bottom-7 bg-gradient-to-b from-white/7 via-white/[0.015] to-transparent rounded-t-[14px] rounded-b-[36px] blur-2xl opacity-70 pointer-events-none" aria-hidden="true" />
+                          {/* Borda platina */}
+                          <div className="relative p-[1.5px] rounded-t-[12px] rounded-b-[28px] bg-gradient-to-b from-white/26 via-white/10 to-white/5">
+                            <div className="rounded-t-[10.5px] rounded-b-[26.5px] overflow-hidden bg-zinc-950 shadow-[0_22px_32px_-18px_rgba(0,0,0,0.96),0_34px_48px_-28px_rgba(232,234,236,0.16)]">
+                              <div className="aspect-[4/5] relative" onClick={() => handleProductClick(product)} style={{ cursor: 'pointer' }}>
+                                <AutoScrollGallery auto startDelay={2000} count={imgs.length}>
+                                  {imgs.map((imgSrc, i) => (
+                                    <div key={i} style={{ scrollSnapAlign: 'start', scrollSnapStop: 'always', flexShrink: 0, width: '100%', height: '100%', position: 'relative' }}>
+                                      <ProductImage src={imgSrc} alt={displayName(product)} priority={idx === 0 && i === 0} order={i === 0 ? 20 + idx : 1500 + idx * 10 + i} sizes="(min-width: 1024px) 420px, (min-width: 545px) 480px, 88vw" />
+                                    </div>
+                                  ))}
+                                </AutoScrollGallery>
+                                {/* Vinheta lateral premium */}
+                                <div className="absolute inset-0 pointer-events-none" style={{ background: 'radial-gradient(120% 80% at 50% 35%, transparent 50%, rgba(0,0,0,0.45) 100%)' }} />
+                                {/* Gradient inferior */}
+                                <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-zinc-950 via-zinc-950/55 to-transparent pointer-events-none" />
+                                {/* Conteúdo sobre a imagem */}
+                                <div className="absolute inset-x-0 bottom-0 p-5 z-10">
+                                  <div className="flex items-center gap-2 mb-2.5">
+                                    <span className="text-[8px] font-black uppercase tracking-[0.35em] text-white/55">Em destaque</span>
+                                    <span className="h-px flex-1 bg-white/15" />
+                                  </div>
+                                  {!product.is_kit && (
+                                    <h3 className="font-black text-white text-[15px] uppercase leading-tight mb-3 line-clamp-2 drop-shadow-lg">{displayName(product)}</h3>
+                                  )}
+                                  <div className="flex items-end justify-between">
+                                    <div className="flex flex-col">
+                                      <span className="text-[8px] font-black uppercase tracking-[0.3em] text-white/45">A partir de</span>
+                                      <span className="font-black text-white text-2xl leading-none mt-1 drop-shadow-lg">{formatBRL(product.price || 0)}</span>
+                                    </div>
+                                    <span className="flex items-center gap-2 bg-white text-zinc-950 px-4 py-2.5 rounded-full font-black text-[9px] uppercase tracking-[0.2em] shadow-[0_8px_30px_rgba(255,255,255,0.18)]">
+                                      Ver peça <ArrowRight size={11} />
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="shrink-0 w-2" aria-hidden="true" />
+              </div>
+
+              {/* Linha luminosa inferior */}
+              <div className="h-px bg-gradient-to-r from-transparent via-white/15 to-transparent mt-8 mb-2" aria-hidden="true" />
+            </section>
+          );
+        })()}
+
+        {/* SUB-BANNER (meio) — vídeo/faixa entre Destaques e Peças */}
+        {(() => {
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          if (!isDefaultView || !midBanner) return null;
+          // Destino do CTA = campanha atual do sub-banner (hoje: bermudas destroyed).
+          const goToCampaign = () => navigateToSubcategory('BERMUDA', 'DESTROYED');
+          return <div data-testid="subbanner-slot"><SubBanner banner={midBanner} whatsapp={config?.whatsapp} onCta={goToCampaign} /></div>;
+        })()}
+
+        {/* ── LETREIRO DE MARCA (marquee streetwear) — só na home limpa.
+            (O spotlight "A mais pedida" foi removido em 2026-07-11: brigava
+            com a seção "Em Destaque", que já faz o papel de vitrine premium.) */}
+        {(() => {
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          if (!isDefaultView) return null;
+          return (
+            <div className="-mx-6 lg:mx-0 marquee-wrap" aria-hidden="true">
+              {/* Só IDENTIDADE aqui — as promessas de compra (frete, 4x,
+                  retire) já vivem na faixa do topo; repetir = redundância. */}
+              <div className="marquee-track">
+                {[0, 1].map(i => (
+                  <span key={i} className="marquee-seg">
+                    <span className="mq-solid">Fluxo Outlet</span><span className="mq-sep">✦</span>
+                    <span className="mq-outline">Streetwear premium</span><span className="mq-sep">✦</span>
+                    <span className="mq-solid">Uberaba</span><span className="mq-sep">✦</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* NOVIDADES — peças mais recentes (created_at/id) com estoque, só na
+            home limpa. "Ver todas" ordena a grade por novidades. */}
+        {(() => {
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          if (!isDefaultView || newestProducts.length === 0) return null;
+          return (
+            <section className="pt-1 animate-in" data-testid="novidades-section">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <p className="flux-section-title flex items-center gap-2.5">
+                  <Zap size={12} className="text-flux" /> Novidades
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setSortMode('novidades'); setCurrentPage(1); document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+                  data-testid="novidades-ver-todas"
+                  className="flux-chip flux-chip--ghost"
+                >
+                  Ver todas
+                </button>
+              </div>
+              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 lg:mx-0 lg:px-0" style={{ touchAction: 'pan-x pan-y' }} data-testid="novidades-rail">
+                {newestProducts.map(p => {
+                  const live = isOfferLive(p);
+                  const eff = live ? offerPrice(p) : ((p.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p.price || 0));
+                  return (
+                    <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-36 lg:w-44 text-left group" data-testid={`novidade-card-${p.id}`}>
+                      <div className="flux-rail-card aspect-[4/5] relative mb-2.5">
+                        <img src={optimizeImage(p.image, 400, 80)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
+                      </div>
+                      <p className="flux-rail-name">{displayName(p)}</p>
+                      <p className="flux-rail-price">{formatBRL(eff)}</p>
+                      {!live && <p className="text-[9px] font-bold" style={{ color: '#32BCAD' }}>{formatBRL(eff * 0.95)} no Pix</p>}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* KITS PRONTOS — carrossel na home (pedido da Vitoria 2026-12-16):
+            a área de kits sozinha não é intuitiva pra leigo; aqui o kit
+            aparece na jornada, tocar abre o modal com as peças vinculadas
+            e "Ver tudo" leva à área de kits filtrada. Só na home limpa. */}
+        {(() => {
+          const isDefaultView = !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && (selectedSize === 'TODOS' || !selectedSize) && selectedColor === 'TODOS' && priceRange === 'TODOS' && !searchQuery.trim() && !activeCollectionFilter && !selectionSkus && currentPage === 1 && !searchFocused;
+          const kits = (products || []).filter(p => p.is_kit && p.is_active !== false && p.image);
+          if (!isDefaultView || kits.length === 0) return null;
+          return (
+            <section className="pt-1 animate-in" data-testid="kits-section">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <p className="flux-section-title flex items-center gap-2.5">
+                  <Zap size={12} className="text-amber-300 fill-amber-300" /> Kits prontos
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setKitsOnly(true); setCurrentPage(1); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+                  data-testid="kits-ver-tudo"
+                  className="flux-chip flux-chip--ghost"
+                >
+                  Ver tudo
+                </button>
+              </div>
+              <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory -mx-5 px-5 lg:mx-0 lg:px-0 pb-1" style={{ touchAction: 'pan-x pan-y', scrollPaddingLeft: '20px' }} data-testid="kits-rail">
+                {kits.map(p => {
+                  const live = isOfferLive(p);
+                  const eff = live ? offerPrice(p) : ((p.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p.price || 0));
+                  return (
+                    <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-44 lg:w-52 text-left group snap-start" data-testid={`kit-card-${p.id}`}>
+                      <div className="flux-rail-card aspect-[4/5] relative mb-2.5">
+                        <img src={optimizeImage(p.image, 500, 80)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
+                      </div>
+                      <p className="flux-kit-name">{displayName(p)}</p>
+                      <p className="flux-rail-price">{formatBRL(eff)}</p>
+                      <p className="text-[9px] font-bold mt-0.5" style={{ color: '#32BCAD' }}>{formatBRL(eff * 0.95)} no Pix <span className="text-zinc-500 font-semibold">· 4x de {formatBRL(eff / 4)}</span></p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* Vistos recentemente — trilha horizontal (só fora de busca, p/ não poluir) */}
+        {recentlyViewedProducts.length > 0 && !searchActive && !searchFocused && (
+          <div className="pt-1 animate-in" data-testid="recently-viewed">
+            <p className="flux-section-title mb-4">Vistos recentemente</p>
+            <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 lg:mx-0 lg:px-0" style={{ touchAction: 'pan-x pan-y' }}>
+              {recentlyViewedProducts.filter(p => p.is_kit || (p.stock || 0) > 0).map(p => (
+                <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-24 lg:w-32 text-left group">
+                  <div className="aspect-[3/4] rounded-xl overflow-hidden bg-zinc-900 border border-white/5 relative mb-1.5">
+                    <img src={optimizeImage(p.image, 300, 78)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
+                    {p.is_kit && <span className="absolute top-1.5 left-1.5 z-10 flex items-center gap-1 bg-offer text-flux-ink text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md"><Zap size={8} className="fill-flux-ink"/> Kit</span>}
+                  </div>
+                  <p className="text-[9px] font-black uppercase text-zinc-300 truncate">{displayName(p)}</p>
+                  <p className="text-[10px] font-black text-flux">{formatBRL(p.promotional_price || p.price || 0)}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(filteredProducts.length > 0 || searchMode) && (
+          <div id="products-grid-anchor" className="flex items-end lg:items-center justify-between gap-3 pt-1 animate-in" style={{ scrollMarginTop: '88px' }}>
+            <span className="flex flex-col lg:flex-row lg:items-center gap-1 lg:gap-2.5 min-w-0">
+              <span className="flux-section-title shrink-0">{searchMode ? 'Produtos Disponíveis' : 'Peças Disponíveis'}</span>
+              <span className="text-[9px] font-bold uppercase tracking-[0.2em] text-zinc-300 flex items-center gap-1.5 shrink-0" data-testid="products-count">
+                <span className="w-1.5 h-1.5 rounded-full bg-zinc-300 animate-pulse"></span>
+                {filteredProducts.length} {filteredProducts.length === 1 ? 'peça' : 'peças'}
+              </span>
+            </span>
+            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+              {!searchMode && <select
+                value={sortMode}
+                onChange={(e) => { setSortMode(e.target.value); setCurrentPage(1); }}
+                aria-label="Ordenar"
+                className="bg-gunmetal border border-white/10 rounded-lg text-[10px] font-black uppercase tracking-wider text-zinc-200 px-2.5 py-1.5 outline-none focus:border-flux/60 cursor-pointer appearance-none w-[132px] lg:w-auto truncate"
+                style={{ backgroundImage: 'none' }}
+              >
+                <option value="relevancia">Ordenar: Padrão da loja</option>
+                <option value="novidades">Novidades</option>
+                <option value="menor_preco">Menor preço</option>
+                <option value="maior_preco">Maior preço</option>
+              </select>}
+            </div>
+          </div>
+        )}
+
+        {!productsLoaded && (products || []).length === 0 ? (
+           /* SKELETON — 1º acesso sem cache: nunca mostrar catálogo vazio nem produto demo */
+           <div className="products-grid-container grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-2.5 lg:gap-4 -mx-5 lg:mx-0 px-1 lg:px-0 w-[calc(100%+40px)] lg:w-full" data-testid="products-skeleton">
+             {Array.from({ length: 8 }).map((_, i) => (
+               <div key={i} className="rounded-2xl overflow-hidden border flex flex-col" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}>
+                 <div className="aspect-[4/5] bg-zinc-800/50 animate-pulse" />
+                 <div className="p-3 space-y-2">
+                   <div className="h-2.5 w-3/4 bg-zinc-800/60 rounded animate-pulse" />
+                   <div className="h-4 w-1/2 bg-zinc-800/60 rounded animate-pulse" />
+                   <div className="h-8 w-full bg-zinc-800/40 rounded-md animate-pulse" />
+                 </div>
+               </div>
+             ))}
            </div>
+        ) : filteredProducts.length === 0 && !searchMode ? (
+           renderEmptyState()
+        ) : (
+           <>
+           {/* `relative`: popLayout tira o card que SAI do fluxo com position
+               absolute — sem ancestral posicionado ele saltaria pro lugar errado. */}
+           {editorialMobile ? (
+             <>
+               {renderBloco(editorialProducts.slice(0, BLOCO), 0, 'products-grid', '')}
+               {visibleCount > BLOCO && renderBloco(editorialProducts.slice(BLOCO, BLOCO * 2), BLOCO, 'products-grid-bloco2', 'editorial-bloco-2')}
+               {visibleCount > BLOCO * 2 && renderBloco(editorialProducts.slice(BLOCO * 2), BLOCO * 2, 'products-grid-bloco3', 'editorial-bloco-3')}
+             </>
+           ) : renderBloco(gridProducts, 0, 'products-grid', '')}
 
            {/* No searchMode a grade fica montada mesmo zerada (os exits precisam
                rodar) — o aviso aparece ABAIXO dela, nunca no lugar dela. */}
            {searchMode && filteredProducts.length === 0 && renderEmptyState()}
 
-           {!searchMode && totalPages > 1 && (
+           {!searchMode && !editorialMobile && totalPages > 1 && (
              <div className="flex items-center justify-center gap-1.5 pt-8 pb-2 animate-in flex-wrap" data-testid="pagination-controls">
                <button
                  onClick={() => { setCurrentPage(p => Math.max(1, p - 1)); requestAnimationFrame(() => (document.getElementById('root') || window).scrollTo({ top: 0, left: 0, behavior: 'auto' })); }}
@@ -1180,6 +1238,25 @@ const CatalogMain = ({
                </button>
              </div>
            )}
+           {editorialMobile && (hasMoreEditorial ? (
+             <div ref={loadMoreRef} data-testid="load-more" className="flex flex-col items-center gap-2.5 pt-8 pb-2 animate-in">
+               <button
+                 type="button"
+                 onClick={() => setVisibleCount(v => v + BLOCO)}
+                 data-testid="load-more-button"
+                 className="min-h-[52px] px-9 rounded-full border border-white/30 text-white text-[11px] font-black uppercase tracking-widest hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation"
+               >
+                 Ver mais peças
+               </button>
+               <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-500" data-testid="load-more-count">
+                 {Math.min(visibleCount, editorialTotal)} de {editorialTotal} peças
+               </span>
+             </div>
+           ) : editorialTotal > BLOCO && (
+             <p data-testid="grade-fim" className="text-center pt-8 pb-2 text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">
+               Você viu todas as {editorialTotal} peças
+             </p>
+           ))}
            </>
         )}
       </main>

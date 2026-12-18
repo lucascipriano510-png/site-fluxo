@@ -48,6 +48,7 @@ const AdminCRM = React.lazy(() => import('./components/AdminCRM'));
 const AdminGrowth = React.lazy(() => import('./components/AdminGrowth'));
 const AdminStockAlerts = React.lazy(() => import('./components/AdminStockAlerts'));
 const AdminRewards = React.lazy(() => import('./components/AdminRewards'));
+const AdminStockTable = React.lazy(() => import('./components/AdminStockTable'));
 const AdminSectionTabs = React.lazy(() => import('./components/AdminUI').then(m => ({ default: m.SectionTabs })));
 
 // ==========================================
@@ -2208,6 +2209,14 @@ function App() {
   if (isAdmin) {
     return (
       <div className="app-shell admin-pro min-h-dvh bg-[#09090B] font-sans text-zinc-100">
+        {/* Toast do admin: sem isto todo feedback (sucesso/erro) era invisível aqui */}
+        {toast && (
+          <div className="fixed left-1/2 top-16 z-[300] w-[calc(100%-32px)] max-w-md -translate-x-1/2" role="status" aria-live="polite">
+            <div className={`rounded-xl px-4 py-3 text-[13px] font-medium shadow-2xl ${toast.type === 'error' ? 'bg-[#3B1113] text-[#FCA5A5] border border-red-400/30' : 'bg-[#0B2E1F] text-[#6EE7B7] border border-emerald-400/30'}`}>
+              {toast.message}
+            </div>
+          </div>
+        )}
         <AdminHeader handleLogout={handleLogout} handleBackToStore={handleBackToStore} newOrdersCount={newOrdersCount} onBell={() => { setAdminTab('leads'); setNewOrdersCount(0); }} />
 
         <div className="lg:flex">
@@ -2261,8 +2270,9 @@ function App() {
               </>)}
               {adminTab === 'inventory' && (<>
                 <AdminSectionTabs label="Estoque" value={inventorySection} onChange={setInventorySection}
-                  items={[{ key: 'produtos', label: 'Produtos' }, { key: 'avisos', label: 'Avisos de tamanho', badge: stockAlertsPending > 0 ? (stockAlertsPending > 99 ? '99+' : String(stockAlertsPending)) : null }]} />
+                  items={[{ key: 'produtos', label: 'Produtos' }, { key: 'tabela', label: 'Tabela e tamanhos' }, { key: 'avisos', label: 'Avisos de tamanho', badge: stockAlertsPending > 0 ? (stockAlertsPending > 99 ? '99+' : String(stockAlertsPending)) : null }]} />
                 {inventorySection === 'produtos' && <AdminInventory products={products} setProducts={setProducts} showToast={showToast} availableCollections={availableCollections} productImageFile={productImageFile} setProductImageFile={setProductImageFile} uploadImage={uploadImage} />}
+                {inventorySection === 'tabela' && <AdminStockTable products={products} setProducts={setProducts} showToast={showToast} />}
                 {inventorySection === 'avisos' && <AdminStockAlerts showToast={showToast} onPendingChange={setStockAlertsPending} products={products} />}
               </>)}
               {adminTab === 'banners' && <AdminBanners banners={banners} setBanners={setBanners} showToast={showToast} bannerImageFile={bannerImageFile} setBannerImageFile={setBannerImageFile} uploadImage={uploadImage} uploadVideo={uploadVideo} products={products} setProducts={setProducts} />}
