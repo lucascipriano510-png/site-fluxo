@@ -140,7 +140,7 @@ const HeaderBar = ({
           </button>
 
           {/* SEARCH — mobile: ícone à esquerda, desktop: some (busca está no main) */}
-          <button className="p-2 text-zinc-400 hover:text-white shrink-0 touch-manipulation lg:hidden order-first" onClick={() => setShowQuickMenu(true)} data-testid="btn-header-search"><Menu size={22} /></button>
+          <button aria-label="Abrir menu" className="w-11 h-11 -ml-2 flex items-center justify-center text-zinc-300 hover:text-white shrink-0 touch-manipulation lg:hidden order-first rounded-full active:bg-white/10" onClick={() => setShowQuickMenu(true)} data-testid="btn-header-menu"><Menu size={24} /></button>
 
           {/* NAV desktop — categorias horizontais */}
           <nav className="hidden lg:flex flex-1 items-center justify-center gap-7 px-8 overflow-x-auto no-scrollbar">

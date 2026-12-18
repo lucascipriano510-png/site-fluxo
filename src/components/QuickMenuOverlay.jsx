@@ -29,7 +29,7 @@ const QuickMenuOverlay = ({
         {showQuickMenu && (
           <motion.div
             key="quick-menu-overlay"
-            className="fixed inset-0 z-[200] flex"
+            className="fixed inset-0 z-[200] flex" role="dialog" aria-modal="true" aria-label="Menu da loja" onKeyDown={e => { if (e.key === 'Escape') setShowQuickMenu(false); }}
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
           >
@@ -42,8 +42,8 @@ const QuickMenuOverlay = ({
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 pt-6 pb-4 border-b border-white/5 shrink-0">
-                <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500">Menu</span>
-                <button type="button" onClick={() => setShowQuickMenu(false)} className="text-zinc-500 hover:text-white touch-manipulation p-1"><X size={18} /></button>
+                <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500">Peça escolhida a dedo · Uberaba</span>
+                <button type="button" onClick={() => setShowQuickMenu(false)} aria-label="Fechar menu" className="text-zinc-400 hover:text-white touch-manipulation w-11 h-11 -mr-2 flex items-center justify-center rounded-full active:bg-white/10"><X size={20} /></button>
               </div>
               <div className="px-5 space-y-5 py-4 flex-1 overflow-y-auto" style={{ paddingBottom: 'max(40px, env(safe-area-inset-bottom))' }}>
 
@@ -51,9 +51,8 @@ const QuickMenuOverlay = ({
                 <div className="relative">
                   <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" size={18} />
                   <input
-                    ref={el => { if (el && showQuickMenu) setTimeout(() => el.focus(), 120); }}
                     type="text"
-                    placeholder="O que você procura?"
+                    placeholder="Peça, marca ou tamanho" aria-label="Buscar peça, marca ou tamanho"
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter') { setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } }}
@@ -70,7 +69,7 @@ const QuickMenuOverlay = ({
                 <div className="grid grid-cols-3 gap-2">
                   {[
                     { Icon: Flame, label: 'Novidades', active: noveltyMode, action: () => { setNoveltyMode(true); setSelectedCategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } },
-                    { Icon: Star, label: 'Top', active: !noveltyMode && !kitsOnly && selectedCategory === 'TODOS' && selectedSize === 'TODOS', action: () => { setSelectedCategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setNoveltyMode(false); setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } },
+                    { Icon: Star, label: 'Ver tudo', active: !noveltyMode && !kitsOnly && selectedCategory === 'TODOS' && selectedSize === 'TODOS', action: () => { setSelectedCategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setNoveltyMode(false); setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } },
                     { Icon: Zap, label: 'Kits', active: kitsOnly, action: () => { setKitsOnly(true); setNoveltyMode(false); setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } },
                   ].map(({ Icon, label, active, action }) => (
                     <button key={label} type="button" onClick={action} className={`bg-gunmetal border rounded-2xl py-3 flex flex-col items-center gap-1.5 touch-manipulation active:scale-95 transition-transform ${active ? 'border-flux/50' : 'border-white/10'}`}>
@@ -88,7 +87,7 @@ const QuickMenuOverlay = ({
                     <button
                       type="button"
                       onClick={() => setShowSizeFilter(v => !v)}
-                      className="flex items-center justify-between w-full touch-manipulation"
+                      className="flex items-center justify-between w-full min-h-[44px] touch-manipulation" aria-expanded={showSizeFilter}
                     >
                       <p className="text-[9px] font-black uppercase tracking-widest text-zinc-500">Filtrar por tamanho</p>
                       <ChevronDown size={14} className={`text-zinc-500 transition-transform duration-200 ${showSizeFilter ? 'rotate-180' : ''}`} />
@@ -132,7 +131,7 @@ const QuickMenuOverlay = ({
                 <div>
                   <p className="text-[9px] font-black uppercase tracking-widest text-zinc-500 mb-3">Categorias</p>
                   <div className="space-y-1.5">
-                    {categories.filter(c => c !== 'TODOS').map(cat => (
+                    {[...categories].filter(c => c !== 'TODOS').sort((a,b) => { const ordem=['CAMISA','CALÇA','BERMUDA','CONJUNTO','TÊNIS','BONÉ','ÓCULOS','CHINELO','BAG/BOLSA','CINTO','RELÓGIO']; const ia=ordem.indexOf(a), ib=ordem.indexOf(b); return (ia<0?99:ia)-(ib<0?99:ib); }).map(cat => (
                       <button
                         key={cat}
                         type="button"
@@ -146,10 +145,10 @@ const QuickMenuOverlay = ({
                   </div>
                 </div>
 
-                <div className="h-px bg-white/5" />
-
-                {/* Bloco D — Suporte */}
-                <div className="space-y-2">
+              </div>
+              {/* Rodapé fixo — WhatsApp sempre visível, sem rolar 11 categorias */}
+              <div className="shrink-0 border-t border-white/10 px-5 pt-3" style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}>
+                <div className="grid grid-cols-2 gap-2">
                   <a
                     href={`https://wa.me/${config.whatsapp}?text=${encodeURIComponent('Oi! Tô no site da Fluxo com uma dúvida antes de comprar.')}`}
                     target="_blank"
@@ -159,7 +158,7 @@ const QuickMenuOverlay = ({
                     <MessageCircle size={16} className="text-whatsapp shrink-0" />
                     <div>
                       <p className="font-black text-[11px] uppercase text-white">WhatsApp</p>
-                      <p className="text-[9px] text-zinc-500">Tire dúvidas antes de comprar</p>
+                      <p className="text-[9px] text-zinc-500">Dúvida? Chama aqui</p>
                     </div>
                   </a>
                   <button
@@ -170,11 +169,10 @@ const QuickMenuOverlay = ({
                     <Package size={16} className="text-zinc-400 shrink-0" />
                     <div className="text-left">
                       <p className="font-black text-[11px] uppercase text-white">Meus Pedidos</p>
-                      <p className="text-[9px] text-zinc-500">Consulte seu histórico</p>
+                      <p className="text-[9px] text-zinc-500">Seu histórico</p>
                     </div>
                   </button>
                 </div>
-
               </div>
             </motion.div>
           </motion.div>
