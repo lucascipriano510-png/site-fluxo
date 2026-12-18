@@ -85,3 +85,10 @@ export async function updateOrderPhone(orderId, phone) {
 export async function updateOrderValue(orderId, value) {
   return adminOrderRequest({ method: 'PATCH', body: { id: orderId, field: 'value', value } });
 }
+
+// Etapa pós-pagamento (kanban): recebido | separado | pronto_retirada |
+// enviado | entregue. Backend grava o timestamp da etapa; não mexe em
+// status nem em estoque (baixa já aconteceu na confirmação do pagamento).
+export async function updateOrderFulfillment(orderId, stage) {
+  return adminOrderRequest({ method: 'PATCH', body: { id: orderId, field: 'fulfillment', value: stage } });
+}

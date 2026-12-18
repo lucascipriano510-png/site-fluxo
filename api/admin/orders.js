@@ -1,6 +1,13 @@
 import { getServerSupabaseConfig, requireMetaAdmin, sendJson } from '../../server/whatsappAdmin.js';
+import {
+  dispatchOrderNotifications,
+  isFulfillmentStage,
+} from '../../server/orderNotifications.js';
 
-const ADMIN_SELECT = 'id,order_number,name,phone,phone_digits,items,value,status,created_at,updated_at,store_id,meta_purchase_event_id,meta_purchase_sent_at,fbp,fbc,client_ua,src_url,utm,sales_channel';
+// Pagamento + kanban entram no select: o painel mostra pago/método/
+// valor/hora e a etapa (recebido/separado/pronto_retirada/enviado/
+// entregue) sem chamada extra.
+const ADMIN_SELECT = 'id,order_number,name,phone,phone_digits,items,value,status,created_at,updated_at,store_id,meta_purchase_event_id,meta_purchase_sent_at,fbp,fbc,client_ua,src_url,utm,sales_channel,payment_status,payment_method,payment_amount,paid_at,fulfillment_status,separated_at,ready_at,shipped_at,delivered_at,fulfillment_updated_at';
 
 function headers(key, prefer) {
   return { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json', 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) };
@@ -22,7 +29,11 @@ async function rest(path, key, options = {}) {
     if (/estoque insuficiente/i.test(databaseMessage)) {
       throw new Error('Estoque insuficiente: o pedido não foi confirmado e nenhuma baixa foi feita. Confira a peça e o tamanho antes de falar com o cliente.');
     }
-    throw new Error('Não foi possível concluir a operação de pedidos.');
+    const error = new Error('Não foi possível concluir a operação de pedidos.');
+    // Código nomeado da RPC (ex.: order_not_paid) pra mapear a resposta
+    // sem vazar a mensagem crua do banco pro cliente.
+    error.databaseMessage = databaseMessage;
+    throw error;
   }
   return text ? JSON.parse(text) : null;
 }
@@ -133,6 +144,43 @@ export default async function handler(req, res) {
       const id = safeId(body.id);
       const field = String(body.field || '');
       if (!id) return sendJson(res, 400, { error: 'Pedido inválido.' });
+      if (field === 'fulfillment') {
+        // Kanban: {id, field:'fulfillment', value:stage}. A RPC é a
+        // autoridade (só pago avança além de recebido, timestamps,
+        // evento, fila de notificação do cliente). Depois dispara o
+        // dispatcher best-effort: falha de WhatsApp NÃO desfaz a etapa.
+        const stage = String(body.value || '');
+        if (!isFulfillmentStage(stage)) return sendJson(res, 400, { error: 'Etapa inválida.' });
+        try {
+          await rest('rpc/fluxo_set_fulfillment', serviceRoleKey, {
+            method: 'POST', body: JSON.stringify({ p_order_id: id, p_stage: stage }),
+          });
+        } catch (error) {
+          const code = String(error?.databaseMessage || '');
+          if (code.includes('order_not_found')) return sendJson(res, 404, { error: 'Pedido não encontrado.' });
+          if (code.includes('order_not_paid')) {
+            return sendJson(res, 409, { error: 'Só pedido pago avança além de Recebido. Confira o pagamento antes de separar.' });
+          }
+          if (code.includes('invalid_fulfillment_stage')) return sendJson(res, 400, { error: 'Etapa inválida.' });
+          throw error;
+        }
+        const rows = await rest(
+          `orders?id=eq.${id}&select=${encodeURIComponent(ADMIN_SELECT)}&limit=1`,
+          serviceRoleKey,
+        );
+        if (!rows?.length) return sendJson(res, 404, { error: 'Pedido não encontrado.' });
+        let notification;
+        try {
+          notification = await dispatchOrderNotifications(id);
+        } catch (error) {
+          console.error('[admin-orders] order notification dispatch failed', {
+            status: error?.status || null,
+            code: error?.code || null,
+          });
+          notification = { ok: false, error: 'notification_dispatch_failed', results: [] };
+        }
+        return sendJson(res, 200, { ...rows[0], notification });
+      }
       let update;
       if (field === 'status') {
         const status = String(body.value || '').toUpperCase();

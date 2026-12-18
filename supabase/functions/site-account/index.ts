@@ -642,9 +642,14 @@ serve(async (req) => {
       if (!phone) return json({ error: 'Sessão expirada. Entre de novo.' }, 401)
       const conta = await getConta(phone)
       const variants = phoneVariantsBR(phone)
-      const fullSelect =
+      // Cliente vê pagamento E etapa do kanban (recebido/separado/
+      // pronto_retirada/enviado/entregue + timestamps) em Meus Pedidos.
+      const paymentSelect =
         'id, order_number, created_at, status, value, items, ' +
         'payment_method, payment_status, payment_amount, payment_reserved_until, paid_at'
+      const fullSelect = paymentSelect +
+        ', fulfillment_status, separated_at, ready_at, shipped_at, ' +
+        'delivered_at, fulfillment_updated_at'
       const runQuery = async (select: string, withAccount: boolean) => {
         let q = supabase.from('orders').select(select)
         q = withAccount && conta
@@ -652,9 +657,11 @@ serve(async (req) => {
           : q.in('phone', variants)
         return q.order('created_at', { ascending: false }).limit(30)
       }
-      // Degrada em escada se migration (pagamento/account_id) não rodou.
+      // Degrada em escada se alguma migration (kanban/pagamento/
+      // account_id) ainda não rodou — pedido nunca some da conta.
       let result = await runQuery(fullSelect, true)
-      if (result.error) result = await runQuery(fullSelect, false)
+      if (result.error) result = await runQuery(paymentSelect, true)
+      if (result.error) result = await runQuery(paymentSelect, false)
       if (result.error) result = await runQuery('id, order_number, created_at, status, value, items', false)
       if (result.error) throw new Error(result.error.message)
       return json({ orders: result.data ?? [] })

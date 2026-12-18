@@ -34,6 +34,11 @@ import {
   verificationSendIdempotencyKey,
   verifyVerificationSendSignature,
 } from '../../../server/phoneVerification.js';
+import {
+  DEFAULT_PAYMENT_ALERT_WHATSAPP,
+  dispatchOrderNotifications,
+  verifyOrderNotificationSignature,
+} from '../../../server/orderNotifications.js';
 
 const COMPLETED_ORDER_STATUSES = '(CONCLUÍDO,CONCLUIDO,CONFIRMED)';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -594,6 +599,58 @@ async function handleVerificationCodeSend(req, res) {
 }
 
 // ---------------------------------------------------------------------
+// Modo interno: notificações pós-pagamento/kanban de UM pedido.
+// Quem chama é a Edge Function mercado-pago (webhook/reconciliação),
+// com assinatura HMAC como a do verification-code (headers
+// x-fluxo-order-timestamp / x-fluxo-order-signature; bases
+// META_WEBHOOK_SECRET / VERIFY_SEND_SECRET / service key — a Edge
+// assina com VERIFY_SEND_SECRET ou a service key injetada).
+// O corpo só aceita { order_id }: texto e destinatário NUNCA vêm do
+// chamador — saem da fila order_notifications + pedido, montados em
+// server/orderNotifications.js, texto livre só na janela de 24h.
+// Idempotente: chamar de novo sem fila nova não envia nada (polling
+// de status não spamma).
+// ---------------------------------------------------------------------
+async function handleOrderNotification(req, res) {
+  const orderId = String(req.body?.order_id || '').trim();
+  if (!/^[1-9]\d{0,18}$/.test(orderId)) {
+    return sendJson(res, 400, { ok: false, error: 'invalid_request' });
+  }
+  const { serviceRoleKey } = getServerSupabaseConfig();
+  const bases = [
+    process.env.META_WEBHOOK_SECRET,
+    process.env.VERIFY_SEND_SECRET,
+    serviceRoleKey,
+  ].filter(Boolean);
+  if (!bases.length) {
+    return sendJson(res, 503, { ok: false, error: 'order_notification_not_configured' });
+  }
+  const signature = String(req.headers['x-fluxo-order-signature'] || '');
+  const autorizado = bases.some((base) => verifyOrderNotificationSignature({
+    base,
+    timestamp: req.headers['x-fluxo-order-timestamp'],
+    orderId,
+    signature,
+  }));
+  if (!autorizado) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+
+  try {
+    const result = await dispatchOrderNotifications(orderId);
+    if (!result.ok) {
+      const status = result.error === 'order_not_found' ? 404 : 400;
+      return sendJson(res, status, { ok: false, error: result.error });
+    }
+    return sendJson(res, 200, result);
+  } catch (error) {
+    console.error('[whatsapp-send] order-notification failed', {
+      status: error?.status || null,
+      code: error?.code || null,
+    });
+    return sendJson(res, 502, { ok: false, error: 'order_notification_failed' });
+  }
+}
+
+// ---------------------------------------------------------------------
 // Modo interno: template de autenticação fluxo_codigo_acesso
 // (submeter/consultar/testar). Protegido pelo segredo do agente
 // (x-webhook-secret, o mesmo do agent-send/webhook-meta) — token da
@@ -605,7 +662,9 @@ async function handleVerificationCodeSend(req, res) {
 //                        código gerado aqui e nunca devolvido/logado
 //   action=test-status-> delivery_status do teste no CRM
 // ---------------------------------------------------------------------
-const AUTH_TEMPLATE_TEST_PHONE = '5534998827471';
+// Mesmo número, agora definido em server/orderNotifications.js (é
+// também o destinatário padrão do alerta de pagamento pra loja).
+const AUTH_TEMPLATE_TEST_PHONE = DEFAULT_PAYMENT_ALERT_WHATSAPP;
 
 function agentSecret() {
   return process.env.META_WEBHOOK_SECRET || 'METODOFLUXO';
@@ -715,6 +774,9 @@ export default async function handler(req, res) {
   }
   if (req.method === 'POST' && req.body?.type === 'auth-template') {
     return handleAuthTemplateAdmin(req, res);
+  }
+  if (req.method === 'POST' && req.body?.type === 'order-notification') {
+    return handleOrderNotification(req, res);
   }
   const admin = await requireMetaAdmin(req);
   if (!admin.ok) return sendJson(res, admin.status, { error: admin.error });

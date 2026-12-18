@@ -19,7 +19,14 @@
 //   POST /functions/v1/mercado-pago  { action: "status",
 //                                      order_number, phone, account_token }
 //        -> recibo autenticado { ok, paid, paid_at, amount, method,
-//             items, value, reserved_until, order_status }
+//             items, value, reserved_until, order_status,
+//             fulfillment_status + timestamps do kanban }
+// Pós-pagamento (2026-12-18): approved aplicado enfileira no banco
+// (trigger) notificação loja+cliente e o kanban nasce 'recebido';
+// esta função só avisa o endpoint interno assinado da Vercel
+// (order-notification) pra despachar a fila — best-effort, nunca
+// quebra webhook/baixa, e o dispatcher é idempotente (polling de
+// status não spamma: só chama se houver linha queued).
 //   POST /functions/v1/mercado-pago?webhook=1   (notification_url do MP)
 //        Valida x-signature (se MP_WEBHOOK_SECRET existir), RECONSULTA o
 //        pagamento em GET /v1/payments/:id, confere external_reference e
@@ -185,25 +192,95 @@ function adminClient() {
   return createClient(url, key, { auth: { persistSession: false } });
 }
 
+// ---------------------------------------------------------------------
+// Pós-pagamento: avisa o dispatcher de notificações na Vercel.
+// Assinatura HMAC como a do verification-code (chave derivada da base
+// compartilhada; espelho de server/orderNotifications.js — mudou lá,
+// muda aqui). Corpo só { type, order_id }: texto/destinatário nunca
+// saem daqui. Best-effort absoluto: qualquer falha é logada e engolida
+// (a fila fica queued e o próximo webhook/status/admin despacha).
+// ---------------------------------------------------------------------
+async function orderNotificationSignature(orderId: number, timestamp: number) {
+  const base = Deno.env.get('VERIFY_SEND_SECRET') ||
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  if (!base) return '';
+  const material = await crypto.subtle.digest(
+    'SHA-256', new TextEncoder().encode(`${base}::order-notification-send-v1`));
+  const key = await crypto.subtle.importKey(
+    'raw', material, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign(
+    'HMAC', key, new TextEncoder().encode(`${timestamp}.${orderId}`)));
+  return [...sig].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function notifyOrderNotifications(orderId: number) {
+  try {
+    const timestamp = Date.now();
+    const signature = await orderNotificationSignature(orderId, timestamp);
+    if (!signature) return;
+    const siteUrl = (Deno.env.get('SITE_URL') || 'https://www.fluxooutlet.com.br')
+      .replace(/\/+$/, '');
+    const response = await fetch(`${siteUrl}/api/meta/whatsapp/send`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-fluxo-order-timestamp': String(timestamp),
+        'x-fluxo-order-signature': signature,
+      },
+      body: JSON.stringify({ type: 'order-notification', order_id: orderId }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) {
+      console.error('[mercado-pago] order-notification recusado', response.status);
+    }
+  } catch (err) {
+    console.error('[mercado-pago] order-notification falhou', String(err));
+  }
+}
+
+// Só chama o dispatcher se houver fila pendente pra este pedido:
+// polling de status repetido vira no máximo uma consulta indexada,
+// nunca spam de WhatsApp (o dispatcher também é idempotente).
+async function notifyIfQueued(admin: any, orderId: number) {
+  try {
+    const { data, error } = await admin.from('order_notifications')
+      .select('id')
+      .eq('order_id', orderId)
+      .eq('status', 'queued')
+      .limit(1);
+    if (error || !data?.length) return;
+    await notifyOrderNotifications(orderId);
+  } catch (err) {
+    console.error('[mercado-pago] checagem da fila falhou', String(err));
+  }
+}
+
 // Localiza o pedido por order_number + telefone. order_number NÃO é único
 // (5 dígitos sorteados no checkout), por isso o telefone desempata e, em
 // empate restante, vale o mais recente ainda pagável.
+const FULFILLMENT_SELECT =
+  'fulfillment_status, separated_at, ready_at, shipped_at, delivered_at, ' +
+  'fulfillment_updated_at';
+
 async function findOrder(admin: any, orderNumber: string, phone: string) {
   const baseSelect =
     'id, order_number, name, phone, items, value, status, payment_provider,' +
     'payment_method, payment_status, payment_preference_id, payment_init_point,' +
     'payment_id, payment_amount, payment_reserved_until, paid_at, created_at';
-  let result = await admin.from('orders')
-    .select(`${baseSelect}, account_id, checkout_request_id`)
-    .eq('order_number', orderNumber)
-    .order('created_at', { ascending: false })
-    .limit(20);
-  if (result.error) {
-    // Migration pré-pagamento ainda não rodou: lê sem as colunas novas.
-    result = await admin.from('orders').select(baseSelect)
+  // Degrada em escada se alguma migration ainda não rodou (kanban ->
+  // conta -> base), em vez de quebrar pagamento/status.
+  const attempts = [
+    `${baseSelect}, account_id, checkout_request_id, ${FULFILLMENT_SELECT}`,
+    `${baseSelect}, account_id, checkout_request_id`,
+    baseSelect,
+  ];
+  let result: any = null;
+  for (const select of attempts) {
+    result = await admin.from('orders').select(select)
       .eq('order_number', orderNumber)
       .order('created_at', { ascending: false })
       .limit(20);
+    if (!result.error) break;
   }
   const { data, error } = result;
   if (error) throw new Error(`orders_read_failed: ${error.message}`);
@@ -549,6 +626,93 @@ async function createPreference(body: any) {
   });
 }
 
+// Reconciliação ativa: se o webhook atrasar/for recusado por segredo
+// divergente, a consulta de status do dono do pedido reconsulta o
+// Mercado Pago por external_reference e aplica o estado AUTORITATIVO da
+// API (nunca o corpo de uma notificação). A RPC continua conferindo
+// pedido, valor e idempotência; divergência não aplica nada.
+async function reconcileOrderPayment(admin: any, order: any) {
+  const accessToken = Deno.env.get('MP_ACCESS_TOKEN') || '';
+  if (!accessToken || !order?.id || order.paid_at) return order;
+  if (!['pending', 'in_process'].includes(String(order.payment_status || ''))) return order;
+  if (!order.payment_preference_id) return order;
+  try {
+    const query = new URLSearchParams({
+      external_reference: `fluxo-${order.id}`,
+      sort: 'date_created',
+      criteria: 'desc',
+    });
+    const response = await fetch(`${MP_API}/v1/payments/search?${query}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!response.ok) {
+      console.error('[mercado-pago] reconciliação recusada', response.status);
+      return order;
+    }
+    const body: any = await response.json().catch(() => null);
+    const results = Array.isArray(body?.results) ? body.results : [];
+    const expectedAmount = Number(order.payment_amount || 0);
+    const candidates = results.filter((payment: any) =>
+      String(payment?.external_reference || '') === `fluxo-${order.id}` &&
+      Math.abs(Number(payment?.transaction_amount || 0) - expectedAmount) <= 0.01
+    );
+    const payment =
+      candidates.find((p: any) => String(p?.status || '').toLowerCase() === 'approved') ||
+      candidates[0];
+    if (!payment?.id) return order;
+    const status = String(payment.status || '').toLowerCase();
+    const method =
+      payment.payment_method_id === 'pix' || payment.payment_type_id === 'bank_transfer'
+        ? 'pix'
+        : payment.payment_type_id === 'credit_card'
+          ? 'card'
+          : order.payment_method;
+    const { data: applied, error } = await admin.rpc('fluxo_mp_apply_payment', {
+      p_order_id: order.id,
+      p_mp_payment_id: String(payment.id),
+      p_status: status,
+      p_amount: round2(payment.transaction_amount),
+      p_method: method,
+      p_payload: {
+        status_detail: payment.status_detail ?? null,
+        payment_method_id: payment.payment_method_id ?? null,
+        payment_type_id: payment.payment_type_id ?? null,
+        installments: payment.installments ?? null,
+        date_approved: payment.date_approved ?? null,
+        external_reference: payment.external_reference ?? null,
+        reconciled_via_status: true,
+      },
+    });
+    if (error) {
+      console.error('[mercado-pago] reconciliação não aplicada', error.message);
+      return order;
+    }
+    // Approved recém-aplicado: trigger já enfileirou loja+cliente e
+    // nasceu o kanban; despacha agora (best-effort, idempotente).
+    if (status === 'approved' && applied?.applied && !applied?.duplicate) {
+      await notifyIfQueued(admin, order.id);
+    }
+    const freshSelect =
+      'id, order_number, name, phone, items, value, status, payment_provider,' +
+      'payment_method, payment_status, payment_preference_id, payment_init_point,' +
+      'payment_id, payment_amount, payment_reserved_until, paid_at, created_at, account_id';
+    let freshResult = await admin.from('orders')
+      .select(`${freshSelect}, ${FULFILLMENT_SELECT}`)
+      .eq('id', order.id)
+      .maybeSingle();
+    if (freshResult.error) {
+      freshResult = await admin.from('orders')
+        .select(freshSelect)
+        .eq('id', order.id)
+        .maybeSingle();
+    }
+    return freshResult.data || order;
+  } catch (err) {
+    console.error('[mercado-pago] reconciliação falhou', String(err));
+    return order;
+  }
+}
+
 // ---------------------------------------------------------------------
 // status (consulta do front após voltar do Checkout Pro)
 // ---------------------------------------------------------------------
@@ -563,12 +727,16 @@ async function paymentStatus(body: any) {
   if (!admin) return json({ error: 'server_not_configured' }, 500);
   const account = await findAccount(admin, tokenPhone).catch(() => null);
   if (!account) return json({ error: 'account_not_found' }, 401);
-  const order = await findOrder(admin, orderNumber, phone || tokenPhone).catch(() => null);
+  let order = await findOrder(admin, orderNumber, phone || tokenPhone).catch(() => null);
   if (!order) return json({ error: 'order_not_found' }, 404);
   const ownsOrder =
     (order.account_id && String(order.account_id) === String(account.id)) ||
     phoneKey(order.phone) === phoneKey(account.phone);
   if (!ownsOrder) return json({ error: 'order_not_found' }, 404);
+  order = await reconcileOrderPayment(admin, order);
+  // Pago com fila pendente (ex.: webhook aplicou mas o aviso falhou):
+  // o polling do dono despacha. Sem fila, é só uma consulta indexada.
+  if (order.paid_at) await notifyIfQueued(admin, order.id);
   return json({
     ok: true,
     order_number: order.order_number,
@@ -581,6 +749,12 @@ async function paymentStatus(body: any) {
     paid: !!order.paid_at,
     paid_at: order.paid_at,
     reserved_until: order.payment_reserved_until,
+    fulfillment_status: order.fulfillment_status ?? null,
+    separated_at: order.separated_at ?? null,
+    ready_at: order.ready_at ?? null,
+    shipped_at: order.shipped_at ?? null,
+    delivered_at: order.delivered_at ?? null,
+    fulfillment_updated_at: order.fulfillment_updated_at ?? null,
   });
 }
 
@@ -648,14 +822,20 @@ async function handleWebhook(req: Request, url: URL, body: any) {
     url.searchParams.get('data.id') || body?.data?.id || url.searchParams.get('id') || '',
   ).trim();
 
-  if (!(await validSignature(req, dataId))) {
-    console.error('[mercado-pago] webhook com assinatura inválida');
-    return json({ error: 'invalid_signature' }, 401);
-  }
-
   // Só pagamento interessa; merchant_order etc. são confirmados e ignorados.
   if (type && type !== 'payment') return json({ ok: true, ignored: type });
   if (!dataId) return json({ ok: true, ignored: 'missing_payment_id' });
+
+  // Assinatura inválida NÃO encerra mais o fluxo: a notificação legada da
+  // preference (notification_url/IPN) pode vir sem assinatura do painel, e
+  // segredo de outro modo recusava pagamento real já recebido. A trava que
+  // decide é a reconsulta autenticada abaixo + external_reference + valor
+  // conferidos na RPC. Quem forja uma chamada só consegue fazer a função
+  // ler o estado verdadeiro daquele pagamento na conta da loja.
+  const signatureValid = await validSignature(req, dataId);
+  if (!signatureValid) {
+    console.error('[mercado-pago] webhook sem assinatura válida; reconciliando pela API');
+  }
 
   const admin = adminClient();
   if (!admin) return json({ error: 'server_not_configured' }, 500);
@@ -698,6 +878,7 @@ async function handleWebhook(req: Request, url: URL, body: any) {
     installments: payment.installments ?? null,
     date_approved: payment.date_approved ?? null,
     external_reference: externalReference || null,
+    signature_valid: signatureValid,
   };
 
   if (!match) {
@@ -753,6 +934,14 @@ async function handleWebhook(req: Request, url: URL, body: any) {
       '[mercado-pago] pagamento precisa de atenção manual',
       JSON.stringify(applied).slice(0, 500),
     );
+  }
+  // Approved aplicado (não-duplicado): trigger enfileirou loja+cliente
+  // e o kanban nasceu 'recebido' — despacha a fila agora. Duplicado
+  // também passa pela checagem: se o aviso anterior falhou, a fila
+  // continua queued e este retry do MP resolve. Best-effort: falha
+  // aqui nunca muda a resposta do webhook nem desfaz a baixa.
+  if (status === 'approved') {
+    await notifyIfQueued(admin, orderId);
   }
   return json({ ok: true, ...applied });
 }
