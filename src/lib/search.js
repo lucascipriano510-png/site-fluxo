@@ -17,6 +17,7 @@
 //    senão "tênis" traz calça cuja descrição diz "joga um tênis..."
 
 import { isOfferLive, offerPrice } from './offers.js';
+import { brandOf, pluralCat } from './catalogUi.js';
 
 export function normalize(str) {
   return String(str || '')
@@ -66,22 +67,31 @@ function expandTerm(term) {
   return Array.from(out).filter(t => t && t.length >= 2);
 }
 
-// Distância de edição limitada a 1 (rápida): true se <= 1 troca/insert/delete.
-function withinOneEdit(a, b) {
-  if (a === b) return true;
+// Distância de edição (Damerau: troca de letras vizinhas conta 1 — "padra"
+// acha "prada"). Palavras curtas, DP simples sem dependência nova.
+export function editDistance(a, b) {
   const la = a.length, lb = b.length;
-  if (Math.abs(la - lb) > 1) return false;
-  let i = 0, j = 0, edits = 0;
-  while (i < la && j < lb) {
-    if (a[i] === b[j]) { i++; j++; continue; }
-    if (++edits > 1) return false;
-    if (la > lb) i++;
-    else if (lb > la) j++;
-    else { i++; j++; }
+  if (!la) return lb;
+  if (!lb) return la;
+  let prev2 = null;
+  let prev = Array.from({ length: lb + 1 }, (_, j) => j);
+  for (let i = 1; i <= la; i++) {
+    const cur = [i];
+    for (let j = 1; j <= lb; j++) {
+      let best = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        best = Math.min(best, prev2[j - 2] + 1);
+      }
+      cur[j] = best;
+    }
+    prev2 = prev; prev = cur;
   }
-  if (i < la || j < lb) edits++;
-  return edits <= 1;
+  return prev[lb];
 }
+
+// Quantos erros o termo digitado pode ter: 1 a partir de 4 letras,
+// 2 em palavra longa (8+ — "balenciga" ainda acha Balenciaga).
+const maxTypos = (term) => (term.length >= 8 ? 2 : term.length >= 4 ? 1 : 0);
 
 export function productHaystack(p) {
   const parts = [
@@ -185,9 +195,10 @@ function termMatches(term, haystack, words) {
   for (const v of expandTerm(term)) {
     if (haystack.includes(v)) return true;
   }
-  if (term.length >= 4) {
+  const typos = maxTypos(term);
+  if (typos > 0) {
     for (const w of words) {
-      if (w.length >= 3 && withinOneEdit(w, term)) return true;
+      if (w.length >= 3 && Math.abs(w.length - term.length) <= typos && editDistance(w, term) <= typos) return true;
     }
   }
   return false;
@@ -249,4 +260,115 @@ export function scoreProductForSearch(p, intent) {
 
 export function hasActiveQuery(intent) {
   return !!(intent && (intent.terms.length > 0 || intent.onlyOffer || intent.onlyNew || intent.priceMin != null || intent.priceMax != null || intent.sizes.length > 0));
+}
+
+// ===== SUGESTÕES PREDITIVAS (enquanto digita) =====
+// Agrupadas em Marcas e Peças, derivadas SÓ do catálogo já carregado
+// (peça ativa com estoque) — nenhuma dependência nova, nenhuma chamada.
+// Tolera erro do mesmo jeito da grade (prefixo + Damerau) e também erro
+// no meio da digitação: "lacosti" e "pradda" sugerem Lacoste/Prada.
+// Cada sugestão carrega `apply`: a query certa que o toque coloca na barra
+// (marca troca só a última palavra digitada; peça aplica o rótulo inteiro).
+const titleCase = (s) => String(s || '').trim().toLowerCase()
+  .replace(/(^|[\s-])(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase())
+  .replace(/\b(lv|dg)\b/gi, (m) => m.toUpperCase());
+
+// Quanto a palavra digitada casa com uma palavra do rótulo (0 = não casa).
+function wordScore(token, word) {
+  if (!token || !word) return 0;
+  if (word === token) return 100;
+  if (word.startsWith(token)) return 84 - Math.min(word.length - token.length, 10);
+  if (token.length >= 3 && word.includes(token)) return 52;
+  const typos = maxTypos(token);
+  if (typos > 0) {
+    if (Math.abs(word.length - token.length) <= typos) {
+      const d = editDistance(token, word);
+      if (d <= typos) return 72 - d * 12;
+    }
+    // Erro já no pedaço digitado de palavra maior ("lacosti" -> lacoste
+    // ainda incompleto, "balenc" com troca): compara com o prefixo do alvo.
+    if (word.length > token.length) {
+      const d = editDistance(token, word.slice(0, token.length));
+      if (d <= typos) return 64 - d * 12;
+    }
+  }
+  return 0;
+}
+
+const bestWordScore = (token, label) =>
+  Math.max(0, ...normalize(label).split(' ').map(w => wordScore(token, w)));
+
+export function buildSearchSuggestions(products, rawQuery) {
+  const q = normalize(rawQuery);
+  const empty = { brands: [], pieces: [] };
+  if (q.length < 2) return empty;
+  const tokens = q.split(' ');
+  const last = tokens[tokens.length - 1];
+  if (last.length < 2) return empty;
+  const prefixo = tokens.slice(0, -1).join(' ');
+
+  const brandMap = new Map(); // label -> { label, count, applyTerm, applyTerms:Map }
+  const pieceMap = new Map(); // label -> { label, count, apply, kind }
+  const addPiece = (label, apply, kind = 'peca') => {
+    const cur = pieceMap.get(label) || { label, count: 0, apply, kind };
+    cur.count++; pieceMap.set(label, cur);
+  };
+
+  (products || []).forEach(p => {
+    if (!p || p.is_active === false) return;
+    if (p.is_kit) { addPiece('Kits', '', 'kit'); return; }
+    if ((p.stock || 0) <= 0) return;
+    const brand = brandOf(p);
+    if (brand) {
+      const cur = brandMap.get(brand) || { label: brand, count: 0, applyTerms: new Map() };
+      cur.count++;
+      // O termo aplicado é a subcategoria REAL (LV/DG), não o rótulo bonito
+      // ("Louis Vuitton" não existe no palheiro e zeraria a grade).
+      const sub = String(p.subcategory || '').trim();
+      if (sub) cur.applyTerms.set(sub, (cur.applyTerms.get(sub) || 0) + 1);
+      brandMap.set(brand, cur);
+    }
+    const cat = String(p.category || '').trim();
+    if (cat) {
+      addPiece(titleCase(pluralCat(cat)), titleCase(pluralCat(cat)));
+      const sub = String(p.subcategory || '').trim();
+      if (sub) {
+        const label = `${titleCase(cat)} ${titleCase(sub)}`;
+        addPiece(label, label);
+      }
+    }
+  });
+
+  const brands = Array.from(brandMap.values())
+    .map(b => {
+      const applyTerm = Array.from(b.applyTerms.entries()).sort((x, y) => y[1] - x[1])[0]?.[0] || b.label;
+      return {
+        // Marca aplica o FILTRO de marca (exato: a contagem da sugestão é a
+        // grade que abre), não a query — "Prada" na busca também casa óculos
+        // cuja tag menciona Prada. `apply` guarda só o que veio antes da
+        // marca digitada ("camisa pradda" -> filtro Prada + busca "camisa").
+        kind: 'marca', label: b.label, count: b.count, apply: prefixo,
+        score: Math.max(bestWordScore(last, b.label), bestWordScore(last, applyTerm)),
+        exact: normalize(applyTerm) === last || normalize(b.label) === last,
+      };
+    })
+    // Marca já digitada certinha não se sugere de volta (redundância zero).
+    .filter(b => b.score > 0 && !b.exact)
+    .sort((a, b) => b.score - a.score || b.count - a.count)
+    .slice(0, 3);
+
+  const brandLabels = new Set(brands.map(b => normalize(b.label)));
+  const pieces = Array.from(pieceMap.values())
+    .map(pc => {
+      // Peça casa a query INTEIRA: cada palavra digitada precisa bater
+      // em alguma palavra do rótulo ("camisa pradda" -> Camisa Prada).
+      const scores = tokens.map(t => bestWordScore(t, pc.label));
+      return { ...pc, score: scores.every(s => s > 0) ? scores.reduce((a, s) => a + s, 0) / scores.length : 0 };
+    })
+    .filter(pc => pc.score > 0 && normalize(pc.apply || pc.label) !== q && !brandLabels.has(normalize(pc.label)))
+    .sort((a, b) => b.score - a.score || b.count - a.count)
+    .slice(0, 4);
+
+  const strip = ({ score, exact, ...rest }) => rest;
+  return { brands: brands.map(strip), pieces: pieces.map(strip) };
 }

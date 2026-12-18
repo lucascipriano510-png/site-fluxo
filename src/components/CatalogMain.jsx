@@ -20,6 +20,7 @@ import { estaNaMira, getProductRecencyTimestamp } from '../lib/intentEngine';
 import { AnimatePresence, motion } from 'framer-motion';
 import { isLowEndDevice } from '../lib/deviceTier';
 import { isHighlightExcluded } from '../lib/highlights';
+import { buildSearchSuggestions } from '../lib/search';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const CatalogMain = ({
@@ -98,6 +99,50 @@ const CatalogMain = ({
     // blur dispara ANTES do toque num card: restaurar as seções na hora
     // empurraria o card debaixo do dedo (misclick). 350ms deixa o toque pousar.
     searchBlurTimer.current = setTimeout(() => setSearchFocused(false), 350);
+  };
+  // SUGESTÕES PREDITIVAS (passo 2 atrito 18/12): enquanto digita, painel
+  // agrupado Marcas/Peças tolerante a erro ("pradda" -> Prada). Deriva do
+  // catálogo já carregado (lib/search), sem chamada nova. Toque aplica a
+  // query certa e leva à grade; Esc/blur fecha; setas+Enter navegam.
+  const [suggestDismissedFor, setSuggestDismissedFor] = React.useState(null);
+  const [activeSuggest, setActiveSuggest] = React.useState(-1);
+  React.useEffect(() => { setActiveSuggest(-1); }, [searchQuery]);
+  const suggestions = React.useMemo(
+    () => (searchFocused ? buildSearchSuggestions(products, searchQuery) : { brands: [], pieces: [] }),
+    [searchFocused, products, searchQuery]
+  );
+  const suggestItems = [
+    ...suggestions.brands.map(s => ({ ...s, group: 'Marcas' })),
+    ...suggestions.pieces.map(s => ({ ...s, group: 'Peças' })),
+  ];
+  const suggestOpen = searchFocused && suggestDismissedFor !== searchQuery && suggestItems.length > 0;
+  const applySuggestion = (item) => {
+    if (!item) return;
+    try { emitSignal('busca_sugestao', { meta: { label: item.label, kind: item.kind, termo: searchQuery } }); } catch {}
+    // Filtro velho (categoria/modelo) brigando com a sugestão zeraria a grade.
+    setSelectedCategory('TODOS'); setSelectedSubcategory('TODOS');
+    setSelectedBrand(item.kind === 'marca' ? item.label : 'TODOS');
+    if (item.kind === 'kit') { setSearchQuery(''); setKitsOnly(true); }
+    else { setKitsOnly(false); setSearchQuery(item.apply); }
+    setSuggestDismissedFor(item.apply || '');
+    setCurrentPage(1);
+    document.getElementById('search-input')?.blur();
+    setSearchFocused(false);
+    setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+  };
+  const handleSearchKeyDown = (e) => {
+    if (e.key === 'Escape' && suggestOpen) { e.preventDefault(); setSuggestDismissedFor(searchQuery); return; }
+    if (suggestOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      const dir = e.key === 'ArrowDown' ? 1 : -1;
+      setActiveSuggest(i => (i + dir + suggestItems.length) % suggestItems.length);
+      return;
+    }
+    if (e.key === 'Enter') {
+      if (suggestOpen && activeSuggest >= 0) { applySuggestion(suggestItems[activeSuggest]); return; }
+      e.currentTarget.blur();
+      setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+    }
   };
   // A BARRA-GOTA (SearchDropBar): qualquer toque faz a barra tremer gelatina.
   const dropletRef = React.useRef(null);
@@ -538,20 +583,48 @@ const CatalogMain = ({
 
   return (
 <main className="w-full px-6 lg:px-10 mt-6 lg:mt-12 space-y-5 lg:space-y-12 min-h-dvh lg:max-w-[1500px] lg:mx-auto" data-testid="catalog-main">
-        <div id="search-dock" className="group" style={{ scrollMarginTop: '88px' }} onPointerDown={() => dropletRef.current?.wobble()}>
+        <div id="search-dock" className="group relative" style={{ scrollMarginTop: '88px' }} onPointerDown={() => dropletRef.current?.wobble()}>
           <SearchDropBar ref={dropletRef} focused={searchFocused}>
             <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" size={18} />
             <input
               id="search-input" placeholder="Busque peça, cor, tamanho, preço" data-testid="input-search"
+              role="combobox" aria-expanded={suggestOpen} aria-controls="search-suggestions" aria-autocomplete="list"
+              aria-activedescendant={suggestOpen && activeSuggest >= 0 ? `search-suggestion-${activeSuggest}` : undefined}
               className={`w-full bg-transparent py-4 pl-12 ${searchQuery ? 'pr-12' : 'pr-5'} text-[16px] font-bold outline-none client-input`}
               style={{ color: 'var(--text-primary)' }}
               value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onFocus={handleSearchFocus} onBlur={handleSearchBlur}
-              onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
+              onKeyDown={handleSearchKeyDown}
             />
             {searchQuery && (
               <button onClick={() => { setSearchQuery(''); dropletRef.current?.wobble(); }} aria-label="Limpar busca" className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white bg-zinc-800/60 rounded-full p-1.5 touch-manipulation active:scale-90 transition-all"><X size={13} /></button>
             )}
           </SearchDropBar>
+          {suggestOpen && (
+            <div id="search-suggestions" role="listbox" aria-label="Sugestões de busca" data-testid="search-suggestions"
+              className="absolute inset-x-0 top-full mt-2 z-50 max-h-[46dvh] overflow-y-auto rounded-3xl border border-white/10 py-2 text-left shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+              style={{ background: 'rgba(10,10,12,0.97)', backdropFilter: 'blur(16px)' }}>
+              {suggestItems.map((item, i) => (
+                <React.Fragment key={`${item.kind}-${item.label}`}>
+                  {(i === 0 || suggestItems[i - 1].group !== item.group) && (
+                    <p className="px-5 pt-2 pb-1 text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500">{item.group}</p>
+                  )}
+                  <button type="button" role="option" id={`search-suggestion-${i}`} aria-selected={i === activeSuggest}
+                    data-testid="search-suggestion" data-label={item.label} tabIndex={-1}
+                    onPointerDown={(e) => { e.preventDefault(); applySuggestion(item); }}
+                    onMouseEnter={() => setActiveSuggest(i)}
+                    className={`flex w-full items-center justify-between gap-3 min-h-[48px] px-5 py-2 text-left touch-manipulation transition-colors ${i === activeSuggest ? 'bg-white/10' : ''}`}>
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Search size={14} className="shrink-0 text-zinc-500" />
+                      <span className="truncate text-[15px] font-bold text-white">{item.label}</span>
+                    </span>
+                    <span className="shrink-0 text-[10px] font-black uppercase tracking-widest text-zinc-500">
+                      {item.count} {item.count === 1 ? 'peça' : 'peças'}
+                    </span>
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
         </div>
         {/* Chips do que a busca entendeu — feedback de busca inteligente */}
         {searchActive && (() => {
