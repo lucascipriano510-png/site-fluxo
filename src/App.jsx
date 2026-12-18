@@ -34,7 +34,7 @@ import { getSessionToken, saveSession, clearSession, registerAccount, loginAccou
 import { fetchSiteConfig, upsertSiteConfig, DEFAULT_CONFIG as SITE_DEFAULT_CONFIG } from './lib/siteConfig';
 import { createMetaEventId } from './lib/capi';
 import { initMetaPixel, trackEvent, getMetaBrowserParams, getStoredUtm, markOwnerDevice } from './lib/metaPixel';
-import { getMetaCatalogEventData, getMetaCatalogId, getMetaCatalogVariantId } from './lib/metaCatalogId';
+import { getMetaCatalogEventData, getMetaCatalogId, getMetaCatalogVariantId, hasDuplicateMetaSku } from './lib/metaCatalogId';
 import { fetchRatingsBatch } from './lib/reviews';
 // Admin + recharts: code-split. Só baixam quando o painel abre — fora do bundle do cliente.
 const AdminInventory = React.lazy(() => import('./components/AdminInventory'));
@@ -571,6 +571,13 @@ function App() {
   const [myOrdersResults, setMyOrdersResults] = useState(null);
   const [myOrdersLoading, setMyOrdersLoading] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
+  // Deeplink de peca esgotada/inexistente: aviso + parecidas (nunca home muda)
+  const [produtoIndisponivel, setProdutoIndisponivel] = useState(null);
+  useEffect(() => {
+    if (!produtoIndisponivel) return;
+    const t = setTimeout(() => document.querySelector('[data-testid="produto-indisponivel"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350);
+    return () => clearTimeout(t);
+  }, [produtoIndisponivel]);
   const [selectedSizes, setSelectedSizes] = useState({});
   // Captura ?produto= no mount para deeplink — lido antes de qualquer efeito de sync apagar o param
   const initialUrlProduto = useRef(
@@ -1225,7 +1232,7 @@ function App() {
     if (!productPageOpen) {
       try {
         const url = new URL(window.location.href);
-        if (product.sku) url.searchParams.set('produto', product.sku);
+        if (product.sku) { url.pathname = `/p/${encodeURIComponent(product.sku)}`; url.searchParams.delete('produto'); }
         window.history.pushState({ __fluxo: 'product', sku: product.sku || null }, '', url.pathname + url.search + url.hash);
       } catch {}
     }
@@ -1693,20 +1700,26 @@ function App() {
     setTimeout(() => (document.getElementById('products-grid-anchor') || document.getElementById('catalog-section'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
   }, [productsLoaded]);
 
-  // Sincroniza produto aberto com a URL (?produto=SKU) para deep linking.
-  // Não apaga o param enquanto produtos ainda não carregaram (evita destruir deeplink antes de resolver).
+  // Sincroniza produto aberto com a URL: /p/SKU canonico e compartilhavel
+  // (copiar a barra/refresh nao perde a peca; o refresh cai no api/produto,
+  // que devolve pra SPA). Nao apaga deeplink ainda nao resolvido — era a
+  // corrida que transformava /?produto=0260 em "/" com a peca aberta.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (!productsLoaded && !selectedProduct) return;
+    if (!selectedProduct && (initialUrlProduto.current || initialUrlProdutoId.current)) return;
     try {
       const url = new URL(window.location.href);
       if (selectedProduct && hasDuplicateMetaSku(selectedProduct, products)) {
+        if (/^\/p\//.test(url.pathname)) url.pathname = '/';
         url.searchParams.delete('produto');
         url.searchParams.set('produto_id', String(selectedProduct.id));
       } else if (selectedProduct?.sku) {
+        url.pathname = `/p/${encodeURIComponent(selectedProduct.sku)}`;
+        url.searchParams.delete('produto');
         url.searchParams.delete('produto_id');
-        url.searchParams.set('produto', selectedProduct.sku);
       } else {
+        if (/^\/p\//.test(url.pathname)) url.pathname = '/';
         url.searchParams.delete('produto');
         url.searchParams.delete('produto_id');
       }
@@ -1731,7 +1744,12 @@ function App() {
     if (found && (found.is_kit || (found.stock || 0) > 0)) {
       setSelectedProduct(found);
       setSelectedSizes({});
-    } else trackEvent('PageView');
+    } else {
+      // Esgotada ou inexistente: quem veio de post antigo merece contexto,
+      // parecidas e WhatsApp — nao a home muda.
+      setProdutoIndisponivel({ sku: sku || productId, found: found || null });
+      trackEvent('PageView');
+    }
   }, [productsLoaded, products]);
 
   // Monta a sacola via deeplink (?sacola=SKU:TAM:QTD,...) — o vendedor fecha o
@@ -1861,6 +1879,7 @@ function App() {
   // compartilhável/deep-linkável; os botões de paginação na tela seguem iguais.
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (/^\/p\//.test(window.location.pathname)) return; // produto aberto: URL e dele
     // Remove qualquer segmento /pagina(/)?N existente do path.
     const cleanPath = window.location.pathname.replace(/\/pagina\/?\d+\/?$/i, '') || '/';
     // Remove ?page= legado também.
@@ -2341,6 +2360,60 @@ function App() {
                 className="flux-natal-cta"
               >
                 Ver peças pra presentear
+              </button>
+            </div>
+          </section>
+        );
+      })()}
+
+      {produtoIndisponivel && !productPageOpen && (() => {
+        const found = produtoIndisponivel.found;
+        const parecidas = (products || [])
+          .filter((p) => p && !p.is_kit && (p.stock || 0) > 0 && p.id !== found?.id && !/brasil/i.test(p.name || ''))
+          .sort((a, b) => {
+            const score = (p) => (found && p.subcategory && p.subcategory === found.subcategory ? 2 : 0)
+              + (found && p.category === found.category ? 1 : 0) + (p.featured ? 0.5 : 0);
+            return score(b) - score(a) || (b.sales || 0) - (a.sales || 0);
+          })
+          .slice(0, 4);
+        const waText = found
+          ? `Olá! Vi a peça ${found.name} (SKU ${found.sku || produtoIndisponivel.sku}) no site, mas ela esgotou. Vocês têm parecida ou vai voltar?`
+          : `Olá! Abri um link de produto (SKU ${produtoIndisponivel.sku}) da Fluxo Outlet e não achei a peça. Podem me ajudar?`;
+        return (
+          <section className="mx-6 lg:mx-auto lg:max-w-[900px] mt-6 rounded-3xl border border-white/10 bg-zinc-950/70 p-6 text-center" style={{ scrollMarginTop: '96px' }} data-testid="produto-indisponivel">
+            <p className="text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">Ref. {produtoIndisponivel.sku}</p>
+            <h2 className="mt-2 text-xl font-black uppercase text-white">
+              {found ? 'Essa peça esgotou' : 'Não achamos essa peça'}
+            </h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-zinc-400">
+              {found
+                ? `${found.name} saiu da vitrine. Dá uma olhada nas parecidas ou chama no WhatsApp que a gente confere se volta.`
+                : 'O link pode ser de uma peça que já saiu. Veja as parecidas ou chama no WhatsApp.'}
+            </p>
+            {parecidas.length > 0 && (
+              <div className="mt-5 grid grid-cols-4 gap-2.5">
+                {parecidas.map((p) => (
+                  <button key={p.id} type="button"
+                    onClick={() => { setProdutoIndisponivel(null); handleProductClick(p); }}
+                    className="text-left group touch-manipulation">
+                    <span className="block aspect-[3/4] rounded-xl overflow-hidden bg-zinc-900 border border-white/5 mb-1.5">
+                      <img src={optimizeImage(p.image, 300, 80)} alt={p.name} loading="lazy" className="w-full h-full object-cover" />
+                    </span>
+                    <span className="block text-[9px] font-black uppercase text-zinc-300 truncate">{p.name}</span>
+                    <span className="block text-[10px] font-black text-white">{formatBRL(p.promotional_price || p.price || 0)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="mt-5 flex flex-col sm:flex-row justify-center gap-2.5">
+              <a href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g, '')}?text=${encodeURIComponent(waText)}`}
+                target="_blank" rel="noopener noreferrer" data-testid="indisponivel-whatsapp"
+                className="inline-flex items-center justify-center min-h-[48px] px-6 rounded-full border border-[#25D366] text-[#25D366] text-[11px] font-black uppercase tracking-widest active:scale-95 transition-all touch-manipulation">
+                Perguntar no WhatsApp
+              </a>
+              <button type="button" onClick={() => setProdutoIndisponivel(null)}
+                className="inline-flex items-center justify-center min-h-[48px] px-6 rounded-full border border-white/25 text-white text-[11px] font-black uppercase tracking-widest hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation">
+                Ver a vitrine
               </button>
             </div>
           </section>
