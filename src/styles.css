@@ -1612,3 +1612,20 @@
 .admin-pro .animate-pulse { animation: none !important; }
 .admin-pro button, .admin-pro a { -webkit-tap-highlight-color: transparent; }
 .admin-pro :focus-visible { outline: 2px solid rgba(52,211,153,0.7); outline-offset: 2px; }
+
+/* Sticky-bar do produto (passo 4, 2026-12-18): a barra fixa expande com os
+   tamanhos quando o seletor principal sai da tela. Entrada curta (so a
+   barra, conteudo atras nao desloca) e destaque dos tamanhos quando a
+   acao e tocada sem tamanho — mesmo feixe azul do seletor principal. */
+@keyframes sticky-bar-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.sticky-bar-expand { animation: sticky-bar-in 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+.sticky-sizes-highlight {
+  animation: size-beam-pulse 1.15s ease-in-out 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sticky-bar-expand { animation: none; }
+  .sticky-sizes-highlight { animation: none; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.85); }
+}
