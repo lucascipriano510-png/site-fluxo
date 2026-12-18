@@ -8,33 +8,18 @@ import React from 'react';
 import SizeRowSelector from './SizeRowSelector';
 import StarRatingInline from './StarRatingInline';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronLeft, Flame, Gem, MessageCircle, Ruler, Share2, ShieldCheck, ShoppingBag, Truck, X, Zap, ZoomIn } from 'lucide-react';
+import { ChevronLeft, Flame, MessageCircle, Ruler, Share2, ShieldCheck, ShoppingBag, Truck, X, Zap, ZoomIn } from 'lucide-react';
 import { colorDot, pluralCat } from '../lib/catalogUi';
 import { formatBRL } from '../lib/format';
 import { hasSizeGuide } from './SizeGuideModal';
 import { isOfferLive, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
 import { buildMobileSrcSet, buildSrcSet, optimizeImage, supabaseTransform, warmImages } from '../lib/images';
-import { observarExposicao } from '../lib/attention';
 import PixIcon from './PixIcon';
 import { emitSignal } from '../lib/leadSignals';
 import { trackEvent } from '../lib/metaPixel';
 
-// ── PEÇA ÚNICA (pesquisa módulo 4 — escassez estrutural) ──
-// 78% do garimpo tem estoque 1: unidade singular de verdade, não "últimas
-// unidades" de teatro. O chip só existe onde o banco sustenta (stock === 1) —
-// sinal que nunca mente treina prioridade atencional (capital do módulo 1).
-// UMA ocorrência por página, na linha do Ref: individuação sem virar papel
-// de parede (badge em 78% dos cards mataria o próprio sinal por habituação).
-const isPecaUnica = (p) => !!p && !p.is_kit && Number(p.stock) === 1;
-const PecaUnicaChip = () => {
-  const ref = React.useRef(null);
-  React.useEffect(() => observarExposicao(ref.current, 'peca_unica'), []);
-  return (
-    <span ref={ref} className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-[0.18em] text-flux bg-flux/8 border border-flux/25 rounded-full px-2.5 py-1">
-      <Gem size={10}/> Peça única
-    </span>
-  );
-};
+// Exclusividade implicita (Vitoria 2026-12-17): sem selo de peca unica;
+// escassez uma vez, no tamanho escolhido (SizeRowSelector). Redundancia zero.
 
 // Preço efetivo da peça (oferta > promo > normal) — mesma regra do card.
 const effectivePrice = (p) => isOfferLive(p)
@@ -351,7 +336,6 @@ const ProductPageOverlay = ({
                         showToast={showToast}
                       />
                       <span className="text-[10px] font-bold uppercase tracking-[0.18em]" style={{ color: 'var(--text-secondary)' }}>Ref. {selectedProduct.sku}</span>
-                    {isPecaUnica(selectedProduct) && <PecaUnicaChip />}
                     </div>
                   </div>
 
@@ -576,7 +560,6 @@ const ProductPageOverlay = ({
                       showToast={showToast}
                     />
                     <span className="text-[10px] font-bold uppercase tracking-[0.18em]" style={{ color: 'var(--text-secondary)' }}>Ref. {selectedProduct.sku}</span>
-                    {isPecaUnica(selectedProduct) && <PecaUnicaChip />}
                   </div>
 
                   {/* Preço */}

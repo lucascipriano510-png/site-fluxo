@@ -7,7 +7,7 @@ import StarRatingInline from './StarRatingInline';
 import SubBanner from './SubBanner';
 import WaterRippleFX from './WaterRippleFX';
 import LiquidMetalCheckoutButton from './LiquidMetalCheckoutButton';
-import { ArrowRight, ChevronLeft, CreditCard, Eye, Flame, Gem, Package, Plus, Search, Truck, X, Zap } from 'lucide-react';
+import { ArrowRight, ChevronLeft, CreditCard, Eye, Flame, Package, Plus, Search, X, Zap } from 'lucide-react';
 import SearchDropBar from './SearchDropBar';
 import { CAMPAIGN_LABELS, OFFER_CAMPAIGNS, isOfferLive, offerCampaign, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
 import { PRICE_RANGES, brandOfSubcategory, colorDot, pluralCat } from '../lib/catalogUi';
@@ -535,10 +535,6 @@ const CatalogMain = ({
                                 <span style={{ color: 'var(--flux-offer)', fontSize: '14.5px', fontFamily: "'Archivo', sans-serif", fontWeight: 800, letterSpacing: '-0.02em' }}>{formatBRL(novo)}</span>
                                 <span style={{ color: '#71717A', fontSize: '10px', fontWeight: 600, textDecoration: 'line-through' }}>{formatBRL(product.price || 0)}</span>
                               </div>
-                              <div className="flex items-center gap-1.5 mt-1.5" style={{ color: 'var(--flux-signal-deep)' }}>
-                                <Truck size={10} strokeWidth={2.4} className="shrink-0" />
-                                <span style={{ fontSize: '8px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Entrega hoje · {(config?.location || 'Uberaba').split(',')[0].trim()}</span>
-                              </div>
                             </div>
                           </button>
                         </div>
@@ -721,7 +717,6 @@ const CatalogMain = ({
                     <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-36 lg:w-44 text-left group" data-testid={`novidade-card-${p.id}`}>
                       <div className="flux-rail-card aspect-[4/5] relative mb-2.5">
                         <img src={optimizeImage(p.image, 400, 80)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
-                        <span className="flux-badge-novo">Novo</span>
                       </div>
                       <p className="flux-rail-name">{displayName(p)}</p>
                       <p className="flux-rail-price">{formatBRL(eff)}</p>
@@ -765,7 +760,6 @@ const CatalogMain = ({
                     <button key={p.id} onClick={() => handleProductClick(p)} className="shrink-0 w-44 lg:w-52 text-left group snap-start" data-testid={`kit-card-${p.id}`}>
                       <div className="flux-rail-card aspect-[4/5] relative mb-2.5">
                         <img src={optimizeImage(p.image, 500, 80)} loading="lazy" decoding="async" className="w-full h-full object-cover group-active:scale-105 transition-transform duration-300" alt={displayName(p)} />
-                        <span className="flux-badge-kit">Kit</span>
                       </div>
                       <p className="flux-kit-name">{displayName(p)}</p>
                       <p className="flux-rail-price">{formatBRL(eff)}</p>
@@ -1076,19 +1070,13 @@ const CatalogMain = ({
                             );
                           })()}
 
-                          {/* Selo de frete / entrega local */}
-                          {!isOutOfStock && (
-                            <div className="flex items-center gap-1.5 mb-1.5" style={{ color: 'var(--flux-signal-deep)' }}>
-                              <Truck size={11} strokeWidth={2.4} className="shrink-0" />
-                              <span style={{ fontSize: '7.5px', fontWeight: 800, letterSpacing: '0.01em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-                                Entrega hoje · {(config?.location || 'Uberaba').split(',')[0].trim()}
-                              </span>
-                              {product.color && (
+                          {/* Cor da peca. Entrega local e da loja: uma vez na faixa do topo, nao em todo card. */}
+                          {!isOutOfStock && product.color && (
+                            <div className="flex items-center mb-1.5">
                                 <span className="ml-auto flex items-center gap-1 shrink-0" style={{ fontSize: '7.5px', fontWeight: 800, letterSpacing: '0.01em', textTransform: 'uppercase', color: '#A1A1AA', whiteSpace: 'nowrap' }}>
                                   <span className="w-1.5 h-1.5 rounded-full border border-white/25 inline-block shrink-0" style={{ background: colorDot(product.color) || '#71717A' }} />
                                   {product.color}
                                 </span>
-                              )}
                             </div>
                           )}
 
@@ -1117,13 +1105,8 @@ const CatalogMain = ({
                             </a>
                           )}
 
-                          {/* Linha 4 — escassez honesta + prova social (so quando existe) */}
+                          {/* Prova social (so quando existe). Exclusividade implicita: curadoria + grade real; escassez uma vez, no tamanho escolhido. Selo repetido = redundancia zero. */}
                           <div className="flex items-center gap-2 flex-wrap" onClick={e => e.stopPropagation()}>
-                            {!product.is_kit && Number(product.stock) === 1 && (
-                              <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase tracking-[0.14em] text-flux bg-flux/10 border border-flux/25 rounded-full px-2 py-1">
-                                <Gem size={9} /> Peça única
-                              </span>
-                            )}
                             <StarRatingInline
                               product={product}
                               ratingsMap={ratingsMap}
