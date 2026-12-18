@@ -7,7 +7,7 @@ import { cancelOrder, confirmOrderSale, getOrderPurchaseEventId, markOrderPurcha
 import { fetchProducts } from '../lib/supabase';
 import ManualSale from './ManualSale';
 
-const AdminLeads = ({ leads, setLeads, products, setProducts, showToast, config, mapOrderRow }) => {
+const AdminLeads = ({ leads, setLeads, products, setProducts, showToast, config, mapOrderRow , onOpenCrm }) => {
   const [showManualSale, setShowManualSale] = useState(false);
   const [expandedLead, setExpandedLead] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -426,7 +426,7 @@ const AdminLeads = ({ leads, setLeads, products, setProducts, showToast, config,
                 <button onClick={() => updateLeadStatus(lead.id, 'EM ATENDIMENTO')} disabled={updatingLeadId === lead.id} className="py-3 bg-zinc-800 rounded-xl text-[9px] font-black uppercase text-white disabled:opacity-50 disabled:cursor-not-allowed">Atender</button>
                 <button onClick={() => updateLeadStatus(lead.id, 'CONCLUÍDO')} disabled={updatingLeadId === lead.id} className="py-3 bg-emerald-500/10 rounded-xl text-[9px] font-black uppercase text-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed">{updatingLeadId === lead.id ? 'Processando...' : 'Concluir'}</button>
                 <button onClick={() => updateLeadStatus(lead.id, 'CANCELADO')} disabled={updatingLeadId === lead.id} className="py-3 bg-red-500/10 rounded-xl text-[9px] font-black uppercase text-red-500 disabled:opacity-50 disabled:cursor-not-allowed">Cancelar</button>
-                <button onClick={() => window.open(`https://api.whatsapp.com/send?phone=${lead.phone}&text=Olá ${lead.name.split(' ')[0]}!`)} className="py-3 bg-emerald-500 rounded-xl text-[9px] font-black uppercase text-zinc-950 flex items-center justify-center gap-1"><MessageCircle size={10}/> Chamar</button>
+                <button onClick={() => onOpenCrm?.(lead.phone)} className="py-3 bg-emerald-500 rounded-xl text-[11px] font-semibold text-zinc-950 flex items-center justify-center gap-1"><MessageCircle size={12}/> Abrir conversa</button>
               </div>
             </div>
           )}

@@ -41,9 +41,9 @@ function DeliveryIndicator({ status }) {
 
 const REWARD_STATUS = { ACTIVE: 'Ativo', REDEEMED: 'Utilizado', EXPIRED: 'Expirado', CANCELLED: 'Cancelado' };
 
-export default function AdminCRM({ showToast, products, setProducts, setLeads, mapOrderRow }) {
+export default function AdminCRM({ showToast, products, setProducts, setLeads, mapOrderRow, initialQuery = '' }) {
   const [contacts, setContacts] = useState([]);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => String(initialQuery || '').replace(/\D/g, '').slice(-9));
   const [segment, setSegment] = useState('all');
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);

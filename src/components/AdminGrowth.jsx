@@ -1,10 +1,17 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Flame, Users, RotateCcw, Megaphone, Check, Send, Eye } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
+import { sendWhatsAppCrmText } from '../lib/whatsappCrm';
 
 // ============================================================
-// VENDAS ATIVAS — máquina de recuperação, reativação e campanha
-// Usa os pedidos (orders) que já existem. Sem mexer no resto.
+// RECUPERAR / REATIVAR / CAMPANHA / ATENÇÃO / META
+// Desde 17/12 não é aba própria: cada seção mora no destino dono
+// (Recuperar em Pedidos; Reativar/Campanha no WhatsApp; Atenção/Meta
+// na Auditoria do Sistema). Envio SÓ pelo canal oficial (API Meta,
+// janela de 24h) — wa.me manual saiu: não registra, não respeita
+// consentimento e furava o CRM. Fora da janela, o servidor recusa
+// e a tela diz o porquê; template de marketing aprovado ainda não
+// existe, então nada é fingido.
 // ============================================================
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2 });
@@ -31,8 +38,9 @@ const saveTpl = (key, value) => { try { localStorage.setItem(`@fluxo:tpl-${key}`
 const loadContacted = () => { try { return JSON.parse(localStorage.getItem(CONTACT_KEY) || '{}'); } catch { return {}; } };
 const saveContacted = (obj) => { try { localStorage.setItem(CONTACT_KEY, JSON.stringify(obj)); } catch {} };
 
-export default function AdminGrowth({ leads = [], products = [], config = {} }) {
-  const [tab, setTab] = useState('recuperar');
+export default function AdminGrowth({ leads = [], products = [], config = {}, section = null, showToast }) {
+  const [tab, setTab] = useState(section || 'recuperar');
+  const [sendingPhone, setSendingPhone] = useState('');
   const [contacted, setContacted] = useState(loadContacted);
 
   const loja = config?.brandName ? String(config.brandName).split(' ').slice(0, 2).join(' ') : 'Fluxo Outlet';
@@ -54,11 +62,27 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
     setContacted((prev) => { const next = { ...prev, [key]: {} }; saveContacted(next); return next; });
   };
 
-  const send = (key, phone, name, msg) => {
+  // Canal oficial: o servidor valida janela de 24h e registra no CRM.
+  // Só marca "contatado" depois da Meta aceitar — erro não vira sucesso.
+  const send = async (key, phone, name, msg) => {
     const ph = waPhone(phone);
-    if (!ph) return;
-    window.open(`https://wa.me/${ph}?text=${encodeURIComponent(msg)}`, '_blank');
-    markContacted(key, ph);
+    if (!ph || sendingPhone) return;
+    setSendingPhone(ph);
+    try {
+      const request_id = globalThis.crypto?.randomUUID
+        ? globalThis.crypto.randomUUID()
+        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+            const r = Math.floor(Math.random() * 16);
+            return (c === 'x' ? r : (r & 3) | 8).toString(16);
+          });
+      await sendWhatsAppCrmText({ phone: ph, text: msg, request_id });
+      markContacted(key, ph);
+      showToast?.(`Mensagem enviada para ${firstName(name)} pelo número oficial.`, 'success');
+    } catch (e) {
+      showToast?.(e?.message || 'Não foi possível enviar pelo canal oficial.', 'error');
+    } finally {
+      setSendingPhone('');
+    }
   };
 
   // ── ENGINE 1 — RECUPERAR (pedidos NOVO esfriando) ──
@@ -249,15 +273,24 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
   ];
 
   return (
-    <div className="p-6 animate-in space-y-5 pb-32">
-      <div>
-        <h3 className="font-black italic uppercase text-white tracking-widest text-lg flex items-center gap-2">
-          <Flame size={18} className="text-emerald-500" /> Vendas Ativas
-        </h3>
-        <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider mt-1">A máquina caça a venda. Você só dispara.</p>
-      </div>
+    <div className="p-4 lg:p-6 animate-in space-y-5 pb-32">
+      {!section && (
+        <div>
+          <h3 className="text-[15px] font-semibold text-white flex items-center gap-2">
+            <Flame size={17} className="text-emerald-400" /> Vendas ativas
+          </h3>
+        </div>
+      )}
+      {['recuperar', 'reativar', 'campanha'].includes(tab) && (
+        <p className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-[12px] leading-relaxed text-zinc-400">
+          Envio pelo número oficial da loja, registrado no CRM. Só sai dentro da janela de
+          24h da última mensagem do cliente — fora dela a Meta exige template aprovado,
+          e o envio é recusado com o motivo, sem marcar como contatado.
+        </p>
+      )}
 
-      {/* Tabs */}
+      {/* Tabs (só no uso avulso; dentro do destino quem manda é a sub-aba) */}
+      {!section && (
       <div className="flex gap-2">
         {TABS.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)}
@@ -267,6 +300,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
           </button>
         ))}
       </div>
+      )}
 
       {/* ===== RECUPERAR ===== */}
       {tab === 'recuperar' && (
@@ -303,7 +337,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
             return (
               <ContactRow key={l.id} done={done} name={l.name} phone={l.phone}
                 meta={`${fmt(l.value)} · há ${Math.floor(hoursAgo(l._raw.created_at))}h · ${itens}`}
-                onSend={() => send('recuperar', l.phone, l.name, msg)} />
+                onSend={() => send('recuperar', l.phone, l.name, msg)} sending={!!sendingPhone} />
             );
           })}
         </div>
@@ -345,7 +379,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
             return (
               <ContactRow key={c.phone} done={done} name={c.name} phone={c.phone} vip={vip}
                 meta={`${c.orders}x · ${fmt(c.total)} · sumiu há ${dias}d`}
-                onSend={() => send('reativar', c.phone, c.name, msg)} />
+                onSend={() => send('reativar', c.phone, c.name, msg)} sending={!!sendingPhone} />
             );
           })}
         </div>
@@ -382,7 +416,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
             const msg = fillTemplate(tplCampanha, { nome: firstName(r.name), loja, link: siteUrl });
             return (
               <ContactRow key={r.phone} done={done} name={r.name} phone={r.phone}
-                onSend={() => send('campanha', r.phone, r.name, msg)} />
+                onSend={() => send('campanha', r.phone, r.name, msg)} sending={!!sendingPhone} />
             );
           })}
         </div>
@@ -555,7 +589,7 @@ function ListHeader({ total, doneKey, contacted, onReset }) {
   );
 }
 
-function ContactRow({ done, name, phone, meta, vip, onSend }) {
+function ContactRow({ done, name, phone, meta, vip, onSend, sending }) {
   return (
     <div className={`flex items-center gap-3 rounded-2xl border p-3.5 transition-all ${done ? 'bg-zinc-900/40 border-white/5 opacity-50' : 'bg-zinc-900 border-white/5'}`}>
       <div className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-[12px] font-black"
@@ -572,7 +606,7 @@ function ContactRow({ done, name, phone, meta, vip, onSend }) {
       {done ? (
         <span className="flex items-center gap-1 text-[9px] font-black uppercase text-emerald-500 shrink-0 px-3"><Check size={13} /> Enviado</span>
       ) : (
-        <button onClick={onSend} className="shrink-0 flex items-center gap-1.5 bg-emerald-500 text-zinc-950 px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-wide active:scale-95 transition-transform">
+        <button onClick={onSend} disabled={sending} className="shrink-0 flex min-h-[40px] items-center gap-1.5 bg-emerald-500 text-zinc-950 px-4 py-2.5 rounded-xl text-[12px] font-semibold active:scale-95 transition-transform disabled:opacity-50">
           <Send size={12} /> Enviar
         </button>
       )}

@@ -134,3 +134,63 @@ export function ActionButton({ children, onClick, tone = 'neutral' }) {
     </button>
   );
 }
+
+// Sub-abas dentro de um destino do admin (10 destinos viraram 6 em 17/12:
+// cada função tem um dono só, a seção vive dentro do destino dela).
+export function SectionTabs({ items, value, onChange, label }) {
+  return (
+    <div className="flex gap-1 overflow-x-auto px-4 pt-4 lg:px-6" role="tablist" aria-label={label}>
+      {items.map((item) => {
+        const active = value === item.key;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(item.key)}
+            className="relative flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-t-lg px-3 text-[13px] font-medium transition-colors"
+            style={{
+              color: active ? T.text : T.muted,
+              background: active ? 'rgba(255,255,255,0.06)' : 'transparent',
+              boxShadow: active ? `inset 0 -2px 0 ${T.accent}` : 'none',
+            }}
+          >
+            {item.label}
+            {item.badge ? (
+              <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold"
+                style={{ background: T.danger, color: '#1A0505' }}>
+                {item.badge}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// Tabela única do admin: cabeçalho fixo, número tabular, rolagem horizontal
+// no mobile com a primeira coluna presa. Colunas: {key,label,align,sticky}.
+export function DataTable({ columns, children, minWidth = 640, label }) {
+  return (
+    <div className="overflow-auto" style={{ maxHeight: 'calc(100dvh - 260px)' }}>
+      <table className="w-full text-left" style={{ minWidth }} aria-label={label}>
+        <thead className="sticky top-0 z-10" style={{ background: T.panel2 }}>
+          <tr>
+            {columns.map((col, i) => (
+              <th
+                key={col.key}
+                className={`px-3 py-2.5 text-[11px] font-semibold whitespace-nowrap ${col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : ''} ${i === 0 ? 'sticky left-0 z-20' : ''}`}
+                style={{ color: T.faint, background: T.panel2, borderBottom: `1px solid ${T.border}` }}
+              >
+                {col.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}

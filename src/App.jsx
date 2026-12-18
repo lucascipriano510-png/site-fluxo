@@ -48,6 +48,7 @@ const AdminCRM = React.lazy(() => import('./components/AdminCRM'));
 const AdminGrowth = React.lazy(() => import('./components/AdminGrowth'));
 const AdminStockAlerts = React.lazy(() => import('./components/AdminStockAlerts'));
 const AdminRewards = React.lazy(() => import('./components/AdminRewards'));
+const AdminSectionTabs = React.lazy(() => import('./components/AdminUI').then(m => ({ default: m.SectionTabs })));
 
 // ==========================================
 // 1. CONFIGURAÇÃO E DADOS INICIAIS
@@ -803,7 +804,13 @@ function App() {
       : null
   );
   const [adminTab, setAdminTab] = useState('dashboard');
-  const [adminMoreOpen, setAdminMoreOpen] = useState(false); 
+  const [adminMoreOpen, setAdminMoreOpen] = useState(false);
+  // Seção dentro de cada destino (10 destinos -> 6, auditoria 17/12).
+  const [leadsSection, setLeadsSection] = useState('pedidos');
+  const [crmSection, setCrmSection] = useState('conversas');
+  const [inventorySection, setInventorySection] = useState('produtos');
+  const [sistemaSection, setSistemaSection] = useState('config');
+  const [crmInitialQuery, setCrmInitialQuery] = useState(''); 
   const visualFrame = useVisualViewportFrame();
   const viewportOverlayStyle = { top: visualFrame.top, height: visualFrame.height || '100dvh' };
   const viewportPanelMaxHeight = visualFrame.height ? `calc(${visualFrame.height}px - 10px)` : 'calc(100dvh - 10px)';
@@ -2169,25 +2176,22 @@ function App() {
     setShowUserDrawer(true);
   };
 
-  // Nav do admin agrupada por trabalho: vender, loja, sistema.
-  // Mobile: 4 destinos + "Mais" (10 itens em rolagem escondida era amador).
+  // Nav do admin: 6 destinos (auditoria 17/12 — 10 era redundância).
+  // Recuperar vive em Pedidos, Reativar/Campanha no WhatsApp, Avisos no
+  // Estoque, Rewards + Auditoria Meta (única) + Atenção em Sistema.
+  // Mobile: 4 destinos + "Mais".
   const adminNavGroups = [
     { label: 'Vender', items: [
       { key: 'dashboard', icon: <LayoutDashboard size={17}/>, label: 'Painel' },
       { key: 'leads', icon: <ClipboardList size={17}/>, label: 'Pedidos', badge: newOrdersCount > 0 ? (newOrdersCount > 99 ? '99+' : String(newOrdersCount)) : null },
       { key: 'crm', icon: <MessageCircle size={17}/>, label: 'WhatsApp' },
-      { key: 'growth', icon: <Flame size={17}/>, label: 'Vendas' },
     ]},
     { label: 'Loja', items: [
-      { key: 'inventory', icon: <Box size={17}/>, label: 'Estoque' },
+      { key: 'inventory', icon: <Box size={17}/>, label: 'Estoque', badge: stockAlertsPending > 0 ? (stockAlertsPending > 99 ? '99+' : String(stockAlertsPending)) : null },
       { key: 'banners', icon: <Megaphone size={17}/>, label: 'Promoções' },
-      { key: 'rewards', icon: <Ticket size={17}/>, label: 'Rewards' },
-      { key: 'alerts', icon: <Bell size={17}/>, label: 'Avisos', badge: stockAlertsPending > 0 ? (stockAlertsPending > 99 ? '99+' : String(stockAlertsPending)) : null },
     ]},
     { label: 'Sistema', items: [
-      { key: 'config', icon: <Settings size={17}/>, label: 'Configuração' },
-      { key: 'rastreio', icon: <Database size={17}/>, label: 'Rastreio Meta' },
-      { key: 'conectar-whatsapp', icon: <MessageCircle size={17}/>, label: 'Conectar WhatsApp', href: '/admin/conectar-whatsapp' },
+      { key: 'sistema', icon: <Settings size={17}/>, label: 'Sistema' },
     ]},
   ];
   const adminNavItems = adminNavGroups.flatMap(g => g.items);
@@ -2241,15 +2245,44 @@ function App() {
             <AdminTabErrorBoundary resetKey={adminTab}>
               <React.Suspense fallback={<div className="flex items-center justify-center py-20 text-zinc-400 text-[11px] font-black uppercase tracking-widest">Carregando…</div>}>
               {adminTab === 'dashboard' && <AdminDashboard leads={leads} products={products} loading={!leadsLoaded} setAdminTab={setAdminTab} />}
-              {adminTab === 'inventory' && <AdminInventory products={products} setProducts={setProducts} showToast={showToast} availableCollections={availableCollections} productImageFile={productImageFile} setProductImageFile={setProductImageFile} uploadImage={uploadImage} />}
-              {adminTab === 'leads' && <AdminLeads leads={leads} setLeads={setLeads} products={products} setProducts={setProducts} showToast={showToast} config={config} mapOrderRow={mapOrderRow} />}
+              {adminTab === 'leads' && (<>
+                <AdminSectionTabs label="Pedidos" value={leadsSection} onChange={setLeadsSection}
+                  items={[{ key: 'pedidos', label: 'Pedidos' }, { key: 'recuperar', label: 'Recuperar parados' }]} />
+                {leadsSection === 'pedidos'
+                  ? <AdminLeads leads={leads} setLeads={setLeads} products={products} setProducts={setProducts} showToast={showToast} config={config} mapOrderRow={mapOrderRow} onOpenCrm={(phone) => { setCrmInitialQuery(phone || ''); setCrmSection('conversas'); setAdminTab('crm'); }} />
+                  : <AdminGrowth key="recuperar" section="recuperar" leads={leads} products={products} config={config} showToast={showToast} />}
+              </>)}
+              {adminTab === 'crm' && (<>
+                <AdminSectionTabs label="WhatsApp" value={crmSection} onChange={setCrmSection}
+                  items={[{ key: 'conversas', label: 'Conversas' }, { key: 'reativar', label: 'Reativar' }, { key: 'campanha', label: 'Campanha' }]} />
+                {crmSection === 'conversas'
+                  ? <AdminCRM key={crmInitialQuery} initialQuery={crmInitialQuery} showToast={showToast} products={products} setProducts={setProducts} setLeads={setLeads} mapOrderRow={mapOrderRow} />
+                  : <AdminGrowth key={crmSection} section={crmSection} leads={leads} products={products} config={config} showToast={showToast} />}
+              </>)}
+              {adminTab === 'inventory' && (<>
+                <AdminSectionTabs label="Estoque" value={inventorySection} onChange={setInventorySection}
+                  items={[{ key: 'produtos', label: 'Produtos' }, { key: 'avisos', label: 'Avisos de tamanho', badge: stockAlertsPending > 0 ? (stockAlertsPending > 99 ? '99+' : String(stockAlertsPending)) : null }]} />
+                {inventorySection === 'produtos' && <AdminInventory products={products} setProducts={setProducts} showToast={showToast} availableCollections={availableCollections} productImageFile={productImageFile} setProductImageFile={setProductImageFile} uploadImage={uploadImage} />}
+                {inventorySection === 'avisos' && <AdminStockAlerts showToast={showToast} onPendingChange={setStockAlertsPending} products={products} />}
+              </>)}
               {adminTab === 'banners' && <AdminBanners banners={banners} setBanners={setBanners} showToast={showToast} bannerImageFile={bannerImageFile} setBannerImageFile={setBannerImageFile} uploadImage={uploadImage} uploadVideo={uploadVideo} products={products} setProducts={setProducts} />}
-              {adminTab === 'config' && <AdminConfig config={config} setConfig={setConfig} showToast={showToast} products={products} setProducts={setProducts} uploadImage={uploadImage} />}
-              {adminTab === 'rastreio' && <AdminRastreio />}
-              {adminTab === 'crm' && <AdminCRM showToast={showToast} products={products} setProducts={setProducts} setLeads={setLeads} mapOrderRow={mapOrderRow} />}
-              {adminTab === 'rewards' && <AdminRewards showToast={showToast} />}
-              {adminTab === 'growth' && <AdminGrowth leads={leads} products={products} config={config} />}
-              {adminTab === 'alerts' && <AdminStockAlerts showToast={showToast} onPendingChange={setStockAlertsPending} products={products} />}
+              {adminTab === 'sistema' && (<>
+                <AdminSectionTabs label="Sistema" value={sistemaSection} onChange={setSistemaSection}
+                  items={[{ key: 'config', label: 'Loja' }, { key: 'rewards', label: 'Rewards' }, { key: 'auditoria', label: 'Auditoria Meta' }, { key: 'atencao', label: 'Atenção do site' }, { key: 'conectar', label: 'Conectar WhatsApp' }]} />
+                {sistemaSection === 'config' && <AdminConfig config={config} setConfig={setConfig} showToast={showToast} products={products} setProducts={setProducts} uploadImage={uploadImage} />}
+                {sistemaSection === 'rewards' && <AdminRewards showToast={showToast} />}
+                {sistemaSection === 'auditoria' && (<>
+                  <AdminRastreio />
+                  <AdminGrowth key="meta" section="meta" leads={leads} products={products} config={config} showToast={showToast} />
+                </>)}
+                {sistemaSection === 'atencao' && <AdminGrowth key="atencao" section="atencao" leads={leads} products={products} config={config} showToast={showToast} />}
+                {sistemaSection === 'conectar' && (
+                  <div className="p-4 lg:p-6">
+                    <p className="text-[13px] text-zinc-400 leading-relaxed">Conexão do número oficial com a Meta. Uso raro: só ao trocar de número ou reconectar.</p>
+                    <a href="/admin/conectar-whatsapp" className="mt-3 inline-flex min-h-[44px] items-center rounded-lg bg-white/[0.06] px-4 text-[13px] font-medium text-white border border-white/[0.08]">Abrir conectar WhatsApp</a>
+                  </div>
+                )}
+              </>)}
               </React.Suspense>
             </AdminTabErrorBoundary>
           </main>
