@@ -1,7 +1,7 @@
 import ComoVeste, { hasComoVeste } from './ComoVeste';
 import OfferCountdown from './OfferCountdown';
 import ProductReviewsList from './ProductReviewsList';
-import HoloTilt from './HoloTilt';
+import useEmblaCarousel from 'embla-carousel-react';
 import ProductVideoPip from './ProductVideoPip';
 import LiquidMetalCheckoutButton from './LiquidMetalCheckoutButton';
 import React from 'react';
@@ -10,7 +10,7 @@ import { buildSizeGrid } from '../lib/sizeGrid';
 import { getMySize } from '../lib/mySize';
 import StarRatingInline from './StarRatingInline';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronLeft, Flame, MessageCircle, Ruler, Share2, ShieldCheck, ShoppingBag, Truck, X, Zap, ZoomIn } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Flame, MessageCircle, Ruler, Share2, ShieldCheck, ShoppingBag, Truck, X, Zap, ZoomIn } from 'lucide-react';
 import { colorDot, pluralCat } from '../lib/catalogUi';
 import { formatBRL } from '../lib/format';
 import { hasSizeGuide } from './SizeGuideModal';
@@ -298,6 +298,426 @@ const MobileStickyBar = ({ product, config, selectedSizes, setSelectedSizes, han
   );
 };
 
+// ── GALERIA DA PEÇA (passo 5 da fila de atrito, 2026-12-18) ──
+// Mobile de app: swipe que segue o dedo com snap (Embla, ja era dependencia)
+// + zoom na propria foto (pinch, double-tap e pan) sem sair da pagina.
+// Antes era threshold no touchend com fade, double-tap/pinch nao faziam nada
+// (pinch fechando ainda trocava a foto) e o chip Ampliar ficava atras da
+// pilha de fotos, invisivel e intocavel. Regras que nao quebram:
+//  - sem zoom, arrastar na vertical rola a pagina (touch-action pan-y) e na
+//    horizontal troca a foto; com zoom, 1 dedo move a foto e a pagina para.
+//  - zoom nao prende o dedo: double-tap, pinch fechando, chip Fechar e o
+//    Voltar (fora da galeria) saem dele; trocar de foto reseta o zoom.
+//  - peca de 1 foto nao ganha gesto falso: sem swipe, sem pontos/miniaturas;
+//    o zoom continua valendo porque e gesto de verdade.
+//  - zoom baixa a versao grande (1600 q88) so quando o cliente pede zoom —
+//    a foto leve do mobile (640/900 q75) nao vira borrao ampliada.
+// Desktop: setas + teclado + hover zoom (candidato maior so no hover, a
+// qualidade que a dona calibrou nao degrada) e clique continua no lightbox.
+const ZOOM_MAX = 4;
+const ZOOM_TAP = 2.5;
+
+const MobileGallery = ({ gallery, heroImg, onSelect, productName }) => {
+  const [activeIndex, setActiveIndex] = React.useState(() => Math.max(0, gallery.indexOf(heroImg)));
+  const [zoomed, setZoomed] = React.useState(false);
+  const [hiResFor, setHiResFor] = React.useState(-1);
+  const [hiResLoaded, setHiResLoaded] = React.useState(false);
+  const zoomRef = React.useRef({ scale: 1, tx: 0, ty: 0 });
+  const zoomedRef = React.useRef(false);
+  const galleryLenRef = React.useRef(gallery.length);
+  galleryLenRef.current = gallery.length;
+  const layerRef = React.useRef(null);
+  const viewportRef = React.useRef(null);
+  const pointersRef = React.useRef(new Map());
+  const gestureRef = React.useRef(null);
+  const lastTapRef = React.useRef({ t: 0, x: 0, y: 0 });
+  const initialIndexRef = React.useRef(Math.max(0, gallery.indexOf(heroImg)));
+
+  const options = React.useMemo(() => ({
+    align: 'start',
+    containScroll: 'trimSnaps',
+    loop: false,
+    duration: 24,
+    startIndex: initialIndexRef.current,
+    watchDrag: () => !zoomedRef.current && galleryLenRef.current > 1,
+  }), []);
+  const [emblaRef, emblaApi] = useEmblaCarousel(options);
+
+  const applyZoom = React.useCallback((scale, tx, ty, animate = false) => {
+    const rect = viewportRef.current?.getBoundingClientRect();
+    const w = rect?.width || 0;
+    const h = rect?.height || 0;
+    const s = Math.min(ZOOM_MAX, Math.max(1, scale));
+    const cx = Math.min(0, Math.max(w - w * s, tx));
+    const cy = Math.min(0, Math.max(h - h * s, ty));
+    zoomRef.current = { scale: s, tx: cx, ty: cy };
+    const layer = layerRef.current;
+    if (layer) {
+      layer.classList.toggle('gallery-zoom-animate', animate);
+      layer.style.transform = s > 1 ? `translate(${cx}px, ${cy}px) scale(${s})` : '';
+      layer.style.willChange = s > 1 ? 'transform' : '';
+    }
+    const isZoomed = s > 1.01;
+    zoomedRef.current = isZoomed;
+    setZoomed(isZoomed);
+    return zoomRef.current;
+  }, []);
+
+  const resetZoom = React.useCallback((animate = true) => {
+    applyZoom(1, 0, 0, animate);
+  }, [applyZoom]);
+
+  const zoomAt = React.useCallback((px, py) => {
+    setHiResFor(activeIndex);
+    applyZoom(ZOOM_TAP, px - px * ZOOM_TAP, py - py * ZOOM_TAP, true);
+  }, [activeIndex, applyZoom]);
+
+  // Embla -> estado da pagina (miniaturas/desktop leem o mesmo heroImg).
+  React.useEffect(() => {
+    if (!emblaApi) return undefined;
+    const onSelectSlide = () => {
+      const idx = emblaApi.selectedScrollSnap();
+      setActiveIndex(idx);
+      if (gallery[idx] && gallery[idx] !== heroImg) onSelect(gallery[idx]);
+    };
+    emblaApi.on('select', onSelectSlide);
+    emblaApi.on('reInit', onSelectSlide);
+    return () => { emblaApi.off('select', onSelectSlide); emblaApi.off('reInit', onSelectSlide); };
+  }, [emblaApi, gallery, heroImg, onSelect]);
+
+  // Pagina -> Embla (miniatura tocada, foto vinda da sacola etc.).
+  React.useEffect(() => {
+    if (!emblaApi) return;
+    const idx = gallery.indexOf(heroImg);
+    if (idx >= 0 && emblaApi.selectedScrollSnap() !== idx) {
+      resetZoom(false);
+      emblaApi.scrollTo(idx);
+    }
+  }, [emblaApi, gallery, heroImg, resetZoom]);
+
+  // Girar o aparelho com zoom aberto: volta pra foto inteira.
+  React.useEffect(() => {
+    const onResize = () => { if (zoomedRef.current) resetZoom(false); };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [resetZoom]);
+
+  const goTo = (idx) => {
+    if (zoomedRef.current) resetZoom(false);
+    emblaApi?.scrollTo(idx);
+  };
+
+  const relPoint = (e) => {
+    const rect = viewportRef.current.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
+
+  const onPointerDown = (e) => {
+    const p = relPoint(e);
+    pointersRef.current.set(e.pointerId, p);
+    if (pointersRef.current.size === 2) {
+      // Pinch comeca: o Embla solta o drag sozinho ao ver 2 toques.
+      const [a, b] = [...pointersRef.current.values()];
+      gestureRef.current = {
+        mode: 'pinch',
+        startDist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+        startMid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        start: { ...zoomRef.current },
+      };
+      setHiResFor(activeIndex);
+      lastTapRef.current = { t: 0, x: 0, y: 0 };
+    } else if (pointersRef.current.size === 1) {
+      gestureRef.current = {
+        mode: zoomedRef.current ? 'pan' : 'maybeTap',
+        downAt: performance.now(),
+        down: p,
+        last: p,
+        start: { ...zoomRef.current },
+        moved: 0,
+      };
+      if (zoomedRef.current) {
+        try { viewportRef.current.setPointerCapture(e.pointerId); } catch {}
+      }
+    }
+  };
+
+  const onPointerMove = (e) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    const p = relPoint(e);
+    pointersRef.current.set(e.pointerId, p);
+    const g = gestureRef.current;
+    if (!g) return;
+    if (g.mode === 'pinch' && pointersRef.current.size === 2) {
+      const [a, b] = [...pointersRef.current.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const s = Math.min(ZOOM_MAX, Math.max(1, g.start.scale * (dist / g.startDist)));
+      // O ponto da foto sob o meio dos dedos continua sob o meio dos dedos.
+      const ix = (g.startMid.x - g.start.tx) / g.start.scale;
+      const iy = (g.startMid.y - g.start.ty) / g.start.scale;
+      applyZoom(s, mid.x - ix * s, mid.y - iy * s, false);
+    } else if (g.mode === 'pan' && pointersRef.current.size === 1) {
+      g.moved = Math.max(g.moved, Math.hypot(p.x - g.down.x, p.y - g.down.y));
+      applyZoom(g.start.scale, g.start.tx + (p.x - g.down.x), g.start.ty + (p.y - g.down.y), false);
+    } else if (g.mode === 'maybeTap') {
+      g.moved = Math.max(g.moved, Math.hypot(p.x - g.down.x, p.y - g.down.y));
+      g.last = p;
+    }
+  };
+
+  const endPointer = (e, cancelled = false) => {
+    const wasPinch = gestureRef.current?.mode === 'pinch';
+    const g = gestureRef.current;
+    pointersRef.current.delete(e.pointerId);
+    if (wasPinch && pointersRef.current.size === 1) {
+      // Sobrou 1 dedo: ele vira pan a partir daqui, sem salto.
+      const [rest] = [...pointersRef.current.values()];
+      gestureRef.current = {
+        mode: zoomRef.current.scale > 1.01 ? 'pan' : 'maybeTap',
+        downAt: performance.now(),
+        down: rest,
+        last: rest,
+        start: { ...zoomRef.current },
+        moved: 99, // nao e toque: nao conta pra double-tap
+      };
+      if (zoomRef.current.scale <= 1.08) resetZoom(true);
+      return;
+    }
+    if (pointersRef.current.size > 0) return;
+    gestureRef.current = null;
+    if (cancelled) {
+      // A pagina assumiu o gesto (scroll vertical): nada a fazer.
+      if (zoomRef.current.scale <= 1.08 && zoomRef.current.scale > 1) resetZoom(true);
+      return;
+    }
+    if (wasPinch) {
+      if (zoomRef.current.scale <= 1.08) resetZoom(true);
+      return;
+    }
+    if (!g) return;
+    // Toque curto e parado (com ou sem zoom): candidato a double-tap.
+    // Arrastar com zoom e pan, nao toque — o moved separa os dois.
+    const dt = performance.now() - g.downAt;
+    if (dt < 280 && g.moved < 12) {
+      const now = performance.now();
+      const last = lastTapRef.current;
+      if (now - last.t < 340 && Math.hypot(g.down.x - last.x, g.down.y - last.y) < 56) {
+        lastTapRef.current = { t: 0, x: 0, y: 0 };
+        if (zoomedRef.current) resetZoom(true);
+        else zoomAt(g.down.x, g.down.y);
+      } else {
+        lastTapRef.current = { t: now, x: g.down.x, y: g.down.y };
+      }
+    }
+  };
+
+  return (
+    <div className="relative w-full">
+      <div
+        ref={(node) => { viewportRef.current = node; emblaRef(node); }}
+        data-testid="product-gallery-mobile"
+        data-active-index={activeIndex}
+        data-zoomed={zoomed ? '1' : '0'}
+        role="region"
+        aria-roledescription="carrossel"
+        aria-label={`Fotos de ${productName}`}
+        className="fluxo-gallery-viewport relative w-full aspect-[10/11] overflow-hidden bg-zinc-900"
+        style={{ touchAction: zoomed ? 'none' : 'pan-y' }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(e) => endPointer(e)}
+        onPointerCancel={(e) => endPointer(e, true)}
+        onContextMenu={(e) => { if (zoomedRef.current) e.preventDefault(); }}
+      >
+        <div data-testid="gallery-track" className="flex h-full">
+          {gallery.map((g, i) => (
+            <div
+              key={g}
+              data-testid={`gallery-slide-${i}`}
+              role="group"
+              aria-roledescription="foto"
+              aria-label={`${i + 1} de ${gallery.length}`}
+              className="relative flex-[0_0_100%] min-w-0 h-full overflow-hidden"
+            >
+              {/* LQIP blur-up atras da foto: nunca quadrado vazio ao abrir. */}
+              <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 0, backgroundImage: `url("${optimizeImage(g, 40, 35)}")`, backgroundSize: 'cover', backgroundPosition: 'center', filter: 'blur(12px)', transform: 'scale(1.06)' }} />
+              <div
+                ref={i === activeIndex ? layerRef : undefined}
+                data-testid={i === activeIndex ? 'gallery-zoom-layer' : undefined}
+                className="gallery-zoom-layer absolute inset-0 z-[1]"
+              >
+                <picture>
+                  {/* MOBILE: hero leve via transform do Supabase (640/900 q75);
+                      desktop continua no wsrv q88 como antes. */}
+                  {buildMobileSrcSet(g, [640, 900], 75) && (
+                    <source media="(max-width: 1023px)" srcSet={buildMobileSrcSet(g, [640, 900], 75)} sizes="100vw" />
+                  )}
+                  <img
+                    src={optimizeImage(g, 1200, HERO_Q)}
+                    srcSet={buildSrcSet(g, HERO_WIDTHS, HERO_Q)}
+                    sizes="100vw"
+                    className="absolute inset-0 w-full h-full object-cover"
+                    style={i === activeIndex ? { viewTransitionName: 'produto-hero' } : undefined}
+                    alt={i === activeIndex ? productName : ''}
+                    fetchPriority={i === activeIndex ? 'high' : 'auto'}
+                    decoding="async"
+                    draggable={false}
+                  />
+                </picture>
+                {/* Versao grande so no zoom: amplia sem virar borrao. */}
+                {hiResFor === i && (
+                  <img
+                    src={optimizeImage(g, 1600, HERO_Q)}
+                    alt=""
+                    aria-hidden="true"
+                    decoding="async"
+                    draggable={false}
+                    onLoad={() => setHiResLoaded(true)}
+                    className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${hiResLoaded ? 'opacity-100' : 'opacity-0'}`}
+                  />
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {/* Indicador: ponto ativo alongado, toque vai direto pra foto. */}
+      {gallery.length > 1 && (
+        <div data-testid="gallery-dots" className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-0.5 z-10">
+          {gallery.map((g, i) => (
+            <button key={i} type="button" onClick={() => goTo(i)} aria-label={`Foto ${i + 1}`} aria-current={i === activeIndex ? 'true' : undefined} className="p-2 -m-1 touch-manipulation">
+              <span className={`block rounded-full transition-all duration-300 ${i === activeIndex ? 'w-5 h-1.5 bg-white' : 'w-1.5 h-1.5 bg-white/40'}`} />
+            </button>
+          ))}
+        </div>
+      )}
+      {/* Ampliar/Fechar: mesmo chip de sempre, agora tocavel (z-20, fora da
+          pilha de fotos) e alternando o zoom na propria foto. */}
+      <button
+        type="button"
+        data-testid="gallery-zoom-toggle"
+        aria-pressed={zoomed}
+        onClick={() => {
+          if (zoomedRef.current) { resetZoom(true); return; }
+          const rect = viewportRef.current?.getBoundingClientRect();
+          if (rect) zoomAt(rect.width / 2, rect.height / 2);
+        }}
+        className="absolute bottom-3 right-3 z-20 text-[9px] font-black text-white bg-black/60 backdrop-blur-md rounded-full px-3 py-1.5 uppercase tracking-widest border border-white/10 flex items-center gap-1.5 touch-manipulation active:scale-95"
+      >
+        {zoomed ? <X size={10}/> : <ZoomIn size={10}/>} {zoomed ? 'Fechar' : 'Ampliar'}
+      </button>
+    </div>
+  );
+};
+
+const DesktopGallery = ({ gallery, heroImg, onSelect, onZoom, productName }) => {
+  const idx = Math.max(0, gallery.indexOf(heroImg));
+  const [hover, setHover] = React.useState(null);
+  const [hiResReady, setHiResReady] = React.useState(null);
+  const multi = gallery.length > 1;
+  const go = (next) => {
+    const clamped = Math.min(gallery.length - 1, Math.max(0, next));
+    if (clamped !== idx) onSelect(gallery[clamped]);
+  };
+  return (
+    <div>
+      <div
+        data-testid="product-gallery-desktop"
+        data-active-index={idx}
+        role="region"
+        aria-roledescription="carrossel"
+        aria-label={`Fotos de ${productName}. Use as setas do teclado para trocar de foto e clique para ampliar.`}
+        tabIndex={0}
+        onClick={() => onZoom(heroImg)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight') { e.preventDefault(); go(idx + 1); }
+          else if (e.key === 'ArrowLeft') { e.preventDefault(); go(idx - 1); }
+          else if (e.key === 'Enter') { e.preventDefault(); onZoom(heroImg); }
+        }}
+        onMouseEnter={() => {
+          if (hiResReady === heroImg) return;
+          // So o candidato que este DPR vai pedir no hover (slot 1280):
+          // 1200 ja vem quente do GalleryPreload; retina espera o 1600 uma
+          // vez, com o zoom mole no meio-tempo em vez de foto em branco.
+          const needed = (window.devicePixelRatio || 1) > 1.5 ? 1600 : 1200;
+          const im = new Image();
+          im.onload = im.onerror = () => setHiResReady(heroImg);
+          im.src = optimizeImage(heroImg, needed, HERO_Q);
+        }}
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          setHover({
+            x: Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100)),
+            y: Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100)),
+          });
+        }}
+        onMouseLeave={() => setHover(null)}
+        className="relative w-full bg-zinc-900 rounded-2xl overflow-hidden group cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+        style={{ maxHeight: '640px' }}
+      >
+        {/* LQIP blur-up atras do hero pesado (1600px): preview instantaneo */}
+        <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 0, backgroundImage: `url("${optimizeImage(heroImg, 40, 35)}")`, backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', filter: 'blur(12px)', transform: 'scale(1.04)' }} />
+        <img
+          key={heroImg}
+          src={optimizeImage(heroImg, 1200, HERO_Q)}
+          srcSet={buildSrcSet(heroImg, HERO_WIDTHS, HERO_Q)}
+          sizes={hover && hiResReady === heroImg ? '(min-width: 1024px) 1280px, 100vw' : '(min-width: 1024px) 640px, 100vw'}
+          className="gallery-desktop-img relative z-[1] w-full object-contain"
+          style={{
+            maxHeight: '640px',
+            viewTransitionName: 'produto-hero',
+            transform: hover ? 'scale(2)' : 'scale(1)',
+            transformOrigin: hover ? `${hover.x}% ${hover.y}%` : '50% 50%',
+          }}
+          alt={productName}
+          fetchPriority="high"
+          draggable={false}
+        />
+        {multi && (
+          <>
+            <button
+              type="button"
+              data-testid="gallery-prev"
+              aria-label="Foto anterior"
+              disabled={idx === 0}
+              onClick={(e) => { e.stopPropagation(); go(idx - 1); }}
+              className="absolute left-3 top-1/2 -translate-y-1/2 z-10 w-10 h-10 flex items-center justify-center rounded-full text-white bg-black/50 backdrop-blur-md border border-white/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 disabled:opacity-0 disabled:pointer-events-none hover:bg-black/70"
+            >
+              <ChevronLeft size={18}/>
+            </button>
+            <button
+              type="button"
+              data-testid="gallery-next"
+              aria-label="Próxima foto"
+              disabled={idx === gallery.length - 1}
+              onClick={(e) => { e.stopPropagation(); go(idx + 1); }}
+              className="absolute right-3 top-1/2 -translate-y-1/2 z-10 w-10 h-10 flex items-center justify-center rounded-full text-white bg-black/50 backdrop-blur-md border border-white/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 disabled:opacity-0 disabled:pointer-events-none hover:bg-black/70"
+            >
+              <ChevronRight size={18}/>
+            </button>
+            <span className="absolute bottom-4 left-4 z-10 text-[10px] font-black text-white bg-black/60 backdrop-blur-md rounded-full px-2.5 py-1 tabular-nums border border-white/10 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+              {idx + 1} / {gallery.length}
+            </span>
+          </>
+        )}
+        <div className="absolute bottom-4 right-4 z-10 text-[9px] font-black text-white bg-black/60 backdrop-blur-md rounded-full px-3 py-1.5 uppercase tracking-widest border border-white/10 flex items-center gap-1.5 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+          <ZoomIn size={10}/> Ampliar
+        </div>
+      </div>
+      {/* Thumbs */}
+      {multi && (
+        <div className="mt-4 flex gap-3 overflow-x-auto no-scrollbar" style={{ touchAction: 'pan-x pan-y' }}>
+          {gallery.map((g, i) => (
+            <button key={i} onClick={() => onSelect(g)} aria-label={`Foto ${i + 1}`} aria-current={i === idx ? 'true' : undefined} className={`shrink-0 w-20 h-20 rounded-xl overflow-hidden bg-zinc-800 border-2 transition-all ${i === idx ? 'border-flux shadow-[0_0_14px_rgba(232,234,236,0.22)] scale-105' : 'border-white/10 opacity-50 hover:opacity-100'}`}>
+              <img src={optimizeImage(g, 300, 80)} className="w-full h-full object-cover" alt={`${productName} — foto ${i + 1}`} decoding="async" draggable={false} />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const ProductPageOverlay = ({
   activeProductImage,
@@ -307,7 +727,6 @@ const ProductPageOverlay = ({
   handleShareProduct,
   handleSizeSelect,
   kitItemsByKit,
-  productSwipeRef,
   products,
   ratingsMap,
   selectedProduct,
@@ -407,68 +826,12 @@ const ProductPageOverlay = ({
                 {/* Voltar — flutua sobre a imagem, logo abaixo da barra Fluxo */}
                 <button onClick={() => { setSelectedProduct(null); setSelectedSizes({}); }} className="absolute top-3 left-3 z-20 flex items-center gap-1 text-white bg-black/50 backdrop-blur-md rounded-full pl-2 pr-3 py-2 touch-manipulation border border-white/10 active:scale-90 transition-transform text-[10px] font-black uppercase tracking-widest"><ChevronLeft size={16}/> Voltar</button>
                 <button onClick={() => handleShareProduct(selectedProduct)} aria-label="Compartilhar" className="absolute top-3 right-3 z-20 flex items-center justify-center text-white bg-black/50 backdrop-blur-md rounded-full w-9 h-9 touch-manipulation border border-white/10 active:scale-90 transition-transform"><Share2 size={15}/></button>
-                <div
-                  className="relative w-full aspect-[10/11] overflow-hidden"
-                  style={{ touchAction: 'pan-y' }}
-                  onTouchStart={(e) => { const t = e.touches[0]; productSwipeRef.current = { x: t.clientX, y: t.clientY }; }}
-                  onTouchEnd={(e) => {
-                    if (productGallery.length <= 1) return;
-                    const t = e.changedTouches[0];
-                    const dx = t.clientX - productSwipeRef.current.x;
-                    const dy = t.clientY - productSwipeRef.current.y;
-                    // Só conta como swipe se for horizontal o suficiente (e mais que vertical).
-                    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
-                      const i = Math.max(0, productGallery.indexOf(heroImg));
-                      const next = dx < 0
-                        ? (i + 1) % productGallery.length
-                        : (i - 1 + productGallery.length) % productGallery.length;
-                      setActiveProductImage(productGallery[next]);
-                    }
-                  }}
-                >
-                  {/* LQIP blur-up atrás do hero pesado (1600px): preview instantâneo
-                      do produto -> nunca aparece quadrado vazio ao abrir o card. */}
-                  <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 0, backgroundImage: `url("${optimizeImage(heroImg, 40, 35)}")`, backgroundSize: 'cover', backgroundPosition: 'center', filter: 'blur(12px)', transform: 'scale(1.06)' }} />
-                  {/* Troca a foto por SWIPE lateral (handlers no container) ou toque nas miniaturas/pontos */}
-                  {/* GALERIA EMPILHADA: todas as fotos ficam montadas (decodificadas
-                      uma vez) e a troca é só opacidade no compositor — swipe/thumb
-                      vira instantâneo. Trocar src de um único <img> obrigava o
-                      navegador a rebaixar+decodificar a cada seleção (a "demora").
-                      HoloTilt: a pilha inteira reage à inclinação do celular. */}
-                  <HoloTilt className="absolute inset-0 z-[1]">
-                    {productGallery.map((g) => (
-                      <picture key={g}>
-                        {/* MOBILE: hero leve via transform do Supabase (640/900 q75);
-                            desktop continua no wsrv q88 como antes. */}
-                        {buildMobileSrcSet(g, [640, 900], 75) && (
-                          <source media="(max-width: 1023px)" srcSet={buildMobileSrcSet(g, [640, 900], 75)} sizes="100vw" />
-                        )}
-                      <img
-                        src={optimizeImage(g, 1200, HERO_Q)}
-                        srcSet={buildSrcSet(g, HERO_WIDTHS, HERO_Q)}
-                        sizes="100vw"
-                        className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${heroImg === g ? 'opacity-100' : 'opacity-0'}`}
-                        style={heroImg === g ? { viewTransitionName: 'produto-hero' } : undefined}
-                        alt={heroImg === g ? selectedProduct.name : ''}
-                        fetchPriority={heroImg === g ? 'high' : 'auto'}
-                        decoding="async"
-                        draggable={false}
-                      />
-                      </picture>
-                    ))}
-                  </HoloTilt>
-                  {/* Dot indicators */}
-                  {productGallery.length > 1 && (
-                    <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-0.5 z-10">
-                      {productGallery.map((g, i) => (
-                        <button key={i} type="button" onClick={() => setActiveProductImage(g)} aria-label={`Foto ${i + 1}`} className="p-2 -m-1 touch-manipulation">
-                          <span className={`block rounded-full transition-all duration-300 ${heroImg === g ? 'w-5 h-1.5 bg-white' : 'w-1.5 h-1.5 bg-white/40'}`} />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <button onClick={() => setZoomImage(heroImg)} className="absolute bottom-3 right-3 text-[9px] font-black text-white bg-black/60 backdrop-blur-md rounded-full px-3 py-1.5 uppercase tracking-widest border border-white/10 flex items-center gap-1.5 touch-manipulation active:scale-95"><ZoomIn size={10}/> Ampliar</button>
-                </div>
+                <MobileGallery
+                  gallery={productGallery}
+                  heroImg={heroImg}
+                  onSelect={setActiveProductImage}
+                  productName={selectedProduct.name}
+                />
                 {productGallery.length > 1 && (
                   <div className="shrink-0 px-4 py-3 flex gap-2 overflow-x-auto no-scrollbar bg-zinc-950 border-b border-white/5" style={{ touchAction: 'pan-x', overscrollBehaviorX: 'contain' }}>
                     {productGallery.map((g, i) => (
@@ -653,38 +1016,13 @@ const ProductPageOverlay = ({
 
               {/* COLUNA ESQUERDA — galeria controlada */}
               <div className="flex-1 min-w-0">
-                {/* Imagem principal: altura controlada, peça inteira visível */}
-                <button
-                  onClick={() => setZoomImage(heroImg)}
-                  className="block w-full bg-zinc-900 rounded-2xl overflow-hidden group relative"
-                  style={{ maxHeight: '640px' }}
-                  aria-label="Ampliar foto"
-                >
-                  {/* LQIP blur-up atrás do hero pesado (1600px): preview instantâneo */}
-                  <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 0, backgroundImage: `url("${optimizeImage(heroImg, 40, 35)}")`, backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', filter: 'blur(12px)', transform: 'scale(1.04)' }} />
-                  <img
-                    src={optimizeImage(heroImg, 1200, HERO_Q)}
-                    srcSet={buildSrcSet(heroImg, HERO_WIDTHS, HERO_Q)}
-                    sizes="(min-width: 1024px) 640px, 100vw"
-                    className="relative z-[1] w-full object-contain"
-                    style={{ maxHeight: '640px', viewTransitionName: 'produto-hero' }}
-                    alt={selectedProduct.name}
-                    fetchPriority="high"
-                  />
-                  <div className="absolute bottom-4 right-4 text-[9px] font-black text-white bg-black/60 backdrop-blur-md rounded-full px-3 py-1.5 uppercase tracking-widest border border-white/10 flex items-center gap-1.5 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                    <ZoomIn size={10}/> Ampliar
-                  </div>
-                </button>
-                {/* Thumbs */}
-                {productGallery.length > 1 && (
-                  <div className="mt-4 flex gap-3 overflow-x-auto no-scrollbar" style={{ touchAction: 'pan-x pan-y' }}>
-                    {productGallery.map((g, i) => (
-                      <button key={i} onClick={() => setActiveProductImage(g)} className={`shrink-0 w-20 h-20 rounded-xl overflow-hidden bg-zinc-800 border-2 transition-all ${heroImg === g ? 'border-flux shadow-[0_0_14px_rgba(232,234,236,0.22)] scale-105' : 'border-white/10 opacity-50 hover:opacity-100'}`}>
-                        <img src={optimizeImage(g, 300, 80)} className="w-full h-full object-cover" alt={`${selectedProduct.name} — foto ${i + 1}`} decoding="async" />
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <DesktopGallery
+                  gallery={productGallery}
+                  heroImg={heroImg}
+                  onSelect={setActiveProductImage}
+                  onZoom={setZoomImage}
+                  productName={selectedProduct.name}
+                />
               </div>
 
               {/* COLUNA DIREITA — painel de compra sticky, em superfície (cara de site grande) */}
