@@ -198,8 +198,8 @@ const CatalogMain = ({
           <SearchDropBar ref={dropletRef} focused={searchFocused}>
             <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" size={18} />
             <input
-              id="search-input" placeholder="Busque peça, cor, tamanho, preço" data-testid="input-search"
-              className={`w-full bg-transparent py-4 pl-12 ${searchQuery ? 'pr-12' : 'pr-5'} text-[16px] font-bold outline-none client-input`}
+              id="search-input" placeholder="Busque por peça, cor, tamanho ou preço…" data-testid="input-search"
+              className="w-full bg-transparent py-4 pl-14 pr-12 text-[16px] font-bold outline-none client-input"
               style={{ color: 'var(--text-primary)' }}
               value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onFocus={handleSearchFocus} onBlur={handleSearchBlur}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
@@ -235,9 +235,11 @@ const CatalogMain = ({
             barras de filtro inclusive. Sobra barra + rótulo + grade. */}
         {!searchMode && (
         <div>
-        {/* Título da fileira — nem todo mundo deduz que os tiles são categorias */}
+        {/* Título da fileira — nem todo mundo deduz que os tiles são categorias.
+            min-h na fileira: tiles chegam com os produtos; altura reservada
+            = nada pula na frente do cliente (visita limpa 17/12). */}
         <p className="flux-section-eyebrow lg:text-center">Categorias</p>
-        <div id="catalog-section" ref={catRailRef} onScroll={onCatRailScroll} className="flex gap-3 lg:gap-5 overflow-x-auto lg:overflow-x-visible lg:flex-wrap lg:justify-center no-scrollbar pb-1 lg:pb-0 mask-linear lg:[mask-image:none] native-x-scroll items-start" style={{ touchAction: 'pan-x pan-y' }}>
+        <div id="catalog-section" ref={catRailRef} onScroll={onCatRailScroll} className="flex gap-3 lg:gap-5 overflow-x-auto lg:overflow-x-visible lg:flex-wrap lg:justify-center no-scrollbar pb-1 lg:pb-0 mask-linear lg:[mask-image:none] native-x-scroll items-start min-h-[119px] lg:min-h-[150px]" style={{ touchAction: 'pan-x pan-y' }}>
           {(() => {
             // Fileira renderizada por função p/ permitir o LOOP INFINITO: no mobile
             // são 3 cópias idênticas + teleporte nas bordas (onCatRailScroll).
@@ -349,7 +351,7 @@ const CatalogMain = ({
         {/* Filtros reorganizados (2026-12-16): painel unico, ordem logica
             Marca > Tamanho > Cor > Preco > Modelo, rotulos alinhados. */}
         {!searchMode && !kitsOnly && (
-        <div className="flux-filters" data-testid="filters-panel">
+        <div className="flux-filters min-h-[186px] lg:min-h-0" data-testid="filters-panel">
         {/* Filtro de MARCA — visível já na home. Marca deriva da subcategoria
             (lista de marcas conhecidas); modelo (Jogador/Destroyed/Linho)
             não entra aqui, fica na barra de modelos abaixo. */}
