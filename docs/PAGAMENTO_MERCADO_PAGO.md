@@ -12,14 +12,38 @@ fecha a compra sem parede.
 ## Terreno pré-pagamento (conta + número confirmado)
 
 Pix/cartão só pra conta com **telefone verificado**; WhatsApp nunca tem
-parede. A verificação é reversa e grátis: o site gera código de uso
-único (10 min, só hash no banco) e um botão wa.me com
-`Confirmar meu número: FLUXO-XXXXXX` pronto; o cliente **envia** pra
-loja, o webhook do WhatsApp (`api/meta/whatsapp/webhook.js`, já vai no
-deploy da Vercel) intercepta antes do agente, casa código + remetente
-== telefone da conta (canônico DDD+número) e marca
-`site_accounts.phone_verified_at`. Sem template Meta, sem custo, sem
-configuração na Meta.
+parede. A confirmação é a **loja enviando o código**: código numérico
+de 6 dígitos, uso único, 10 min, só HMAC no banco (chave derivada da
+service key — vazar a tabela não revela código), cooldown de 60s entre
+envios, máx. 5 emissões/hora, máx. 5 tentativas de digitação (a 5ª
+invalida), código novo invalida o anterior. O cliente **digita o
+código no site** (`verify_confirm` marca
+`site_accounts.phone_verified_at`); cliente nunca manda código pra
+loja e o webhook não intercepta nada.
+
+Caminho do envio, sem `api/` novo e sem segredo novo: a Edge Function
+`site-account` emite o código (nunca devolve o código ao navegador) e
+pede o envio ao endpoint existente `api/meta/whatsapp/send.js` (modo
+`type: verification-code`), assinado com HMAC derivado da
+`SUPABASE_SERVICE_ROLE_KEY` que os dois lados já têm (injetada na Edge,
+env na Vercel). O endpoint só aceita `{phone, purpose, code}` — texto
+livre não entra —, confere a janela de 24h no CRM e envia pela WhatsApp
+Cloud API oficial (`server/whatsappCloudApi.js`, conexão criptografada
+com `META_TOKEN_ENCRYPTION_KEY` da Vercel). O código nunca é logado,
+gravado no CRM (registro redigido `[código de confirmação enviado pelo
+site]`) nem devolvido em resposta.
+
+**Fora da janela de 24h** (cliente não fala com a loja há mais de 24h,
+ou nunca falou): texto livre é proibido pela Meta, então nada é
+enviado — a função responde `409 window_closed` +
+`template_required: true` e a tela oferece chamar/fechar pelo WhatsApp
+(a mensagem do cliente abre a janela e ele pede o código de novo) ou,
+na recuperação, o código de recuperação. Resolver fora da janela de
+verdade pede um **template de autenticação (categoria AUTHENTICATION,
+OTP) aprovado pela Meta** — submeter template é configuração na Meta e
+**exige o sim explícito da Vitoria**; nada foi submetido e nenhum
+template é fingido no código. Até lá, janela fechada = caminho do
+WhatsApp, sem parede pra comprar.
 
 - Gate no checkout (antes de criar pedido/queimar cupom): logado +
   verificado + mesmo telefone = zero atrito; senão passo inline
@@ -33,7 +57,8 @@ configuração na Meta.
   sacola só limpa com `paid` confirmado. Meus Pedidos mostra badge de
   pagamento e retomar enquanto a reserva vive.
 - Recuperação: código de recuperação continua; conta verificada também
-  recupera enviando o código do próprio WhatsApp e definindo senha nova.
+  recupera recebendo o código no próprio WhatsApp, digitando no site e
+  definindo senha nova (mesmas travas e mesma regra de janela).
 - Pedidos nunca somem: leitura por `account_id` OU telefone legado
   (variantes com 55/sem-9).
 
@@ -42,9 +67,16 @@ configuração na Meta.
 1. SQL Editor: `supabase/migrations/20261218_mercado_pago_foundation.sql`
    e depois `supabase/migrations/20261218_pre_pagamento_verificacao.sql`
    (as duas idempotentes).
-2. Deploy das Edge Functions `site-account` e `mercado-pago`
+2. Deploy na Vercel do `api/meta/whatsapp/send.js` novo (modo interno
+   `verification-code`) — ele fica inerte até a Edge Function chamar,
+   e a Edge só consegue enviar depois que ele estiver no ar.
+3. Deploy das Edge Functions `site-account` e `mercado-pago`
    (`verify_jwt = false` nas duas — ver `supabase/config.toml`).
-3. Só então secrets do MP (passo a passo abaixo) e sandbox.
+   Envs do envio já existem: `SUPABASE_SERVICE_ROLE_KEY` (injetada na
+   Edge, env na Vercel) e `META_TOKEN_ENCRYPTION_KEY` (Vercel);
+   `SITE_URL` é opcional pra montar a URL do endpoint (default
+   `https://www.fluxooutlet.com.br`), `VERIFY_SEND_URL` sobrescreve.
+4. Só então secrets do MP (passo a passo abaixo) e sandbox.
 
 Ligar `MP_ACCESS_TOKEN` com a função `mercado-pago` antiga no ar
 pagaria sem a trava de verificação — por isso a ordem importa.
@@ -113,8 +145,8 @@ where payment_status in ('pending','in_process')
 | `supabase/migrations/20261218_mercado_pago_foundation.sql` | Colunas de pagamento em `orders`, tabela `payment_events` (RLS, só `service_role`), RPCs de reserva/aplicação/expiração (só `service_role`) |
 | `supabase/migrations/20261218_pre_pagamento_verificacao.sql` | `phone_verified_at`, `site_phone_verifications`, `orders.account_id`/`checkout_request_id`, trigger anti-forja (só aditiva/idempotente) |
 | `supabase/functions/mercado-pago/index.ts` | Health, `create_preference` (com trava de conta verificada), `status` autenticado, webhook |
-| `supabase/functions/site-account/index.ts` | Conta, `verify_start/status`, recuperação por WhatsApp, pedidos account_id OU legado |
-| `api/meta/whatsapp/webhook.js` + `server/phoneVerification.js` | Intercept do código de confirmação antes do agente |
+| `supabase/functions/site-account/index.ts` | Conta, `verify_start/confirm` (loja envia, cliente digita), recuperação por WhatsApp, pedidos account_id OU legado |
+| `api/meta/whatsapp/send.js` + `server/phoneVerification.js` | Modo interno `verification-code`: assinatura HMAC, janela de 24h, envio oficial, registro redigido no CRM. Webhook não intercepta código |
 | `supabase/config.toml` | `[functions.mercado-pago]` e `[functions.site-account]` com `verify_jwt = false` |
 | `docs/PAGAMENTO_MERCADO_PAGO.md` | Este documento |
 
@@ -141,6 +173,29 @@ POST /functions/v1/mercado-pago
   "account_token": "<token da conta>" }
 → { ok: true, order_status, payment_status, payment_method,
     amount, value, items, paid, paid_at, reserved_until }
+```
+
+Contrato da confirmação de número (Edge Function `site-account`):
+
+```http
+POST /functions/v1/site-account
+{ "action": "verify_start", "token": "<token da conta>" }
+→ { ok: true, sent: true, expires_at, phone }        // código NUNCA volta
+→ { ok: true, already_verified: true, phone_verified_at, phone }
+→ erros: 409 window_closed (+ template_required) · 429 cooldown |
+  rate_limited (+ retry_after_seconds) · 503 verification_not_configured
+
+{ "action": "verify_confirm", "token": "<token da conta>", "code": "123456" }
+→ { ok: true, verified: true, phone_verified_at, profile }
+→ erros: 401 wrong_code (+ attempts_left) | expired | already_used |
+  invalidated | too_many_attempts · 409 no_pending_code
+
+{ "action": "recover_whatsapp_start", "phone": "34999998888" }
+→ igual ao verify_start (só conta já verificada; senão 403 phone_not_verified)
+
+{ "action": "recover_whatsapp_finish", "phone": "34999998888",
+  "code": "123456", "newPassword": "..." }
+→ { token, profile, recovery }   // código de recuperação NOVO, uso único
 ```
 
 Na volta do Checkout Pro (`?pagamento=sucesso`), **não** confiar só no
@@ -180,8 +235,12 @@ se ainda não estiver `paid`, mostrar "confirmando pagamento" e reconsultar).
    (Ela é idempotente: rodar de novo não quebra. Não usar `supabase db push`
    sem conferir antes quais migrations antigas já foram aplicadas, para não
    reaplicar coisa velha sem querer.)
-2. Conferir: `orders` ganhou as colunas `payment_*`/`paid_at` e existe a
-   tabela `payment_events`.
+2. Colar também o conteúdo inteiro de
+   `supabase/migrations/20261218_pre_pagamento_verificacao.sql` → **Run**
+   (confirmação de número: `phone_verified_at`,
+   `site_phone_verifications`, `orders.account_id`).
+3. Conferir: `orders` ganhou as colunas `payment_*`/`paid_at`, existe a
+   tabela `payment_events` e `site_accounts` ganhou `phone_verified_at`.
 
 ### 3. Secrets da Edge Function
 
@@ -199,11 +258,14 @@ começando pelo **teste**:
 ### 4. Deploy da função
 
 ```bash
+supabase functions deploy site-account --no-verify-jwt
 supabase functions deploy mercado-pago --no-verify-jwt
 ```
 
-(ou colar `supabase/functions/mercado-pago/index.ts` no editor de Edge
-Functions do painel, mantendo o nome `mercado-pago` e JWT desligado.)
+(ou colar cada `index.ts` no editor de Edge Functions do painel,
+mantendo o nome da função e JWT desligado. O deploy da Vercel com o
+`api/meta/whatsapp/send.js` novo precisa estar no ar antes de testar a
+confirmação de número — é ele quem envia o código no WhatsApp.)
 
 Conferir o health:
 
