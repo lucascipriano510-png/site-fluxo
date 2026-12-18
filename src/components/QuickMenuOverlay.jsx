@@ -64,7 +64,9 @@ const QuickMenuOverlay = ({
             <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setShowQuickMenu(false)} />
             <motion.div
               className="relative bg-zinc-950 border-r border-white/10 rounded-r-[28px] shadow-2xl overflow-y-auto flex flex-col"
-              style={{ width: '82vw', maxWidth: '340px', height: '100dvh', paddingTop: 'env(safe-area-inset-top)' }}
+              style={{ width: '82vw', maxWidth: '340px', height: '100dvh', paddingTop: 'env(safe-area-inset-top)', touchAction: 'pan-y' }}
+              drag="x" dragDirectionLock dragConstraints={{ left: 0, right: 0 }} dragElastic={{ left: 0.6, right: 0.05 }}
+              onDragEnd={(e, info) => { if (info.offset.x < -70 || info.velocity.x < -500) setShowQuickMenu(false); }}
               initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }}
               transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
             >
@@ -80,7 +82,7 @@ const QuickMenuOverlay = ({
                   <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" size={18} />
                   <input
                     type="text"
-                    placeholder="Peça, marca ou tamanho" aria-label="Buscar peça, marca ou tamanho"
+                    placeholder="Peça ou marca" aria-label="Buscar peça, marca ou tamanho"
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter') { setShowQuickMenu(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); } }}
@@ -206,6 +208,10 @@ const QuickMenuOverlay = ({
               </div>
               {/* Rodapé fixo — WhatsApp sempre visível, sem rolar 11 categorias */}
               <div className="shrink-0 border-t border-white/10 px-5 pt-3" style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}>
+                <a href="https://www.google.com/maps/search/?api=1&query=Orlando+Rodrigues+da+Cunha+2396+Abadia+Uberaba+MG" target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 pb-3 touch-manipulation">
+                  <MapPin size={13} className="text-zinc-500 shrink-0" />
+                  <span className="text-[10px] font-bold text-zinc-400">Orlando Rodrigues da Cunha, 2396 — Abadia, Uberaba/MG</span>
+                </a>
                 <div className="grid grid-cols-2 gap-2">
                   <a
                     href={`https://wa.me/${config.whatsapp}?text=${encodeURIComponent('Oi! Tô no site da Fluxo com uma dúvida antes de comprar.')}`}
