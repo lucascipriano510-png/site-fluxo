@@ -211,10 +211,12 @@ const ProductPageOverlay = ({
             {crumbs.map((c, i) => (
               <React.Fragment key={i}>
                 {i > 0 && (
-                  <span className="text-[13px] font-black select-none leading-none" style={{ color: 'var(--text-muted)' }}>.</span>
+                  // No mobile o nome da peça sai do caminho (repete o H1 logo
+                  // abaixo e truncava em "CAL…"); separador dele sai junto.
+                  <span className={`${c.current ? 'hidden lg:inline ' : ''}text-[13px] font-black select-none leading-none`} style={{ color: 'var(--text-muted)' }}>.</span>
                 )}
                 {c.current
-                  ? <span className="text-[13px] font-black uppercase tracking-[0.18em] max-w-[200px] truncate leading-none min-w-0" style={{ color: 'var(--text-secondary)' }}>{c.label}</span>
+                  ? <span className="hidden lg:inline text-[13px] font-black uppercase tracking-[0.18em] max-w-[200px] truncate leading-none min-w-0" style={{ color: 'var(--text-secondary)' }}>{c.label}</span>
                   : <button
                       onClick={c.onClick}
                       className="text-[13px] font-black uppercase tracking-[0.18em] leading-none transition-colors hover:text-white active:text-white touch-manipulation shrink-0 whitespace-nowrap"
