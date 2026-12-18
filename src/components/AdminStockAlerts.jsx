@@ -76,7 +76,8 @@ const AdminStockAlerts = ({ showToast, onPendingChange, products = [] }) => {
   };
 
   const waLink = (row) => {
-    const phone = String(row.phone || '').replace(/\D/g, '');
+    let phone = String(row.phone || '').replace(/\D/g, '');
+    if (phone.length === 10 || phone.length === 11) phone = `55${phone}`;
     const nome = String(row.customer_name || '').trim().split(/\s+/)[0];
     const peca = row.product_name || 'sua peça';
     const tam = row.size ? ` (tam ${row.size})` : '';
@@ -100,7 +101,7 @@ const AdminStockAlerts = ({ showToast, onPendingChange, products = [] }) => {
         <p className="text-[10px] text-zinc-500 font-bold">{showProduct ? (r.sku ? `${r.sku} · ` : '') : ''}pediu em {fmtDate(r.created_at)}</p>
       </div>
       {!r.notified && (
-        <a href={waLink(r)} target="_blank" rel="noopener noreferrer" className="shrink-0 grid place-items-center w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 transition-colors" aria-label="Avisar no WhatsApp"><MessageCircle size={16}/></a>
+        <a href={waLink(r)} target="_blank" rel="noopener noreferrer" onClick={() => toggle(r, true)} className="shrink-0 grid place-items-center w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 transition-colors" aria-label="Avisar no WhatsApp"><MessageCircle size={16}/></a>
       )}
       <button onClick={() => toggle(r, !r.notified)} className={`shrink-0 grid place-items-center w-9 h-9 rounded-xl transition-colors ${r.notified ? 'bg-zinc-800 text-zinc-500 hover:text-white' : 'bg-white/10 text-white hover:bg-white/20'}`} aria-label={r.notified ? 'Reabrir' : 'Marcar avisado'}>
         {r.notified ? <RefreshCcw size={15}/> : <Check size={16}/>}

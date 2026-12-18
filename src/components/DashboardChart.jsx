@@ -1,23 +1,28 @@
-// Gráfico do dashboard admin isolado num módulo próprio.
-// Carregado via React.lazy só quando o admin abre — assim o recharts (~400KB)
-// NÃO entra no bundle inicial da loja (cliente nunca baixa).
-import { ResponsiveContainer, BarChart, Bar, XAxis, Tooltip as ReTooltip, Cell } from 'recharts';
+// Gráfico do dashboard — monocromático, cor só no dia atual.
+// Lazy: recharts não entra no bundle da loja.
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as ReTooltip, Cell, CartesianGrid } from 'recharts';
 
 export default function DashboardChart({ data = [], interval, highlightKey }) {
   return (
-    <div className="h-[80px]">
+    <div className="h-[168px]">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 2, right: 4, bottom: 0, left: 4 }}>
-          <XAxis dataKey="label" interval={interval} tick={{ fontSize: 8, fill: 'rgba(255,255,255,0.28)', fontWeight: 500 }} axisLine={false} tickLine={false} />
+        <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+          <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.05)" />
+          <XAxis dataKey="label" interval={interval}
+            tick={{ fontSize: 11, fill: '#71717A' }} axisLine={false} tickLine={false} dy={4} />
+          <YAxis width={58} tick={{ fontSize: 11, fill: '#71717A' }} axisLine={false} tickLine={false}
+            tickFormatter={(v) => (v >= 1000 ? `R$${(v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}k` : `R$${v}`)} />
           <ReTooltip
-            cursor={{ fill: 'rgba(0,224,138,0.04)' }}
-            contentStyle={{ background: '#0B0D12', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, fontSize: 11, fontWeight: 600 }}
-            labelStyle={{ color: '#71717A' }}
-            formatter={(v, n, { payload }) => [`R$ ${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} · ${payload.pedidos} pedido(s)`, '']}
+            cursor={{ fill: 'rgba(255,255,255,0.03)' }}
+            contentStyle={{ background: '#16161A', border: '1px solid rgba(255,255,255,0.10)', borderRadius: 8, fontSize: 12 }}
+            labelStyle={{ color: '#A1A1AA' }}
+            formatter={(v, n, { payload }) => [
+              `R$ ${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} · ${payload.pedidos} pedido(s)`, 'Vendas',
+            ]}
           />
-          <Bar dataKey="valor" radius={[4, 4, 0, 0]} isAnimationActive animationBegin={0} animationDuration={700} maxBarSize={28}>
+          <Bar dataKey="valor" radius={[3, 3, 0, 0]} maxBarSize={36}>
             {data.map((e, i) => (
-              <Cell key={i} fill={e.key === highlightKey ? '#00E08A' : e.valor > 0 ? 'rgba(0,224,138,0.3)' : 'rgba(255,255,255,0.04)'} />
+              <Cell key={i} fill={e.key === highlightKey ? '#34D399' : e.valor > 0 ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.06)'} />
             ))}
           </Bar>
         </BarChart>

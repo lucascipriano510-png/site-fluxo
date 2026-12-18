@@ -360,6 +360,7 @@ export default function AdminRewards({ showToast }) {
 
       <div className="mb-6 flex gap-2 overflow-x-auto pb-1">
         {[
+          ["issue", Gift, "Emitir cartão"],
           ["history", ClipboardList, "Histórico"],
           ["redeem", ShieldCheck, "Validar / resgatar"],
           ["settings", Settings2, "Regras"],

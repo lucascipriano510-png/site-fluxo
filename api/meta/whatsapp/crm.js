@@ -92,6 +92,60 @@ export default async function handler(req, res) {
       return sendJson(res, 200, { contacts: rows.slice(0, limit), has_more: hasMore, next_offset: hasMore ? offset + limit : null });
     }
 
+
+    if (mode === 'waiting') {
+      // Conversa quente: última mensagem é do cliente, dentro da janela de
+      // 24h da Meta, sem resposta da loja depois. Dado real, enxuto.
+      const since = new Date(Date.now() - 24 * 3600000).toISOString();
+      const msgs = await readRest(restUrl(base, 'whatsapp_crm_messages', {
+        select: 'contact_id,direction,message_type,content,message_at',
+        message_at: `gte.${since}`, order: 'message_at.desc', limit: 1000,
+      }), serviceRoleKey);
+      const latest = new Map();
+      for (const m of msgs) {
+        if (!m.contact_id || latest.has(m.contact_id)) continue;
+        latest.set(m.contact_id, m);
+      }
+      const closing = /^(ok|valeu|obrigad[oa]|beleza|certo|entendi|blz|ta|tá|show|fechou)[!. ]*$/i;
+      const waitingIds = [...latest.values()]
+        .filter(m => m.direction === 'inbound'
+          && !['reaction', 'revoke'].includes(m.message_type)
+          && !(m.message_type === 'text' && closing.test(String(m.content || '').trim())))
+        .sort((a, b) => new Date(a.message_at) - new Date(b.message_at))
+        .slice(0, 20);
+      let names = new Map();
+      if (waitingIds.length) {
+        const rows = await readRest(restUrl(base, 'whatsapp_crm_contacts', {
+          select: 'id,display_name,phone_digits',
+          id: `in.(${waitingIds.map(m => m.contact_id).join(',')})`, limit: 20,
+        }), serviceRoleKey);
+        names = new Map(rows.map(r => [r.id, r]));
+      }
+      return sendJson(res, 200, {
+        waiting: waitingIds.map(m => ({
+          contact_id: m.contact_id,
+          name: names.get(m.contact_id)?.display_name || null,
+          last_at: m.message_at,
+          preview: m.message_type === 'text' ? String(m.content || '').slice(0, 80) : `[${m.message_type}]`,
+        })),
+      });
+    }
+
+
+    if (mode === 'insights') {
+      // Snapshot datado dos agentes (demanda perdida, preço vivo).
+      // Tabela privada admin_insights; leitura só aqui, atrás do admin.
+      try {
+        const rows = await readRest(restUrl(base, 'admin_insights', {
+          select: 'key,payload,period_start,period_end,generated_at,source',
+          order: 'generated_at.desc', limit: 10,
+        }), serviceRoleKey);
+        return sendJson(res, 200, { insights: rows });
+      } catch {
+        return sendJson(res, 200, { insights: [], unavailable: true });
+      }
+    }
+
     if (mode === 'history') {
       const contactId = String(params.contact_id || '').trim();
       const phone = safePhone(params.phone);

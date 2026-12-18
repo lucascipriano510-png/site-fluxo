@@ -242,7 +242,7 @@ const AdminLeads = ({ leads, setLeads, products, setProducts, showToast, config,
   return (
     <div className="p-6 animate-in space-y-4 pb-32">
       <div className="flex justify-between items-center mb-2">
-        <h3 className="font-black italic uppercase text-white tracking-widest text-lg">CRM / Clientes</h3>
+        <h3 className="font-black italic uppercase text-white tracking-widest text-lg">Pedidos</h3>
         <div className="flex items-center gap-2">
           <button onClick={() => setShowManualSale(true)} className="px-4 py-2.5 bg-emerald-500 text-zinc-950 rounded-xl font-black text-[10px] uppercase tracking-widest flex items-center gap-1.5 active:scale-95 shadow-lg">
             <Plus size={13}/> Venda manual

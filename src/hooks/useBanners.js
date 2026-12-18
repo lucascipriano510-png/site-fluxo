@@ -67,10 +67,10 @@ export function useBanners(isDesktopViewport) {
         (next || []).forEach(b => {
           const old = (prev || []).find(o => o.id === b.id);
           if (!old || JSON.stringify(old) !== JSON.stringify(b)) {
-            upsertBanner(b).catch(err => console.warn('[banners] upsert falhou:', err?.message));
+            upsertBanner(b).catch(err => { console.warn('[banners] upsert falhou:', err?.message); window.dispatchEvent(new CustomEvent('fluxo-sync-error', { detail: 'Banner não salvou no banco.' })); });
           }
         });
-        (prev || []).forEach(b => { if (!nextIds.has(b.id)) deleteBanner(b.id).catch(err => console.warn('[banners] delete falhou:', err?.message)); });
+        (prev || []).forEach(b => { if (!nextIds.has(b.id)) deleteBanner(b.id).catch(err => { console.warn('[banners] delete falhou:', err?.message); window.dispatchEvent(new CustomEvent('fluxo-sync-error', { detail: 'Banner não excluiu no banco.' })); }); });
       } catch (e) { console.warn('[banners] sync falhou:', e?.message); }
       return next;
     });

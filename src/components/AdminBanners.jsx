@@ -119,7 +119,7 @@ const AdminBanners = ({ banners, setBanners, showToast, bannerImageFile, setBann
                   )}
                 </div>
               </div>
-              <div className="flex gap-1"><button onClick={() => setEditBannerMode(b)} className="p-2 bg-white/5 rounded-lg text-zinc-400"><Edit3 size={12}/></button><button onClick={() => setBanners((banners || []).filter(i => i.id !== b.id))} className="p-2 bg-red-500/10 rounded-lg text-red-500"><Trash2 size={12}/></button></div>
+              <div className="flex gap-1"><button onClick={() => setEditBannerMode(b)} className="p-2 bg-white/5 rounded-lg text-zinc-400"><Edit3 size={12}/></button><button onClick={() => { if (window.confirm('Excluir este banner?')) setBanners((banners || []).filter(i => i.id !== b.id)); }} className="p-2 bg-red-500/10 rounded-lg text-red-500"><Trash2 size={12}/></button></div>
             </div>
           ))}
         </div>

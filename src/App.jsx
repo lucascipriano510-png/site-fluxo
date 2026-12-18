@@ -283,11 +283,11 @@ function App() {
         (next || []).forEach(p => {
           const old = (prev || []).find(o => o.id === p.id);
           if (!old || JSON.stringify(old) !== JSON.stringify(p)) {
-            upsertProduct(p).catch(err => console.warn('[products] upsert falhou:', err?.message));
+            upsertProduct(p).catch(err => { console.warn('[products] upsert falhou:', err?.message); window.dispatchEvent(new CustomEvent('fluxo-sync-error', { detail: 'Não salvou no banco. Confere a conexão e tenta de novo.' })); });
           }
         });
         // deletes
-        (prev || []).forEach(p => { if (!nextIds.has(p.id)) deleteProduct(p.id).catch(err => console.warn('[products] delete falhou:', err?.message)); });
+        (prev || []).forEach(p => { if (!nextIds.has(p.id)) deleteProduct(p.id).catch(err => { console.warn('[products] delete falhou:', err?.message); window.dispatchEvent(new CustomEvent('fluxo-sync-error', { detail: 'Não excluiu no banco. Confere a conexão e tenta de novo.' })); }); });
       } catch (e) { console.warn('[products] sync falhou:', e?.message); }
       return next;
     });
@@ -342,7 +342,7 @@ function App() {
     setConfigState((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       try {
-        upsertSiteConfig(next).catch((e) => console.warn('[config] upsert falhou:', e?.message));
+        upsertSiteConfig(next).catch((e) => { console.warn('[config] upsert falhou:', e?.message); window.dispatchEvent(new CustomEvent('fluxo-sync-error', { detail: 'Configuração não salvou no banco.' })); });
       } catch (e) { /* silencioso */ }
       return next;
     });
@@ -802,7 +802,8 @@ function App() {
       ? _initialUrlFilters.selecao.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)
       : null
   );
-  const [adminTab, setAdminTab] = useState('dashboard'); 
+  const [adminTab, setAdminTab] = useState('dashboard');
+  const [adminMoreOpen, setAdminMoreOpen] = useState(false); 
   const visualFrame = useVisualViewportFrame();
   const viewportOverlayStyle = { top: visualFrame.top, height: visualFrame.height || '100dvh' };
   const viewportPanelMaxHeight = visualFrame.height ? `calc(${visualFrame.height}px - 10px)` : 'calc(100dvh - 10px)';
@@ -921,6 +922,11 @@ function App() {
     return () => observer.disconnect();
   }, [productsLoaded]);
 
+  useEffect(() => {
+    const onSyncError = (e) => showToast(e.detail || 'Não salvou no banco.', 'error');
+    window.addEventListener('fluxo-sync-error', onSyncError);
+    return () => window.removeEventListener('fluxo-sync-error', onSyncError);
+  }, []);
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3000);
@@ -2163,42 +2169,69 @@ function App() {
     setShowUserDrawer(true);
   };
 
-  const adminNavItems = [
-    { key: 'dashboard', icon: <LayoutDashboard size={18}/>, label: 'Painel' },
-    { key: 'inventory', icon: <Box size={18}/>, label: 'Estoque' },
-    { key: 'leads', icon: <User size={18}/>, label: 'Pedidos', badge: newOrdersCount > 0 ? (newOrdersCount > 99 ? '99+' : String(newOrdersCount)) : null },
-    { key: 'crm', icon: <MessageCircle size={18}/>, label: 'CRM' },
-    { key: 'rewards', icon: <Ticket size={18}/>, label: 'Rewards' },
-    { key: 'growth', icon: <Flame size={18}/>, label: 'Vendas' },
-    { key: 'banners', icon: <Megaphone size={18}/>, label: 'Promo' },
-    { key: 'alerts', icon: <Bell size={18}/>, label: 'Avisos', badge: stockAlertsPending > 0 ? (stockAlertsPending > 99 ? '99+' : String(stockAlertsPending)) : null },
-    { key: 'config', icon: <Settings size={18}/>, label: 'Setup' },
-    { key: 'rastreio', icon: <Database size={18}/>, label: 'CAPI' },
+  // Nav do admin agrupada por trabalho: vender, loja, sistema.
+  // Mobile: 4 destinos + "Mais" (10 itens em rolagem escondida era amador).
+  const adminNavGroups = [
+    { label: 'Vender', items: [
+      { key: 'dashboard', icon: <LayoutDashboard size={17}/>, label: 'Painel' },
+      { key: 'leads', icon: <ClipboardList size={17}/>, label: 'Pedidos', badge: newOrdersCount > 0 ? (newOrdersCount > 99 ? '99+' : String(newOrdersCount)) : null },
+      { key: 'crm', icon: <MessageCircle size={17}/>, label: 'WhatsApp' },
+      { key: 'growth', icon: <Flame size={17}/>, label: 'Vendas' },
+    ]},
+    { label: 'Loja', items: [
+      { key: 'inventory', icon: <Box size={17}/>, label: 'Estoque' },
+      { key: 'banners', icon: <Megaphone size={17}/>, label: 'Promoções' },
+      { key: 'rewards', icon: <Ticket size={17}/>, label: 'Rewards' },
+      { key: 'alerts', icon: <Bell size={17}/>, label: 'Avisos', badge: stockAlertsPending > 0 ? (stockAlertsPending > 99 ? '99+' : String(stockAlertsPending)) : null },
+    ]},
+    { label: 'Sistema', items: [
+      { key: 'config', icon: <Settings size={17}/>, label: 'Configuração' },
+      { key: 'rastreio', icon: <Database size={17}/>, label: 'Rastreio Meta' },
+      { key: 'conectar-whatsapp', icon: <MessageCircle size={17}/>, label: 'Conectar WhatsApp', href: '/admin/conectar-whatsapp' },
+    ]},
   ];
+  const adminNavItems = adminNavGroups.flatMap(g => g.items);
+  const adminMobileMain = ['dashboard', 'leads', 'inventory', 'crm']
+    .map(k => adminNavItems.find(i => i.key === k)).filter(Boolean);
+  const goAdminTab = (key) => {
+    const item = adminNavItems.find(i => i.key === key);
+    if (item?.href) { window.location.href = item.href; return; }
+    setAdminTab(key);
+    setAdminMoreOpen(false);
+    if (key === 'leads') setNewOrdersCount(0);
+  };
 
   if (isAdmin) {
     return (
-      <div className="app-shell min-h-dvh bg-zinc-950 font-sans text-zinc-100 selection:bg-emerald-500 selection:text-zinc-950">
+      <div className="app-shell admin-pro min-h-dvh bg-[#09090B] font-sans text-zinc-100">
         <AdminHeader handleLogout={handleLogout} handleBackToStore={handleBackToStore} newOrdersCount={newOrdersCount} onBell={() => { setAdminTab('leads'); setNewOrdersCount(0); }} />
 
         <div className="lg:flex">
-          {/* SIDEBAR — visível só no desktop */}
-          <aside className="hidden lg:flex lg:flex-col lg:w-56 lg:shrink-0 lg:border-r lg:border-white/10 lg:sticky lg:top-20 lg:self-start" style={{ height: 'calc(100vh - 80px)', overflowY: 'auto' }}>
-            <nav className="flex flex-col gap-1 p-4">
-              {adminNavItems.map(item => (
-                <button
-                  key={item.key}
-                  onClick={() => { setAdminTab(item.key); if (item.key === 'leads') setNewOrdersCount(0); }}
-                  className={`flex items-center gap-3 px-4 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest transition-all relative ${adminTab === item.key ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'text-zinc-500 hover:text-white hover:bg-white/5'}`}
-                >
-                  {item.icon}
-                  {item.label}
-                  {item.badge && (
-                    <span className="ml-auto bg-red-500 text-white text-[9px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center animate-pulse shadow-[0_0_10px_rgba(239,68,68,0.6)]">
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
+          {/* SIDEBAR desktop — agrupada por trabalho */}
+          <aside className="hidden lg:block lg:w-60 lg:shrink-0 lg:border-r lg:border-white/[0.08] lg:sticky lg:top-[57px] lg:self-start" style={{ height: 'calc(100vh - 57px)', overflowY: 'auto' }}>
+            <nav className="flex flex-col gap-5 p-3" aria-label="Admin">
+              {adminNavGroups.map(group => (
+                <div key={group.label}>
+                  <p className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">{group.label}</p>
+                  <div className="flex flex-col gap-0.5">
+                    {group.items.map(item => (
+                      <button
+                        key={item.key}
+                        onClick={() => goAdminTab(item.key)}
+                        aria-current={adminTab === item.key ? 'page' : undefined}
+                        className={`flex min-h-[38px] items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition-colors ${adminTab === item.key ? 'bg-white/[0.08] text-white' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'}`}
+                      >
+                        {item.icon}
+                        {item.label}
+                        {item.badge && (
+                          <span className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#F87171] px-1 text-[10px] font-semibold text-[#1A0505]">
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ))}
             </nav>
           </aside>
@@ -2222,24 +2255,70 @@ function App() {
           </main>
         </div>
 
-        {/* BOTTOM NAV — visível só no mobile */}
-        <nav className="fixed bottom-6 left-1/2 -translate-x-1/2 w-[94%] max-w-md bg-zinc-900/95 backdrop-blur-xl px-4 py-3 rounded-3xl flex items-center justify-start gap-5 overflow-x-auto shadow-[0_20px_50px_rgba(0,0,0,0.8)] z-50 border border-white/10 lg:hidden">
-          {adminNavItems.map(item => (
+        {/* BOTTOM NAV mobile — 4 destinos + Mais */}
+        <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-white/[0.08] bg-[#0C0C0E]/95 backdrop-blur lg:hidden"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} aria-label="Admin">
+          <div className="mx-auto grid max-w-md grid-cols-5">
+            {adminMobileMain.map(item => (
+              <button
+                key={item.key}
+                onClick={() => goAdminTab(item.key)}
+                aria-current={adminTab === item.key ? 'page' : undefined}
+                className={`relative flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] font-medium ${adminTab === item.key ? 'text-white' : 'text-zinc-500'}`}
+              >
+                {item.icon}
+                {item.label}
+                {item.badge && (
+                  <span className="absolute top-1.5 right-[calc(50%-18px)] flex h-4 min-w-4 items-center justify-center rounded-full bg-[#F87171] px-1 text-[10px] font-semibold text-[#1A0505]">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
             <button
-              key={item.key}
-              onClick={() => { setAdminTab(item.key); if (item.key === 'leads') setNewOrdersCount(0); }}
-              className={`flex shrink-0 flex-col items-center gap-1 transition-colors duration-200 relative ${adminTab === item.key ? 'text-emerald-500' : 'text-zinc-500'}`}
+              onClick={() => setAdminMoreOpen(true)}
+              aria-haspopup="dialog"
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] font-medium ${!adminMobileMain.some(i => i.key === adminTab) ? 'text-white' : 'text-zinc-500'}`}
             >
-              {item.icon}
-              {item.badge && (
-                <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[9px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center border-2 border-zinc-900 animate-pulse shadow-[0_0_10px_rgba(239,68,68,0.6)]">
-                  {item.badge}
-                </span>
-              )}
-              <span className={`text-[8px] uppercase transition-all duration-200 ${adminTab === item.key ? 'font-black' : 'font-bold'}`}>{item.label}</span>
+              <Menu size={17} />
+              Mais
             </button>
-          ))}
+          </div>
         </nav>
+
+        {/* Folha "Mais" — resto da nav agrupado, sem rolagem escondida */}
+        {adminMoreOpen && (
+          <div className="fixed inset-0 z-[60] lg:hidden" role="dialog" aria-modal="true" aria-label="Mais áreas do admin">
+            <button aria-label="Fechar" className="absolute inset-0 bg-black/60" onClick={() => setAdminMoreOpen(false)} />
+            <div className="absolute inset-x-0 bottom-0 max-h-[82dvh] overflow-y-auto rounded-t-2xl border-t border-white/10 bg-[#101013] px-4 pt-3"
+              style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 16px)' }}>
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/15" aria-hidden="true" />
+              {adminNavGroups.map(group => (
+                <div key={group.label} className="mb-4">
+                  <p className="pb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">{group.label}</p>
+                  <div className="overflow-hidden rounded-xl border border-white/[0.08]">
+                    {group.items.map((item, i) => (
+                      <button
+                        key={item.key}
+                        onClick={() => goAdminTab(item.key)}
+                        aria-current={adminTab === item.key ? 'page' : undefined}
+                        className={`flex min-h-[48px] w-full items-center gap-3 px-3.5 text-left text-[14px] font-medium ${i ? 'border-t border-white/[0.05]' : ''} ${adminTab === item.key ? 'bg-white/[0.06] text-white' : 'text-zinc-300'}`}
+                      >
+                        {item.icon}
+                        {item.label}
+                        {item.badge && (
+                          <span className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#F87171] px-1 text-[10px] font-semibold text-[#1A0505]">
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

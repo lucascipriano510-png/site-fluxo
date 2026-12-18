@@ -183,8 +183,8 @@ const AdminConfig = ({ config, setConfig, showToast, products, setProducts, uplo
       brandName: fd.get('brandName'),
       whatsapp: fd.get('whatsapp').replace(/\D/g, ''),
       location: fd.get('location'),
-      minOrder: parseFloat(fd.get('minOrder')),
-      pixelId: fd.get('pixelId'),
+      minOrder: config.minOrder,
+      pixelId: config.pixelId,
       logoUrl: logoPreview,
       logoZoom: parseFloat(fd.get('logoZoom') || 1.5),
       marqueePhrases: phrases.filter(p => p.trim() !== ''),
@@ -246,10 +246,6 @@ const AdminConfig = ({ config, setConfig, showToast, products, setProducts, uplo
           <input name="brandName" defaultValue={config.brandName} placeholder="Nome da Marca" className="w-full p-4 bg-zinc-950 border border-white/5 rounded-2xl font-bold text-sm text-white outline-none" required />
           <input name="whatsapp" defaultValue={config.whatsapp} placeholder="WhatsApp (DDD+Num)" className="w-full p-4 bg-zinc-950 border border-white/5 rounded-2xl font-bold text-sm text-white outline-none" required />
           <input name="location" defaultValue={config.location} placeholder="Cidade, UF" className="w-full p-4 bg-zinc-950 border border-white/5 rounded-2xl font-bold text-sm text-white outline-none" required />
-          <div className="space-y-1">
-             <label className="text-[9px] font-black text-zinc-500 uppercase px-2">Pedido Mínimo (R$)</label>
-             <input name="minOrder" type="number" step="0.01" defaultValue={config.minOrder} className="w-full p-4 bg-zinc-950 border border-white/5 rounded-2xl font-bold text-sm text-white outline-none" required />
-          </div>
           <input name="pixelId" defaultValue={config.pixelId} placeholder="Facebook Pixel ID" className="w-full p-4 bg-zinc-950 border border-white/5 rounded-2xl font-bold text-sm text-white outline-none" />
         </div>
 

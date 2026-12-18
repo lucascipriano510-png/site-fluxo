@@ -34,6 +34,8 @@ export function fetchWhatsAppCrmContacts({ q = '', segment = 'all', limit = 50, 
 export function fetchWhatsAppCrmHistory(contact) {
   return crmRequest(crmPath, { params: { mode: 'history', contact_id: contact?.contact_id || '', phone: contact?.phone_digits || '' } });
 }
+export function fetchWhatsAppCrmWaiting() { return crmRequest(crmPath, { params: { mode: 'waiting' } }); }
+export function fetchAdminInsights() { return crmRequest(crmPath, { params: { mode: 'insights' } }); }
 export function fetchWhatsAppCrmTasks({ status = 'pending', limit = 100 } = {}) {
   return crmRequest(tasksPath, { params: { status, limit: String(limit) } });
 }

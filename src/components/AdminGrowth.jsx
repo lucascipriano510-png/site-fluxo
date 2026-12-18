@@ -26,6 +26,8 @@ const fillTemplate = (tpl, vars) => String(tpl || '').replace(/\{(\w+)\}/g, (_, 
 // ── Controle de "já contatado" (localStorage) — evita furo/spam ──
 const CONTACT_KEY = '@fluxo:growth-contacted-v1';
 const RECONTACT_DAYS = 14; // some da lista por 14 dias após contato
+const loadTpl = (key, fallback) => { try { return localStorage.getItem(`@fluxo:tpl-${key}`) || fallback; } catch { return fallback; } };
+const saveTpl = (key, value) => { try { localStorage.setItem(`@fluxo:tpl-${key}`, value); } catch {} };
 const loadContacted = () => { try { return JSON.parse(localStorage.getItem(CONTACT_KEY) || '{}'); } catch { return {}; } };
 const saveContacted = (obj) => { try { localStorage.setItem(CONTACT_KEY, JSON.stringify(obj)); } catch {} };
 
@@ -61,9 +63,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
 
   // ── ENGINE 1 — RECUPERAR (pedidos NOVO esfriando) ──
   const [staleHours, setStaleHours] = useState(2);
-  const [tplRecuperar, setTplRecuperar] = useState(
-    `Oi {nome}! Vi que você montou um pedido aqui na {loja} ({itens}) mas a gente não finalizou 👀\nTá tudo certo? Posso separar e garantir pra você ainda hoje. Quer fechar? 👇`
-  );
+  const [tplRecuperar, setTplRecuperar] = useState(() => loadTpl('recuperar', `Oi {nome}! Vi que você montou um pedido aqui na {loja} ({itens}) mas a gente não finalizou 👀\nTá tudo certo? Posso separar e garantir pra você ainda hoje. Quer fechar? 👇`));
   const abandoned = useMemo(() => (leads || [])
     .filter((l) => l.status === 'NOVO' && l._raw?.created_at && hoursAgo(l._raw.created_at) >= staleHours && waPhone(l.phone))
     .sort((a, b) => new Date(b._raw.created_at) - new Date(a._raw.created_at)),
@@ -85,9 +85,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
   }, [leads]);
 
   const [lapseDays, setLapseDays] = useState(30);
-  const [tplReativar, setTplReativar] = useState(
-    `Oi {nome}! Faz {dias} dias que você não aparece na {loja} 💚\nChegou coleção nova e separei um mimo pra você voltar. Bora dar uma olhada? 👇\n{link}`
-  );
+  const [tplReativar, setTplReativar] = useState(() => loadTpl('reativar', `Oi {nome}! Faz {dias} dias que você não aparece na {loja} 💚\nChegou coleção nova e separei um mimo pra você voltar. Bora dar uma olhada? 👇\n{link}`));
   const lapsed = useMemo(() => customers
     .filter((c) => c.last && daysAgo(c.last) >= lapseDays)
     .sort((a, b) => b.total - a.total),
@@ -110,9 +108,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
   }, [leads, products]);
 
   const [segment, setSegment] = useState('todos');
-  const [tplCampanha, setTplCampanha] = useState(
-    `Oi {nome}! Novidade na {loja} 🔥\n\n[escreva sua oferta aqui]\n\nDá uma olhada 👇\n{link}`
-  );
+  const [tplCampanha, setTplCampanha] = useState(() => loadTpl('campanha', `Oi {nome}! Novidade na {loja} 🔥\n\n[escreva sua oferta aqui]\n\nDá uma olhada 👇\n{link}`));
   const recipients = useMemo(() => {
     if (segment === 'todos') return customers.map((c) => ({ phone: c.phone, name: c.name }));
     if (segment === 'vip') return customers.filter((c) => c.orders >= 2).sort((a, b) => b.total - a.total).map((c) => ({ phone: c.phone, name: c.name }));
@@ -293,7 +289,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
             </div>
           </div>
 
-          <TemplateBox label="Mensagem (use {nome}, {itens}, {loja})" value={tplRecuperar} onChange={setTplRecuperar} />
+          <TemplateBox label="Mensagem (use {nome}, {itens}, {loja})" value={tplRecuperar} onChange={(v) => { setTplRecuperar(v); saveTpl('recuperar', v); }} />
 
           <ListHeader total={abandoned.length} doneKey="recuperar" contacted={contacted} onReset={resetContacted} />
 
@@ -335,7 +331,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
             </div>
           </div>
 
-          <TemplateBox label="Mensagem (use {nome}, {dias}, {loja}, {link})" value={tplReativar} onChange={setTplReativar} />
+          <TemplateBox label="Mensagem (use {nome}, {dias}, {loja}, {link})" value={tplReativar} onChange={(v) => { setTplReativar(v); saveTpl('reativar', v); }} />
 
           <ListHeader total={lapsed.length} doneKey="reativar" contacted={contacted} onReset={resetContacted} />
 
@@ -370,7 +366,7 @@ export default function AdminGrowth({ leads = [], products = [], config = {} }) 
             </select>
           </div>
 
-          <TemplateBox label="Mensagem (use {nome}, {loja}, {link})" value={tplCampanha} onChange={setTplCampanha} rows={5} />
+          <TemplateBox label="Mensagem (use {nome}, {loja}, {link})" value={tplCampanha} onChange={(v) => { setTplCampanha(v); saveTpl('campanha', v); }} rows={5} />
 
           <div className="bg-zinc-900 rounded-2xl border border-white/5 p-4 flex items-center justify-between">
             <p className="text-[10px] font-black uppercase tracking-widest text-zinc-400">{recipients.length} destinatário(s)</p>
