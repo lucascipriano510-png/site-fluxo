@@ -2366,6 +2366,32 @@ function App() {
     );
   }
 
+  // RESET TOTAL (ordem da dona 18/12): logo clicada = home limpa, zero.
+  // Um unico dono do reset: logo, "Limpar tudo" e "Ver tudo" usam ESTA
+  // funcao — antes cada lugar limpava um pedaco e marca/cor/preco/
+  // ordenacao/selecao sobreviviam, prendendo o cliente no filtro.
+  const resetCatalog = ({ scrollTop = true } = {}) => {
+    setSelectedProduct(null);
+    setProdutoIndisponivel(null);
+    setSelectedSizes({});
+    setSelectedCategory('TODOS');
+    setSelectedSubcategory('TODOS');
+    setSelectedBrand('TODOS');
+    setSelectedSize('TODOS');
+    setSelectedColor('TODOS');
+    setPriceRange('TODOS');
+    setSearchQuery('');
+    setKitsOnly(false);
+    setNoveltyMode(false);
+    setSortMode('relevancia');
+    setActiveCollectionFilter(null);
+    setSelectionSkus(null);
+    setCurrentPage(1);
+    try { sessionStorage.removeItem('catalog:page'); } catch {}
+    try { window.history.replaceState(window.history.state, '', '/'); } catch {}
+    if (scrollTop) (document.getElementById('root') || window).scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <div className={`app-shell flux-storefront brilho-ambient min-h-dvh font-sans text-white pb-0 selection:bg-flux selection:text-flux-ink ${!productPageOpen ? 'home-liquid-glass-preview' : ''}`}>
 
@@ -2406,7 +2432,7 @@ function App() {
       <NeveNatal />
       {toast && <div className="fixed top-24 lg:top-20 left-1/2 -translate-x-1/2 z-[200] animate-slide-down"><div className="px-6 py-3 rounded-full font-black text-[10px] uppercase bg-white text-zinc-950 shadow-2xl">{toast.message}</div></div>}
 
-      <HeaderBar {...{ cart, cartBounce, categories, config, handleOpenUserDrawer, selectedCategory, setActiveCollectionFilter, setCurrentPage, setKitsOnly, setSearchQuery, setSelectedCategory, setSelectedProduct, setSelectedSize, setSelectedSizes, setSelectedSubcategory, setShowCart, setShowQuickMenu, liquidGlassPreview: !productPageOpen, userProfile }} />
+      <HeaderBar {...{ resetCatalog, cart, cartBounce, categories, config, handleOpenUserDrawer, selectedCategory, setActiveCollectionFilter, setCurrentPage, setKitsOnly, setSearchQuery, setSelectedCategory, setSelectedProduct, setSelectedSize, setSelectedSizes, setSelectedSubcategory, setShowCart, setShowQuickMenu, liquidGlassPreview: !productPageOpen, userProfile }} />
 
       {/* CORPO DA LOJA — DESMONTADO (não só escondido) quando a página de produto
           está aberta. Ao abrir um produto, o site inteiro (catálogo, banners e TODOS
@@ -2581,7 +2607,7 @@ function App() {
         );
       })()}
 
-      <CatalogMain {...{ activeCollectionFilter, availableBrands, availableColors, availableSizes, availableSubcategories, bumpOffers, catRailRef, categories, config, currentPage, filteredProducts, handleProductClick, isDesktopViewport, kitsOnly, midBanner, navigateToSubcategory, noveltyMode, onCatRailScroll, paginatedProducts, prefersReducedMotion, priceRange, products, productsLoaded, ratingsMap, recentlyViewedProducts, searchActive, searchIntent, searchQuery, selectedBrand, selectedCategory, selectedColor, selectedProduct, selectedSize, selectedSubcategory, selectionSkus, setActiveCollectionFilter, setCurrentPage, setDrawerTab, setKitsOnly, setNoveltyMode, setPriceRange, setRatingsMap, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedColor, setSelectedProduct, setSelectedSize, setSelectedSizes, setSelectedSubcategory, setSelectionSkus, setShowUserDrawer, setSortMode, showToast, sortMode, sortedProducts, totalPages, userProfile }} />
+      <CatalogMain {...{ resetCatalog, activeCollectionFilter, availableBrands, availableColors, availableSizes, availableSubcategories, bumpOffers, catRailRef, categories, config, currentPage, filteredProducts, handleProductClick, isDesktopViewport, kitsOnly, midBanner, navigateToSubcategory, noveltyMode, onCatRailScroll, paginatedProducts, prefersReducedMotion, priceRange, products, productsLoaded, ratingsMap, recentlyViewedProducts, searchActive, searchIntent, searchQuery, selectedBrand, selectedCategory, selectedColor, selectedProduct, selectedSize, selectedSubcategory, selectionSkus, setActiveCollectionFilter, setCurrentPage, setDrawerTab, setKitsOnly, setNoveltyMode, setPriceRange, setRatingsMap, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedColor, setSelectedProduct, setSelectedSize, setSelectedSizes, setSelectedSubcategory, setSelectionSkus, setShowUserDrawer, setSortMode, showToast, sortMode, sortedProducts, totalPages, userProfile }} />
 
       {/* ── BLOCO DE CONFIANÇA — loja real e local (reforço antes do rodapé) ── */}
       <TrustBadges {...{ config }} />
@@ -2784,7 +2810,7 @@ function App() {
       <UserDrawerOverlay {...{ accountToken, authForm, authLoading, authMode, config, drawerTab, handleAuthSubmit, handleSearchMyOrders, myOrdersLoading, myOrdersResults, recoveryToShow, sairDaConta, saveUserProfile, setAuthForm, setAuthMode, setCurrentLead, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setRecoveryToShow, setShowUserDrawer, showToast, showUserDrawer, userProfile, viewportOverlayStyle, viewportPanelMaxHeight }} />
 
       {/* ── Quick Menu Drawer ── */}
-      <QuickMenuOverlay {...{ categories, categorySizesMap, config, expandedSizeCategory, handleOpenUserDrawer, kitsOnly, noveltyMode, products, searchQuery, selectedBrand, selectedCategory, selectedSize, setExpandedSizeCategory, setKitsOnly, setNoveltyMode, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedSize, setSelectedSubcategory, setShowQuickMenu, setShowSizeFilter, showQuickMenu, showSizeFilter }} />
+      <QuickMenuOverlay {...{ resetCatalog, categories, categorySizesMap, config, expandedSizeCategory, handleOpenUserDrawer, kitsOnly, noveltyMode, products, searchQuery, selectedBrand, selectedCategory, selectedSize, setExpandedSizeCategory, setKitsOnly, setNoveltyMode, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedSize, setSelectedSubcategory, setShowQuickMenu, setShowSizeFilter, showQuickMenu, showSizeFilter }} />
 
       <GlobalStyles />
     </div>

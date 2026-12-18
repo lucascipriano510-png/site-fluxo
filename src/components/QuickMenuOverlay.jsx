@@ -5,6 +5,7 @@ import { optimizeImage } from '../lib/images';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const QuickMenuOverlay = ({
+  resetCatalog,
   categories,
   categorySizesMap,
   config,
@@ -99,7 +100,7 @@ const QuickMenuOverlay = ({
                 <div className="grid grid-cols-3 gap-2">
                   {[
                     { Icon: Flame, label: 'Novidades', active: noveltyMode, action: () => { setNoveltyMode(true); setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setSearchQuery(''); goCatalog(); } },
-                    { Icon: Star, label: 'Ver tudo', active: !noveltyMode && !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && selectedSize === 'TODOS' && !searchQuery, action: () => { setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setKitsOnly(false); setNoveltyMode(false); setSearchQuery(''); goCatalog(); } },
+                    { Icon: Star, label: 'Ver tudo', active: !noveltyMode && !kitsOnly && selectedCategory === 'TODOS' && selectedBrand === 'TODOS' && selectedSize === 'TODOS' && !searchQuery, action: () => { resetCatalog({ scrollTop: false }); goCatalog(); } },
                     { Icon: Zap, label: 'Kits', active: kitsOnly, action: () => { setKitsOnly(true); setNoveltyMode(false); setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setSearchQuery(''); goCatalog(); } },
                   ].map(({ Icon, label, active, action }) => (
                     <button key={label} type="button" onClick={action} className={`bg-gunmetal border rounded-2xl py-3 flex flex-col items-center gap-1.5 touch-manipulation active:scale-95 transition-transform ${active ? 'border-flux/50' : 'border-white/10'}`}>

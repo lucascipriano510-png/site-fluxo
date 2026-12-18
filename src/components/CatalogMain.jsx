@@ -23,6 +23,7 @@ import { isHighlightExcluded } from '../lib/highlights';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const CatalogMain = ({
+  resetCatalog,
   activeCollectionFilter,
   availableBrands,
   availableColors,
@@ -151,7 +152,7 @@ const CatalogMain = ({
     const waText = termo
       ? `Olá! Procurei por "${termo}" no site da Fluxo Outlet e não achei. Vocês têm algo parecido?`
       : 'Olá! Estava vendo o site da Fluxo Outlet e não achei o que procurava. Podem me ajudar?';
-    const limpar = () => { setSelectedCategory('TODOS'); setSelectedBrand('TODOS'); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setSelectedColor('TODOS'); setPriceRange('TODOS'); setKitsOnly(false); setSearchQuery(''); setActiveCollectionFilter(null); setSelectionSkus(null); setNoveltyMode(false); };
+    const limpar = () => resetCatalog({ scrollTop: false });
     const sugerir = (t) => { setKitsOnly(false); setSearchQuery(t); setTimeout(() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350); };
     return (
       <div className="text-center py-14 animate-in px-2" data-testid="empty-state">
@@ -660,6 +661,40 @@ const CatalogMain = ({
         </div>
         )}
 
+        {/* FILTROS ATIVOS (18/12): o que esta marcado aparece com X pra
+            desmarcar um a um + Limpar tudo visivel. Padrao das grandes
+            (Baymard/Algolia): filtro sem saida obvia prende o cliente. */}
+        {(() => {
+          const ativos = [];
+          if (searchQuery.trim()) ativos.push({ k: 'busca', label: `"${searchQuery.trim()}"`, clear: () => setSearchQuery('') });
+          if (kitsOnly) ativos.push({ k: 'kits', label: 'Kits', clear: () => setKitsOnly(false) });
+          if (selectedCategory !== 'TODOS') ativos.push({ k: 'cat', label: pluralCat(selectedCategory), clear: () => { setSelectedCategory('TODOS'); setSelectedSubcategory('TODOS'); } });
+          if (selectedSubcategory !== 'TODOS') ativos.push({ k: 'sub', label: selectedSubcategory, clear: () => setSelectedSubcategory('TODOS') });
+          if (selectedBrand !== 'TODOS') ativos.push({ k: 'marca', label: selectedBrand, clear: () => setSelectedBrand('TODOS') });
+          if (selectedSize && selectedSize !== 'TODOS') ativos.push({ k: 'tam', label: `Tam ${selectedSize}`, clear: () => setSelectedSize('TODOS') });
+          if (selectedColor !== 'TODOS') ativos.push({ k: 'cor', label: selectedColor, clear: () => setSelectedColor('TODOS') });
+          if (priceRange !== 'TODOS') ativos.push({ k: 'preco', label: (PRICE_RANGES.find(r => r.key === priceRange) || {}).label || priceRange, clear: () => setPriceRange('TODOS') });
+          if (noveltyMode) ativos.push({ k: 'novidades', label: 'Novidades', clear: () => setNoveltyMode(false) });
+          if (sortMode !== 'relevancia') ativos.push({ k: 'ordem', label: { novidades: 'Ordenar: Novidades', menor_preco: 'Menor preço', maior_preco: 'Maior preço' }[sortMode] || sortMode, clear: () => setSortMode('relevancia') });
+          if (ativos.length === 0) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-2" data-testid="active-filters" aria-label="Filtros ativos">
+              <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500">Você está vendo:</span>
+              {ativos.map(a => (
+                <button key={a.k} type="button" onClick={a.clear} data-testid={`active-filter-${a.k}`}
+                  aria-label={`Desmarcar ${a.label}`} title="Desmarcar"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-full bg-white text-zinc-950 text-[10px] font-black uppercase tracking-wide touch-manipulation active:scale-95 transition-transform">
+                  {a.label} <X size={13} strokeWidth={3} />
+                </button>
+              ))}
+              <button type="button" onClick={() => resetCatalog({ scrollTop: false })} data-testid="clear-all-filters"
+                className="inline-flex items-center min-h-[44px] px-3.5 rounded-full border border-white/30 text-white text-[10px] font-black uppercase tracking-widest underline underline-offset-4 touch-manipulation active:scale-95 transition-transform">
+                Limpar tudo
+              </button>
+            </div>
+          );
+        })()}
+
         {/* Filtros reorganizados (2026-12-16): painel unico, ordem logica
             Marca > Tamanho > Cor > Preco > Modelo, rotulos alinhados. */}
         {!searchMode && !kitsOnly && (
@@ -672,7 +707,7 @@ const CatalogMain = ({
             <span className="flux-filter-label">Marca</span>
             <button onClick={() => setSelectedBrand('TODOS')} data-testid="brand-filter-TODOS" className={`flux-chip ${selectedBrand === 'TODOS' ? 'flux-chip--active' : ''}`}>Todas</button>
             {availableBrands.map(({ brand, count }) => (
-              <button key={brand} onClick={() => setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand)} data-testid={`brand-filter-${brand}`} className={`flux-chip ${selectedBrand === brand ? 'flux-chip--active' : ''}`}>{brand} <span className="opacity-50">{count}</span></button>
+              <button key={brand} onClick={() => setSelectedBrand(selectedBrand === brand ? 'TODOS' : brand)} aria-pressed={selectedBrand === brand} data-testid={`brand-filter-${brand}`} className={`flux-chip ${selectedBrand === brand ? 'flux-chip--active' : ''}`}>{brand} <span className="opacity-50">{count}</span></button>
             ))}
           </div>
         )}
@@ -681,7 +716,7 @@ const CatalogMain = ({
           <div className="flux-filter-bar">
             <span className="flux-filter-label">Tamanho</span>
             {availableSizes.map(sz => (
-              <button key={sz} onClick={() => setSelectedSize(sz)} data-testid={`size-filter-${sz}`} className={`flux-chip ${selectedSize === sz ? 'flux-chip--active' : ''}`}>{sz === 'TODOS' ? 'Todos tamanhos' : sz}</button>
+              <button key={sz} onClick={() => setSelectedSize(selectedSize === sz && sz !== 'TODOS' ? 'TODOS' : sz)} aria-pressed={selectedSize === sz} data-testid={`size-filter-${sz}`} className={`flux-chip ${selectedSize === sz ? 'flux-chip--active' : ''}`}>{sz === 'TODOS' ? 'Todos tamanhos' : sz}</button>
             ))}
           </div>
         )}
@@ -694,7 +729,7 @@ const CatalogMain = ({
               const active = selectedColor === c;
               const dot = c !== 'TODOS' ? colorDot(c) : null;
               return (
-                <button key={c} onClick={() => setSelectedColor(c)} data-testid={`color-filter-${c}`} className={`flex items-center gap-1.5 flux-chip ${active ? 'flux-chip--active' : ''}`}>
+                <button key={c} onClick={() => setSelectedColor(selectedColor === c && c !== 'TODOS' ? 'TODOS' : c)} aria-pressed={selectedColor === c} data-testid={`color-filter-${c}`} className={`flex items-center gap-1.5 flux-chip ${active ? 'flux-chip--active' : ''}`}>
                   {c !== 'TODOS' && (
                     <span className="w-2.5 h-2.5 rounded-full border border-white/20 shrink-0" style={dot ? { background: dot } : { background: 'conic-gradient(from 0deg,#f87171,#fbbf24,#34d399,#60a5fa,#c084fc,#f87171)' }} />
                   )}
@@ -712,7 +747,7 @@ const CatalogMain = ({
             <span className="flux-filter-label">Preço</span>
             <button onClick={() => setPriceRange('TODOS')} data-testid="price-filter-TODOS" className={`flux-chip ${priceRange === 'TODOS' ? 'flux-chip--active' : ''}`}>Todos</button>
             {PRICE_RANGES.map(r => (
-              <button key={r.key} onClick={() => setPriceRange(priceRange === r.key ? 'TODOS' : r.key)} data-testid={`price-filter-${r.key}`} className={`flux-chip ${priceRange === r.key ? 'flux-chip--active' : ''}`}>{r.label}</button>
+              <button key={r.key} onClick={() => setPriceRange(priceRange === r.key ? 'TODOS' : r.key)} aria-pressed={priceRange === r.key} data-testid={`price-filter-${r.key}`} className={`flux-chip ${priceRange === r.key ? 'flux-chip--active' : ''}`}>{r.label}</button>
             ))}
           </div>
         )}
@@ -722,7 +757,7 @@ const CatalogMain = ({
           <div className="flux-filter-bar" data-testid="subcategory-bar">
             <span className="flux-filter-label">Modelo</span>
             {availableSubcategories.filter(sub => sub === 'TODOS' || !brandOfSubcategory(sub)).map(sub => (
-              <button key={sub} onClick={() => setSelectedSubcategory(sub)} data-testid={`subcategory-filter-${sub}`} className={`flux-chip ${selectedSubcategory === sub ? 'flux-chip--active' : ''}`}>{sub === 'TODOS' ? 'Todos os modelos' : sub}</button>
+              <button key={sub} onClick={() => setSelectedSubcategory(selectedSubcategory === sub && sub !== 'TODOS' ? 'TODOS' : sub)} aria-pressed={selectedSubcategory === sub} data-testid={`subcategory-filter-${sub}`} className={`flux-chip ${selectedSubcategory === sub ? 'flux-chip--active' : ''}`}>{sub === 'TODOS' ? 'Todos os modelos' : sub}</button>
             ))}
           </div>
         )}

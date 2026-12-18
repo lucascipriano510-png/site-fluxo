@@ -24,6 +24,7 @@ const LOGO_W = 540; // 180px de caixa × DPR 3
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const HeaderBar = ({
+  resetCatalog,
   cart,
   cartBounce,
   categories,
@@ -77,19 +78,9 @@ const HeaderBar = ({
           {/* LOGO */}
           <button
             className="select-none flex-1 lg:flex-none flex items-center justify-center lg:justify-start mx-2 lg:mx-0 touch-manipulation active:opacity-80 transition-opacity"
-            onClick={() => {
-              setSelectedProduct(null);
-              setSelectedSizes({});
-              setSelectedCategory('TODOS');
-              setSelectedSubcategory('TODOS');
-              setSelectedSize('TODOS');
-              setSearchQuery('');
-              setKitsOnly(false);
-              setActiveCollectionFilter(null);
-              setCurrentPage(1);
-              (document.getElementById('root') || window).scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            aria-label="Voltar ao início"
+            onClick={() => resetCatalog()}
+            data-testid="logo-reset"
+            aria-label="Voltar ao início e limpar filtros"
           >
             {(NATAL || config.logoUrl) ? (
               <>
@@ -147,7 +138,7 @@ const HeaderBar = ({
             {(categories || []).filter(c => c !== 'TODOS').slice(0, 7).map(cat => (
               <button
                 key={cat}
-                onClick={() => { setSelectedCategory(cat); setSelectedSubcategory('TODOS'); setSelectedSize('TODOS'); setSearchQuery(''); setKitsOnly(false); document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); }}
+                onClick={() => { const ativa = selectedCategory === cat; setSelectedCategory(ativa ? 'TODOS' : cat); setSelectedSubcategory('TODOS'); if (!ativa) { setSelectedSize('TODOS'); setSearchQuery(''); setKitsOnly(false); } document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' }); }} aria-pressed={selectedCategory === cat} title={selectedCategory === cat ? 'Clique de novo para desmarcar' : undefined}
                 className={`text-[11px] font-black uppercase tracking-[0.15em] whitespace-nowrap transition-colors pb-0.5 border-b-2 ${selectedCategory === cat ? 'text-white border-white' : 'text-zinc-500 border-transparent hover:text-zinc-300 hover:border-zinc-600'}`}
               >
                 {pluralCat(cat)}
