@@ -1561,3 +1561,20 @@
 @media (prefers-reduced-motion: reduce) {
   .size-beam-highlight { animation: none; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.85); }
 }
+
+/* Viagem curta até o catálogo (ordem da Vitoria, 17/12): no mobile a grade
+   vem logo depois de busca/categorias/filtros; vitrines (destaque, ofertas,
+   novidades, kits, vistos) descem pra depois do catálogo e o letreiro
+   decorativo sai do caminho. Desktop intacto (media query só mobile). */
+@media (max-width: 1023px) {
+  main[data-testid="catalog-main"] { display: flex; flex-direction: column; }
+  main[data-testid="catalog-main"] > * { order: 10; }
+  main[data-testid="catalog-main"] > #search-dock { order: 1; }
+  main[data-testid="catalog-main"] > :nth-child(2) { order: 1; }
+  main[data-testid="catalog-main"] > div:has(> #catalog-section) { order: 2; }
+  main[data-testid="catalog-main"] > [data-testid="filters-panel"] { order: 3; }
+  main[data-testid="catalog-main"] > #products-grid-anchor { order: 4; }
+  main[data-testid="catalog-main"] > .products-grid-container { order: 5; }
+  main[data-testid="catalog-main"] > [data-testid="pagination-controls"] { order: 6; }
+  .marquee-wrap { display: none; }
+}

@@ -2295,7 +2295,7 @@ function App() {
 
       {/* ── Barra de Benefícios ─────────────────────────────── */}
       <div
-        className="home-benefit-bar w-full overflow-x-auto no-scrollbar flex items-center justify-start lg:justify-center border-b"
+        className="home-benefit-bar w-full overflow-x-auto no-scrollbar hidden lg:flex items-center justify-start lg:justify-center border-b"
         style={{ background: 'var(--flux-surface)', borderColor: 'var(--flux-border)', height: '44px' }}
       >
         <div className="flex items-center gap-6 lg:gap-10 px-6 shrink-0">
@@ -2327,15 +2327,53 @@ function App() {
             </div>
             <button
               type="button"
-              onClick={() => document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-              data-testid="hero-cta-categorias"
+              onClick={() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              data-testid="hero-cta-catalogo"
               className="flux-hero-cta pointer-events-auto"
             >
-              Ver categorias
+              Ver catálogo
             </button>
           </div>
         </div>
       </div>
+
+      {/* Peça+preço na 1ª tela mobile (P0.3, ordem 17/12): trilho horizontal
+          logo abaixo do hero, só mobile — desktop intacto. Enquanto o
+          catálogo não chega, skeleton com a MESMA altura (CLS zero e o boot
+          shell do index.html replica esta mesma geometria). */}
+      {(() => {
+        const emAlta = (products || []).filter(p => p && !p.is_kit && (p.stock || 0) > 0 && p.is_active !== false)
+          .sort((x, y) => (y.featured ? 1 : 0) - (x.featured ? 1 : 0) || (y.sales || 0) - (x.sales || 0))
+          .slice(0, 8);
+        if (productsLoaded && emAlta.length === 0) return null;
+        return (
+          <section className="lg:hidden pt-4" data-testid="pecas-em-alta" aria-label="Peças em alta">
+            <div className="px-6 flex items-baseline justify-between">
+              <h2 className="text-[11px] font-black uppercase tracking-[0.25em] text-zinc-300">Peças em alta</h2>
+              <span className="text-[10px] font-bold text-zinc-500">5% OFF no Pix</span>
+            </div>
+            <div className="mt-3 flex gap-3 overflow-x-auto no-scrollbar px-6 pb-1">
+              {emAlta.length === 0
+                ? [0, 1, 2].map(i => (
+                    <div key={i} aria-hidden="true" className="shrink-0 w-[132px]">
+                      <span className="block aspect-[3/4] rounded-2xl bg-zinc-900 border border-white/5 animate-pulse" />
+                      <span className="mt-2 block text-[10px] font-black uppercase tracking-wide text-transparent select-none">Peça</span>
+                      <span className="block text-[13px] font-black text-transparent select-none">R$ 0,00</span>
+                    </div>
+                  ))
+                : emAlta.map(p => (
+                    <button key={p.id} type="button" onClick={() => handleProductClick(p)} className="shrink-0 w-[132px] text-left touch-manipulation active:scale-[0.98] transition-transform">
+                      <span className="block aspect-[3/4] rounded-2xl overflow-hidden bg-zinc-900 border border-white/5">
+                        <img src={optimizeImage(p.image, 300, 78)} alt={p.name} className="w-full h-full object-cover" loading="lazy" />
+                      </span>
+                      <span className="mt-2 block text-[10px] font-black uppercase tracking-wide text-zinc-200 truncate">{p.name}</span>
+                      <span className="block text-[13px] font-black text-white">{formatBRL(p.promotional_price > 0 && p.promotional_price < p.price ? p.promotional_price : p.price)}</span>
+                    </button>
+                  ))}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Faixa de Natal — só na temporada (20/nov a 25/dez), só fatos que já
           existem no site: entrega mesmo dia, Pix, 4x e a política de troca
@@ -2355,7 +2393,7 @@ function App() {
               </div>
               <button
                 type="button"
-                onClick={() => document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                onClick={() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
                 data-testid="faixa-natal-cta"
                 className="flux-natal-cta"
               >
@@ -2623,7 +2661,7 @@ function App() {
       <UserDrawerOverlay {...{ accountToken, authForm, authLoading, authMode, config, drawerTab, handleAuthSubmit, handleSearchMyOrders, myOrdersLoading, myOrdersResults, recoveryToShow, sairDaConta, saveUserProfile, setAuthForm, setAuthMode, setCurrentLead, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setRecoveryToShow, setShowUserDrawer, showToast, showUserDrawer, userProfile, viewportOverlayStyle, viewportPanelMaxHeight }} />
 
       {/* ── Quick Menu Drawer ── */}
-      <QuickMenuOverlay {...{ categories, categorySizesMap, config, expandedSizeCategory, handleOpenUserDrawer, kitsOnly, noveltyMode, products, searchQuery, selectedBrand, selectedCategory, selectedSize, setExpandedSizeCategory, setKitsOnly, setNoveltyMode, setSearchQuery, setSelectedBrand, setSelectedCategory, setSelectedSize, setSelectedSubcategory, setShowQuickMenu, setShowSizeFilter, showQuickMenu, showSizeFilter }} />
+      <QuickMenuOverlay {...{ categories, categorySizesMap, config, expandedSizeCategory, handleOpenUserDrawer, kitsOnly, noveltyMode, products, searchQuery, selectedBrand, selectedCategory, selectedSize, setExpandedSizeCategory, setKitsOnly, setNoveltyMode, setSearchQuery, setSelectedCategory, setSelectedSize, setSelectedSubcategory, setShowQuickMenu, setShowSizeFilter, showQuickMenu, showSizeFilter }} />
 
       <GlobalStyles />
     </div>
