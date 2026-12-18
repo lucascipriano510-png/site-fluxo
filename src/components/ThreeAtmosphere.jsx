@@ -227,18 +227,39 @@ export default function ThreeAtmosphere() {
       };
     };
 
-    // Espera load + ociosidade: o chunk do three não disputa com LCP/imagens
+    // Espera load + ociosidade: o chunk do three não disputa com LCP/imagens.
+    // MOBILE: o chunk (717 KB) só baixa depois do 1º engajamento (scroll ou
+    // toque) — quem chega do anúncio e não rola não paga pela atmosfera, que
+    // por desenho só se move no scroll. Desktop segue como sempre (idle).
+    const isMobile = window.matchMedia('(max-width: 1023px)').matches;
+    const scrollerEl = document.getElementById('root');
+    let engaged = !isMobile;
     const whenIdle = () => {
+      if (!engaged) return;
       idleId = 'requestIdleCallback' in window
         ? requestIdleCallback(() => build(), { timeout: 4000 })
         : setTimeout(() => build(), 1500);
     };
+    const onEngage = () => {
+      if (engaged) return;
+      engaged = true;
+      scrollerEl?.removeEventListener('scroll', onEngage);
+      window.removeEventListener('pointerdown', onEngage);
+      // Se o load ainda não veio, o listener de load chama whenIdle depois.
+      if (document.readyState === 'complete') whenIdle();
+    };
+    if (isMobile) {
+      scrollerEl?.addEventListener('scroll', onEngage, { passive: true });
+      window.addEventListener('pointerdown', onEngage, { passive: true });
+    }
     if (document.readyState === 'complete') whenIdle();
     else window.addEventListener('load', whenIdle, { once: true });
 
     return () => {
       disposed = true;
       window.removeEventListener('load', whenIdle);
+      scrollerEl?.removeEventListener('scroll', onEngage);
+      window.removeEventListener('pointerdown', onEngage);
       if ('cancelIdleCallback' in window) cancelIdleCallback(idleId);
       else clearTimeout(idleId);
       cleanup?.();
