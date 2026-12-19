@@ -84,23 +84,16 @@ export function isSalesIntent(text) {
     || /\b(3[4-9]|4[0-9]|5[0-2])\b/.test(t);
 }
 
-// Saudação levinha (Vitoria 2026-12-19 16:56): primeira mensagem só
-// cumprimento, ou lead de anúncio sem pedido específico, o robô saúda
-// NA HORA, sem esperar 6/15 min — adianta o atendimento. Pedido
+// Saudação levinha (Vitoria 2026-12-19 16:56, correção 16:57 "isso
+// anúncio"): SÓ lead de anúncio sem pedido específico saúda NA HORA,
+// sem esperar 6 min — adianta o atendimento. Cliente comum só
+// cumprimentou mantém o relógio atual (15 min, equipe primeiro). Pedido
 // específico (peça/tamanho/preço) não vira saudação: relógio de venda.
 // Equipe já respondeu, encerramento e reação: silêncio, não saúda por cima.
-export function isGreetingOnly(text) {
-  if (text == null) return false;
-  const t = String(text).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[!.,?;:]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!t) return false;
-  return /^(oi+|ola|opa|eai|eae|hey|alo|bom dia|boa tarde|boa noite|boa|fala|salve)( tudo bem| blz| beleza| pessoal| gente| ai)?$/.test(t);
-}
-
 // Decisão pura de "devido" do pending, testável sem CRM:
 // reação/encerramento = nunca; madrugada/teste/agentOwned = imediato;
-// saudação levinha sem saída anterior (anúncio genérico ou só oi) =
-// imediato; equipe conduzindo = agente fora (até 1h de vácuo, depois
+// saudação levinha de anúncio sem saída anterior = imediato;
+// equipe conduzindo = agente fora (até 1h de vácuo, depois
 // resgata); referral ou venda = 6 min; resto 15.
 // Foto citada (2026-12-19, caso Freitas): o conteúdo interno da foto
 // enviada pelo agente guarda a URL da imagem + legenda. Sem a URL, a
@@ -118,9 +111,9 @@ export function pendingDue({ ageMs, overnight = false, isTest = false, agentOwne
   if (isReactionOnly(content)) return false;
   if (overnight || isTest || agentOwned) return true;
   if (teamConducting && ageMs < TEAM_ABANDON_MS) return false;
-  // Saudação levinha imediata: ninguém da loja falou ainda nesta conversa
-  // (sem saída nas últimas 24h) e a mensagem não pede peça/tamanho/preço.
-  if (!hasOutbound && !isSalesIntent(content) && (isReferral || isGreetingOnly(content))) return true;
+  // Saudação levinha imediata SÓ anúncio: ninguém da loja falou ainda
+  // nesta conversa (sem saída nas últimas 24h) e não pede peça/preço.
+  if (!hasOutbound && isReferral && !isSalesIntent(content)) return true;
   const waitMs = isReferral || isSalesIntent(content) ? SALES_WAIT_MS : BUSINESS_WAIT_MS;
   return ageMs >= waitMs;
 }

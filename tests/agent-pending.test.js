@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isGreetingOnly, isSalesIntent, pendingDue } from '../api/meta/whatsapp/agent-send.js';
+import { isSalesIntent, pendingDue } from '../api/meta/whatsapp/agent-send.js';
 
 const min = (n) => n * 60 * 1000;
 
@@ -9,11 +9,10 @@ test('saudação levinha: lead de anúncio genérico saúda na hora, sem esperar
   assert.equal(pendingDue({ ageMs: min(1), isReferral: true, content: 'Olá! Posso ter mais informações sobre isso?' }), true);
 });
 
-test('saudação levinha: só oi/bom dia saúda na hora, sem esperar 15 min', () => {
-  assert.equal(isGreetingOnly('oi'), true);
-  assert.equal(isGreetingOnly('Boa tarde!'), true);
-  assert.equal(pendingDue({ ageMs: 0, content: 'oi' }), true);
-  assert.equal(pendingDue({ ageMs: min(1), content: 'boa tarde' }), true);
+test('só oi sem anúncio NÃO acorda imediato: relógio atual 15 min', () => {
+  assert.equal(pendingDue({ ageMs: 0, content: 'oi' }), false);
+  assert.equal(pendingDue({ ageMs: min(1), content: 'boa tarde' }), false);
+  assert.equal(pendingDue({ ageMs: min(15), content: 'oi' }), true);
 });
 
 test('pedido específico não vira saudação: relógio de venda 6 min', () => {
