@@ -87,6 +87,18 @@ export function isSalesIntent(text) {
 // Decisão pura de "devido" do pending, testável sem CRM:
 // madrugada/teste/agentOwned = imediato; equipe conduzindo = agente fora
 // (até 1h de vácuo, depois resgata); referral ou venda = 6 min; resto 15.
+// Foto citada (2026-12-19, caso Freitas): o conteúdo interno da foto
+// enviada pelo agente guarda a URL da imagem + legenda. Sem a URL, a
+// citação do cliente (context.id -> esta mensagem) resolvia só pra
+// legenda (nome/cor/preço, sem SKU — legenda não leva REF). Com a URL,
+// a foto casa com o foto_leve do índice e vira SKU exato. O cliente
+// continua vendo só a legenda; o marcador é só do CRM.
+export function buildOutboundContent({ imageUrl = '', caption = '', text = '' } = {}) {
+  if (!imageUrl) return text;
+  const marker = `[foto url=${imageUrl}]`;
+  return caption ? `${marker}\n${caption}` : marker;
+}
+
 export function pendingDue({ ageMs, overnight = false, isTest = false, agentOwned = false, isReferral = false, content = null, teamConducting = false }) {
   if (overnight || isTest || agentOwned) return true;
   if (teamConducting && ageMs < TEAM_ABANDON_MS) return false;
@@ -448,7 +460,7 @@ export default async function handler(req, res) {
         direction: 'outbound',
         sender: 'agent',
         message_type: imageUrl ? 'image' : 'text',
-        content: imageUrl ? (caption || '[foto do produto]') : text,
+        content: buildOutboundContent({ imageUrl, caption, text }),
         message_at: new Date().toISOString(),
         phone_number_id: connection.phoneNumberId,
         delivery_status: 'pending',

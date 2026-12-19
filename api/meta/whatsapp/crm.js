@@ -42,6 +42,27 @@ async function totalCount(base, table, serviceRoleKey, extra = {}, keyColumn = '
   return countFrom(response);
 }
 
+// Foto citada (2026-12-19, caso Freitas): resolve o marcador
+// [citou mensagem id=wamid...] contra as mensagens do próprio contato
+// e anexa `quoted` (tipo/direção/conteúdo da mensagem citada — na foto
+// do agente, conteúdo = [foto url=...] + legenda, que casa com o
+// índice e vira SKU). Citada fora da janela carregada = unresolved,
+// nunca inventa.
+export function resolveQuoted(messages) {
+  const byMetaId = new Map(messages.filter((m) => m.meta_message_id).map((m) => [m.meta_message_id, m]));
+  for (const message of messages) {
+    const quotedId = message.quoted_message_id
+      || /\[citou mensagem id=([^\]]+)\]/.exec(String(message.content || ''))?.[1]?.trim()
+      || null;
+    if (!quotedId) continue;
+    const target = byMetaId.get(quotedId);
+    message.quoted = target
+      ? { meta_message_id: quotedId, direction: target.direction, message_type: target.message_type, content: target.content }
+      : { meta_message_id: quotedId, unresolved: true };
+  }
+  return messages;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
   if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
@@ -171,6 +192,7 @@ export default async function handler(req, res) {
         for (const reward of rewards) rewardMap.set(reward.id, reward);
       }
       for (const message of messages) message.reward = rewardMap.get(message.reward_id) || null;
+      resolveQuoted(messages);
       const orders = contact.phone_digits ? await readRest(restUrl(base, 'orders', {
         select: 'id,order_number,items,value,status,created_at,sales_channel,meta_purchase_event_id',
         phone_digits: `eq.${contact.phone_digits}`, order: 'created_at.desc', limit: 200,

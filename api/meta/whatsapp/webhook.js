@@ -26,6 +26,47 @@ export function verifyChallenge(query, expectedToken) {
   return typeof query['hub.challenge'] === 'string' ? query['hub.challenge'] : null;
 }
 
+// Foto citada (2026-12-19, caso Freitas): quando o cliente responde
+// citando uma mensagem (swipe-reply numa foto do álbum), a Meta manda
+// message.context.id = wamid da mensagem citada (+ context.from e, em
+// pergunta de catálogo, context.referred_product). Antes isso era
+// descartado: o CRM guardava só "Quanto fica essa blusa" sem dizer
+// QUAL foto — venda sem SKU, sem baixa. Agora o id citado vai como
+// marcador no conteúdo (mesmo padrão do marcador de mídia de
+// 2026-12-10, sem depender de DDL) e também no campo
+// quoted_message_id (coluna da migration
+// 20261219_whatsapp_quoted_message.sql; se a coluna ainda não existir,
+// a persistência repete o insert sem ela — ver persistConversationMessages).
+export function extractMessageContext(message) {
+  const context = message?.context && typeof message.context === 'object' ? message.context : null;
+  if (!context) return { quoted_message_id: null, referred_product: null };
+  const quoted = String(context.id || '').trim().slice(0, 200);
+  const rp = context.referred_product && typeof context.referred_product === 'object'
+    ? context.referred_product : null;
+  const referred = rp ? {
+    catalog_id: String(rp.catalog_id || '').trim().slice(0, 80) || null,
+    product_retailer_id: String(rp.product_retailer_id || '').trim().slice(0, 160) || null,
+  } : null;
+  return {
+    quoted_message_id: quoted || null,
+    referred_product: referred && (referred.catalog_id || referred.product_retailer_id) ? referred : null,
+  };
+}
+
+function withContextMarkers(content, { quoted_message_id, referred_product }) {
+  const markers = [];
+  if (quoted_message_id) markers.push(`[citou mensagem id=${quoted_message_id}]`);
+  if (referred_product) {
+    const parts = [
+      referred_product.catalog_id ? `catalog_id=${referred_product.catalog_id}` : null,
+      referred_product.product_retailer_id ? `retailer_id=${referred_product.product_retailer_id}` : null,
+    ].filter(Boolean).join(' ');
+    markers.push(`[produto do catálogo ${parts}]`);
+  }
+  if (!markers.length) return content;
+  return content ? `${markers.join('\n')}\n${content}` : markers.join('\n');
+}
+
 export function extractInboundMessages(payload) {
   const result = [];
   if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload.entry)) return result;
@@ -72,6 +113,9 @@ export function extractInboundMessages(payload) {
           }
         }
 
+        const messageContext = extractMessageContext(message);
+        content = withContextMarkers(content, messageContext);
+
         const rawTimestamp = Number(message?.timestamp);
         const messageAt = Number.isFinite(rawTimestamp) && rawTimestamp > 0
           ? new Date(rawTimestamp * 1000).toISOString()
@@ -95,6 +139,7 @@ export function extractInboundMessages(payload) {
           content,
           message_at: messageAt,
           referral,
+          quoted_message_id: messageContext.quoted_message_id,
           phone_number_id: String(value?.metadata?.phone_number_id || '').slice(0, 40) || null,
         });
       }
@@ -133,9 +178,24 @@ export function extractOutboundEchoes(payload) {
         const typedContent = echo?.[type] || {};
         const rawContent = type === 'text' ? typedContent?.body : typedContent?.caption;
         const labels = { image: 'Imagem', video: 'Vídeo', document: 'Documento', audio: 'Áudio', sticker: 'Figurinha', location: 'Localização', contacts: 'Contato' };
-        const content = typeof rawContent === 'string' && rawContent.trim()
+        let content = typeof rawContent === 'string' && rawContent.trim()
           ? rawContent.slice(0, 10000)
           : `[${labels[type] || 'Mensagem'} enviada pelo WhatsApp Business App]`;
+        // Foto da equipe pelo app (caso Freitas): se o echo trouxer o id
+        // da mídia, guarda no mesmo marcador do inbound pra dar pra
+        // baixar depois. A Meta nem sempre entrega id/legenda no echo
+        // de coexistence — sem id, fica só o rótulo (limite honesto).
+        const MEDIA_TYPES = new Set(['image', 'audio', 'video', 'document', 'sticker']);
+        if (MEDIA_TYPES.has(type)) {
+          const mediaId = String(typedContent?.id || '').trim();
+          const mimeType = String(typedContent?.mime_type || '').trim().slice(0, 80);
+          if (mediaId) {
+            const marker = `[mídia ${type} id=${mediaId}${mimeType ? ` mime=${mimeType}` : ''}]`;
+            content = `${marker}\n${content}`;
+          }
+        }
+        const messageContext = extractMessageContext(echo);
+        content = withContextMarkers(content, messageContext);
         const rawTimestamp = Number(echo?.timestamp);
         const messageAt = Number.isFinite(rawTimestamp) && rawTimestamp > 0
           ? new Date(rawTimestamp * 1000).toISOString()
@@ -149,6 +209,7 @@ export function extractOutboundEchoes(payload) {
           content,
           message_at: messageAt,
           referral: null,
+          quoted_message_id: messageContext.quoted_message_id,
           phone_number_id: String(value?.metadata?.phone_number_id || '').slice(0, 40) || null,
         });
       }
@@ -272,15 +333,29 @@ async function persistConversationMessages(messages, direction) {
         content: message.content,
         message_at: message.message_at,
         referral: message.referral,
+        quoted_message_id: message.quoted_message_id || null,
         phone_number_id: message.phone_number_id,
         ...(direction === 'outbound' ? { delivery_status: 'sent', delivery_status_at: message.message_at } : {}),
       }));
     if (rows.length) {
-      await postgrest('whatsapp_crm_messages?on_conflict=meta_message_id', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
-        body: JSON.stringify(rows),
-      });
+      try {
+        await postgrest('whatsapp_crm_messages?on_conflict=meta_message_id', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+          body: JSON.stringify(rows),
+        });
+      } catch (error) {
+        // Deploy antes da migration da coluna quoted_message_id não pode
+        // perder mensagem: repete sem a coluna (o marcador no conteúdo
+        // já guarda a citação; a migration faz o backfill depois).
+        if (!rows.some((row) => row.quoted_message_id)) throw error;
+        const stripped = rows.map(({ quoted_message_id, ...row }) => row);
+        await postgrest('whatsapp_crm_messages?on_conflict=meta_message_id', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+          body: JSON.stringify(stripped),
+        });
+      }
     }
   }
   return { received: messages.length, stored: uniqueMessages.length };
