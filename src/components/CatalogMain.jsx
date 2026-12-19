@@ -747,7 +747,7 @@ const CatalogMain = ({
                                     {formatBRL((mainPrice || 0) * 0.95)} no Pix
                                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', marginLeft: 'auto', color: '#A1A1AA' }}>
                                       <CreditCard size={11} strokeWidth={2.2} />
-                                      4x de {formatBRL((mainPrice || 0) / 4)}
+                                      {(mainPrice || 0) >= 50 ? 'até 2x no cartão' : '1x no cartão'}
                                     </span>
                                   </span>
                                 ) : null}
@@ -1473,7 +1473,7 @@ const CatalogMain = ({
           if (!isDefaultView) return null;
           return (
             <div className="-mx-6 lg:mx-0 marquee-wrap" aria-hidden="true">
-              {/* Só IDENTIDADE aqui — as promessas de compra (frete, 4x,
+              {/* Só IDENTIDADE aqui — as promessas de compra (frete, cartão,
                   retire) já vivem na faixa do topo; repetir = redundância. */}
               <div className="marquee-track">
                 {[0, 1].map(i => (
@@ -1562,7 +1562,7 @@ const CatalogMain = ({
                       </div>
                       <p className="flux-kit-name">{displayName(p)}</p>
                       <p className="flux-rail-price">{formatBRL(eff)}</p>
-                      <p className="text-[9px] font-bold mt-0.5" style={{ color: '#32BCAD' }}>{formatBRL(eff * 0.95)} no Pix <span className="text-zinc-500 font-semibold">· 4x de {formatBRL(eff / 4)}</span></p>
+                      <p className="text-[9px] font-bold mt-0.5" style={{ color: '#32BCAD' }}>{formatBRL(eff * 0.95)} no Pix <span className="text-zinc-500 font-semibold">· {eff >= 50 ? 'até 2x no cartão' : '1x no cartão'}</span></p>
                     </button>
                   );
                 })}

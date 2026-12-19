@@ -307,3 +307,20 @@ test('gate do site: sem login pede conta; verificado+igual é zero atrito', () =
     true,
   );
 });
+
+test('gate do site: checkout só opções — sem telefone informado vale o da conta', () => {
+  // Cadastro é depois de escolher o pagamento: primeira tela não coleta
+  // nome/telefone, então leadPhone vazio/parcial não é mismatch.
+  assert.equal(
+    decidePaymentGate({ token: 't', profile: { phone: '34999998888', phone_verified_at: 'x' }, leadPhone: '' }).ok,
+    true,
+  );
+  assert.equal(
+    decidePaymentGate({ token: 't', profile: { phone: '34999998888', phone_verified_at: 'x' }, leadPhone: '34999' }).ok,
+    true,
+  );
+  assert.equal(
+    decidePaymentGate({ token: 't', profile: { phone: '34999998888', phone_verified_at: null }, leadPhone: '' }).step,
+    'verify',
+  );
+});

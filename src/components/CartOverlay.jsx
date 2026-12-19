@@ -210,7 +210,7 @@ const CartOverlay = ({
                    <div className="flex justify-between items-end">
                      <div className="flex flex-col">
                        <p className="text-[12px] font-black text-white uppercase tracking-widest inline-flex items-center gap-1.5"><span style={{ color: 'var(--flux-pix)', display: 'inline-flex' }}><PixIcon size={13} /></span>Total no Pix</p>
-                       <span className="text-[9px] font-bold text-zinc-500 uppercase tracking-wide">ou 4x de {formatBRL((subtotal - cupomDiscount) / 4)} sem juros</span>
+                       <span className="text-[9px] font-bold text-zinc-500 uppercase tracking-wide">{(subtotal - cupomDiscount) >= 50 ? 'ou até 2x no cartão' : 'ou 1x no cartão'}</span>
                      </div>
                      <h3 className="text-3xl font-black text-flux tracking-tighter">{formatBRL(totalComPix)}</h3>
                    </div>

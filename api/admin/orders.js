@@ -3,6 +3,13 @@ import {
   dispatchOrderNotifications,
   isFulfillmentStage,
 } from '../../server/orderNotifications.js';
+import {
+  buildVerificationLinkUrl,
+  generateVerificationLinkToken,
+  hashVerificationLinkToken,
+  isMissingVerificationLinksTable,
+  verificationLinkExpiresAt,
+} from '../../server/verificationLink.js';
 
 // Pagamento + kanban entram no select: o painel mostra pago/método/
 // valor/hora e a etapa (recebido/separado/pronto_retirada/enviado/
@@ -33,6 +40,8 @@ async function rest(path, key, options = {}) {
     // Código nomeado da RPC (ex.: order_not_paid) pra mapear a resposta
     // sem vazar a mensagem crua do banco pro cliente.
     error.databaseMessage = databaseMessage;
+    error.status = response.status;
+    error.code = payload.code || null;
     throw error;
   }
   return text ? JSON.parse(text) : null;
@@ -63,6 +72,75 @@ function unwrapRows(result) {
   return Array.isArray(result) ? (result[0] || null) : result;
 }
 
+function safeUuid(value) {
+  const id = String(value || '').trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id) ? id : '';
+}
+
+// ── Link de confirmação manual (fila da equipe) ─────────────────────
+// Cliente pediu no site (pending) ou já tem link gerado (sent); a
+// equipe gera/regenera o link aqui e manda manualmente no WhatsApp.
+// O token cru só existe nesta resposta, uma vez: no banco vai só o
+// sha256 (token_hash) e nada aqui loga token/link. Sem a migration,
+// a lista volta vazia com not_configured em vez de quebrar o admin.
+const LINK_SELECT = 'id,account_id,phone,status,requested_at,sent_at,expires_at,created_at,updated_at';
+
+function shapeVerificationLink(row, account) {
+  return {
+    id: row.id,
+    account_id: row.account_id,
+    name: account?.name || '',
+    phone: row.phone || account?.phone || '',
+    status: row.status,
+    requested_at: row.requested_at,
+    sent_at: row.sent_at,
+    expires_at: row.expires_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+async function listVerificationLinks(serviceRoleKey) {
+  const filter = 'status=in.(pending,sent)&order=requested_at.desc&limit=100';
+  try {
+    const rows = await rest(
+      `site_verification_links?select=${encodeURIComponent(`${LINK_SELECT},site_accounts(name,phone,phone_verified_at)`)}&${filter}`,
+      serviceRoleKey,
+    );
+    return {
+      links: (rows || []).map((row) => shapeVerificationLink(row, row.site_accounts)),
+      not_configured: false,
+    };
+  } catch (error) {
+    if (isMissingVerificationLinksTable(error)) return { links: [], not_configured: true };
+    // Embed indisponível (FK/relacionamento): busca as contas à parte.
+    let rows;
+    try {
+      rows = await rest(
+        `site_verification_links?select=${encodeURIComponent(LINK_SELECT)}&${filter}`,
+        serviceRoleKey,
+      );
+    } catch (fallbackError) {
+      if (isMissingVerificationLinksTable(fallbackError)) return { links: [], not_configured: true };
+      throw fallbackError;
+    }
+    const ids = [...new Set((rows || []).map((row) => String(row.account_id)).filter((id) => /^[A-Za-z0-9-]+$/.test(id)))];
+    let accounts = [];
+    if (ids.length) {
+      const inList = encodeURIComponent(`in.(${ids.map((id) => `"${id}"`).join(',')})`);
+      accounts = await rest(
+        `site_accounts?select=id,name,phone,phone_verified_at&id=${inList}`,
+        serviceRoleKey,
+      ) || [];
+    }
+    const byId = new Map(accounts.map((account) => [String(account.id), account]));
+    return {
+      links: (rows || []).map((row) => shapeVerificationLink(row, byId.get(String(row.account_id)))),
+      not_configured: false,
+    };
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
   const admin = await requireMetaAdmin(req);
@@ -74,6 +152,9 @@ export default async function handler(req, res) {
     const base = url.replace(/\/$/, '');
     if (req.method === 'GET') {
       const mode = String(req.query?.mode || 'list');
+      if (mode === 'verification_links') {
+        return sendJson(res, 200, await listVerificationLinks(serviceRoleKey));
+      }
       if (mode === 'purchase_event') {
         const id = safeId(req.query?.id);
         if (!id) return sendJson(res, 400, { error: 'Pedido inválido.' });
@@ -113,6 +194,100 @@ export default async function handler(req, res) {
         const order = unwrapRows(result);
         if (!order) throw new Error('A venda não foi registrada.');
         return sendJson(res, 201, order);
+      }
+      if (action === 'verification_link_generate' || action === 'verification_link_cancel') {
+        const linkId = safeUuid(body.id);
+        if (!linkId) return sendJson(res, 400, { error: 'Pedido de confirmação inválido.' });
+        let rows;
+        try {
+          rows = await rest(
+            `site_verification_links?select=${encodeURIComponent(LINK_SELECT)}&id=eq.${linkId}&limit=1`,
+            serviceRoleKey,
+          );
+        } catch (error) {
+          if (isMissingVerificationLinksTable(error)) {
+            return sendJson(res, 503, {
+              error: 'Link de confirmação ainda não configurado (migration pendente).',
+              code: 'verification_not_configured',
+            });
+          }
+          throw error;
+        }
+        const linkRow = rows?.[0];
+        if (!linkRow) return sendJson(res, 404, { error: 'Pedido de confirmação não encontrado.' });
+
+        if (action === 'verification_link_cancel') {
+          if (!['pending', 'sent'].includes(linkRow.status)) {
+            return sendJson(res, 200, { ok: true, id: linkId, status: linkRow.status });
+          }
+          const cancelled = await rest(
+            `site_verification_links?id=eq.${linkId}&status=in.(pending,sent)&select=id,status`,
+            serviceRoleKey,
+            {
+              method: 'PATCH',
+              body: JSON.stringify({ status: 'cancelled', updated_at: new Date().toISOString() }),
+              prefer: 'return=representation',
+            },
+          );
+          const status = cancelled?.[0]?.status || 'cancelled';
+          return sendJson(res, 200, { ok: true, id: linkId, status });
+        }
+
+        // Gerar/regenerar: só pedido ativo. Regenerar sobrescreve o
+        // hash, então o link anterior morre na hora.
+        if (!['pending', 'sent'].includes(linkRow.status)) {
+          return sendJson(res, 409, {
+            error: 'Esse pedido já foi encerrado. Se o cliente ainda precisa confirmar, ele pede de novo no site.',
+            code: 'verification_link_closed',
+          });
+        }
+        const accountRows = await rest(
+          `site_accounts?select=id,name,phone,phone_verified_at&id=eq.${encodeURIComponent(String(linkRow.account_id))}&limit=1`,
+          serviceRoleKey,
+        );
+        const account = accountRows?.[0];
+        if (!account) return sendJson(res, 404, { error: 'Conta do pedido não encontrada.' });
+        if (account.phone_verified_at) {
+          return sendJson(res, 409, {
+            error: 'Esse número já está confirmado na conta. Não precisa mandar link.',
+            code: 'already_verified',
+          });
+        }
+        const token = generateVerificationLinkToken();
+        const now = new Date();
+        const expiresAt = verificationLinkExpiresAt(now.getTime());
+        const updated = await rest(
+          `site_verification_links?id=eq.${linkId}&status=in.(pending,sent)&select=id,status,sent_at,expires_at`,
+          serviceRoleKey,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              token_hash: hashVerificationLinkToken(token),
+              status: 'sent',
+              sent_at: now.toISOString(),
+              expires_at: expiresAt,
+              updated_at: now.toISOString(),
+            }),
+            prefer: 'return=representation',
+          },
+        );
+        if (!updated?.length) {
+          return sendJson(res, 409, {
+            error: 'Esse pedido mudou agora há pouco. Atualiza a lista e tenta de novo.',
+            code: 'verification_link_changed',
+          });
+        }
+        // O link volta UMA vez pra equipe copiar e mandar no WhatsApp
+        // do cliente. Nunca logar token/link.
+        return sendJson(res, 200, {
+          ok: true,
+          id: linkId,
+          status: 'sent',
+          link: buildVerificationLinkUrl(process.env.SITE_URL, token),
+          phone: linkRow.phone || account.phone,
+          name: account.name || '',
+          expires_at: expiresAt,
+        });
       }
       const id = safeId(body.id);
       if (!id) return sendJson(res, 400, { error: 'Pedido inválido.' });

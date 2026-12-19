@@ -13,6 +13,10 @@
 //   recover_whatsapp_start  {phone}             -> { sent, expires_at, phone }
 //   recover_whatsapp_finish {phone, code, newPassword}
 //                                               -> { token, profile, recovery(NOVO) }
+//   verify_manual_request   {token}             -> { requested, phone } (fila da equipe)
+//   verify_manual_status    {token}             -> { verified, pending, status }
+//   verify_link_info        {link_token}        -> { valid, name, phone_masked, expires_at }
+//   verify_link_confirm     {link_token}        -> { verified } (NUNCA token de sessão)
 //
 // Confirmação (correção da Vitoria, 2026-12-18): a LOJA envia um código
 // numérico de 6 dígitos pro WhatsApp do cliente e ele DIGITA no site.
@@ -27,6 +31,20 @@
 // exige o sim da Vitoria). Código: uso único, 10 min, cooldown 60s
 // entre envios, máx. 5 emissões/hora, máx. 5 tentativas de digitação,
 // código novo invalida o anterior.
+//
+// Link manual (2026-12-18, ponte até o template de autenticação
+// aprovar; depois continua como fallback): fora da janela de 24h o
+// código não sai, então o cliente pede a confirmação no site
+// (verify_manual_request anota o pedido em site_verification_links,
+// máx. 3/24h por conta) e a EQUIPE gera no admin um link de uso único
+// (32 bytes, só sha256 no banco, vale 12h) e manda manualmente pelo
+// WhatsApp pro número da conta. verify_link_info é público e NÃO
+// consome (prefetch não queima o link; só primeiro nome + telefone
+// mascarado). verify_link_confirm consome atomicamente e SÓ marca
+// phone_verified_at — nunca devolve token de sessão (link não é
+// login). Sem a migration do link, verify_manual_request responde
+// 503 verification_not_configured (deploy fora de ordem não quebra).
+// Espelho da lógica pura: server/verificationLink.js.
 //
 // profile.phone_verified_at: null = não verificado (ou migration ainda
 // não rodou — nesse caso verification_available=false e verify_start
@@ -185,6 +203,60 @@ function timingSafeEqHex(a: string, b: string) {
   let r = 0
   for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i)
   return r === 0
+}
+
+// ── Link de confirmação manual (espelho de server/verificationLink.js) ──
+const MANUAL_REQUEST_MAX_24H = 3
+const MANUAL_REQUEST_WINDOW_MS = 24 * 60 * 60 * 1000
+
+// 32 bytes base64url = 43 caracteres; fora disso nem vira lookup.
+function normalizeLinkToken(value: unknown): string | null {
+  const token = String(value ?? '').trim()
+  return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null
+}
+
+// Só o sha256 hex está no banco; o token cru nunca é gravado/logado.
+async function linkTokenHash(token: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(token)))
+  return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// Só os últimos 4 dígitos na tela pública do link.
+function maskPhoneBR(value: unknown): string {
+  const canon = canonicalPhoneBR(value)
+  if (canon.length < 4) return '(••) •••••-••••'
+  return `(••) •••••-${canon.slice(-4)}`
+}
+
+function firstNameOf(name: unknown): string {
+  return (String(name ?? '').trim().split(/\s+/)[0] || '').slice(0, 60)
+}
+
+// Só 'sent' dentro do prazo é válido; sent sem expires_at falha fechado.
+function decideLinkValidity(row: any, now = Date.now()): { valid: boolean; reason: string } {
+  if (!row) return { valid: false, reason: 'not_found' }
+  switch (row.status) {
+    case 'pending': return { valid: false, reason: 'pending' }
+    case 'consumed': return { valid: false, reason: 'consumed' }
+    case 'cancelled': return { valid: false, reason: 'cancelled' }
+    case 'expired': return { valid: false, reason: 'expired' }
+    case 'sent': {
+      const expires = row.expires_at ? new Date(row.expires_at).getTime() : NaN
+      if (!Number.isFinite(expires) || expires <= now) return { valid: false, reason: 'expired' }
+      return { valid: true, reason: 'ok' }
+    }
+    default: return { valid: false, reason: 'invalid' }
+  }
+}
+
+// Tabela do link ainda não migrada (PostgREST PGRST205 / Postgres 42P01).
+function isMissingLinksTable(error: any): boolean {
+  if (!error) return false
+  const code = String(error.code || '')
+  if (code === 'PGRST205' || code === '42P01') return true
+  const message = String(error.message || '')
+  return /site_verification_links/.test(message)
+    && /(does not exist|schema cache|could not find|não existe)/i.test(message)
 }
 
 // Pede à Vercel pra loja enviar o código no WhatsApp do cliente.
@@ -632,6 +704,218 @@ serve(async (req) => {
 
       const canon = await normalizaTelefone(conta)
       return json({ token: await makeToken(canon), profile: profileOf(conta), recovery: novoCodigo })
+    }
+
+    // ── VERIFY_MANUAL_REQUEST (logado: anota pedido pra equipe) ──────
+    // Cliente sem janela de 24h pede a confirmação; a equipe gera o
+    // link no admin e manda manualmente no WhatsApp da conta. Aqui só
+    // nasce a linha 'pending' SEM token — token só existe no admin.
+    if (action === 'verify_manual_request') {
+      const phone = await phoneFromToken(body.token)
+      if (!phone) return json({ error: 'Sessão expirada. Entre de novo.' }, 401)
+      const conta = await getConta(phone)
+      if (!conta) return json({ error: 'Conta não encontrada.' }, 404)
+      if (conta.phone_verified_at) {
+        return json({
+          ok: true, already_verified: true, verified: true, requested: false,
+          phone: canonicalPhoneBR(conta.phone),
+        })
+      }
+      if (!conta.verification_available) {
+        return json({ error: 'verification_not_configured', code: 'verification_not_configured' }, 503)
+      }
+      const agora = Date.now()
+      const { data: recentes, error: readError } = await supabase
+        .from('site_verification_links')
+        .select('id, created_at')
+        .eq('account_id', conta.id)
+        .gte('created_at', new Date(agora - MANUAL_REQUEST_WINDOW_MS).toISOString())
+        .order('created_at', { ascending: false })
+      if (readError) {
+        if (isMissingLinksTable(readError)) {
+          return json({ error: 'verification_not_configured', code: 'verification_not_configured' }, 503)
+        }
+        throw new Error(readError.message)
+      }
+      const lista = recentes ?? []
+      if (lista.length >= MANUAL_REQUEST_MAX_24H) {
+        const maisAntiga = new Date(lista[lista.length - 1].created_at).getTime()
+        return json({
+          error: 'Você já pediu a confirmação algumas vezes hoje. A loja vai te chamar no WhatsApp — se não chamar, fala com a gente por lá.',
+          code: 'rate_limited',
+          retry_after_seconds: Math.max(1, Math.ceil((maisAntiga + MANUAL_REQUEST_WINDOW_MS - agora) / 1000)),
+        }, 429)
+      }
+      // Pedido novo cancela o ativo anterior (um vivo por conta; o
+      // índice único parcial da migration trava a corrida).
+      const { error: cancelError } = await supabase.from('site_verification_links')
+        .update({ status: 'cancelled', updated_at: new Date(agora).toISOString() })
+        .eq('account_id', conta.id)
+        .in('status', ['pending', 'sent'])
+      if (cancelError) {
+        if (isMissingLinksTable(cancelError)) {
+          return json({ error: 'verification_not_configured', code: 'verification_not_configured' }, 503)
+        }
+        throw new Error(cancelError.message)
+      }
+      const phoneCanon = canonicalPhoneBR(conta.phone)
+      const { data: inserted, error: insertError } = await supabase
+        .from('site_verification_links')
+        .insert([{ account_id: conta.id, phone: phoneCanon, status: 'pending' }])
+        .select('id, requested_at')
+        .maybeSingle()
+      if (insertError || !inserted) {
+        if (isMissingLinksTable(insertError)) {
+          return json({ error: 'verification_not_configured', code: 'verification_not_configured' }, 503)
+        }
+        // Corrida de dois cliques: o outro pedido já está na fila.
+        if (String(insertError?.code || '') === '23505') {
+          return json({ ok: true, requested: true, status: 'pending', phone: phoneCanon })
+        }
+        throw new Error(insertError?.message || 'Não foi possível anotar o pedido.')
+      }
+      return json({
+        ok: true, requested: true, status: 'pending',
+        phone: phoneCanon, requested_at: inserted.requested_at,
+      })
+    }
+
+    // ── VERIFY_MANUAL_STATUS (logado: a tela acompanha o pedido) ─────
+    if (action === 'verify_manual_status') {
+      const phone = await phoneFromToken(body.token)
+      if (!phone) return json({ error: 'Sessão expirada. Entre de novo.' }, 401)
+      const conta = await getConta(phone)
+      if (!conta) return json({ error: 'Conta não encontrada.' }, 404)
+      if (conta.phone_verified_at) {
+        return json({ ok: true, verified: true, pending: false, status: 'verified' })
+      }
+      const { data: rows, error: readError } = await supabase
+        .from('site_verification_links')
+        .select('status, requested_at, sent_at, expires_at')
+        .eq('account_id', conta.id)
+        .order('requested_at', { ascending: false })
+        .limit(1)
+      if (readError) {
+        // Polling não pode virar loop de erro se a migration não rodou.
+        if (isMissingLinksTable(readError)) {
+          return json({ ok: true, verified: false, pending: false, status: null, not_configured: true })
+        }
+        throw new Error(readError.message)
+      }
+      const row = rows?.[0]
+      if (!row) return json({ ok: true, verified: false, pending: false, status: null })
+      // Sent vencido lê como expirado sem mutar a linha na leitura.
+      const status = row.status === 'sent' && !decideLinkValidity(row).valid
+        ? 'expired'
+        : row.status
+      return json({
+        ok: true,
+        verified: false,
+        pending: status === 'pending' || status === 'sent',
+        status,
+        requested_at: row.requested_at,
+        sent_at: row.sent_at,
+        expires_at: row.expires_at,
+      })
+    }
+
+    // ── VERIFY_LINK_INFO (público: abrir o link NÃO consome) ─────────
+    // Prefetch do WhatsApp/navegador só lê. Mostra primeiro nome +
+    // telefone mascarado pra pessoa reconhecer a conta; nunca o
+    // telefone completo, nunca sessão.
+    if (action === 'verify_link_info') {
+      const linkToken = normalizeLinkToken(body.link_token)
+      if (!linkToken) return json({ ok: true, valid: false, reason: 'invalid' })
+      const { data: row, error: readError } = await supabase
+        .from('site_verification_links')
+        .select('id, account_id, phone, status, expires_at')
+        .eq('token_hash', await linkTokenHash(linkToken))
+        .maybeSingle()
+      if (readError) {
+        if (isMissingLinksTable(readError)) {
+          return json({ ok: true, valid: false, reason: 'not_configured' })
+        }
+        throw new Error(readError.message)
+      }
+      const validade = decideLinkValidity(row)
+      if (!validade.valid) return json({ ok: true, valid: false, reason: validade.reason })
+      const { data: conta } = await supabase
+        .from('site_accounts')
+        .select('name')
+        .eq('id', row.account_id)
+        .maybeSingle()
+      if (!conta) return json({ ok: true, valid: false, reason: 'not_found' })
+      return json({
+        ok: true,
+        valid: true,
+        name: firstNameOf(conta.name),
+        phone_masked: maskPhoneBR(row.phone),
+        expires_at: row.expires_at,
+      })
+    }
+
+    // ── VERIFY_LINK_CONFIRM (público: consome e SÓ verifica) ─────────
+    // Consumo atômico: só quem virar sent->consumed dentro do prazo
+    // confirma; clique duplo/replay cai em 0 linhas. O retorno nunca
+    // traz token de sessão — o link prova o número, não é login.
+    if (action === 'verify_link_confirm') {
+      const linkToken = normalizeLinkToken(body.link_token)
+      if (!linkToken) {
+        return json({ ok: false, verified: false, error: 'Link inválido.', reason: 'invalid' }, 400)
+      }
+      const agoraIso = new Date().toISOString()
+      const tokenHash = await linkTokenHash(linkToken)
+      const { data: consumidos, error: updateError } = await supabase
+        .from('site_verification_links')
+        .update({ status: 'consumed', consumed_at: agoraIso, updated_at: agoraIso })
+        .eq('token_hash', tokenHash)
+        .eq('status', 'sent')
+        .gt('expires_at', agoraIso)
+        .select('id, account_id')
+      if (updateError) {
+        if (isMissingLinksTable(updateError)) {
+          return json({ error: 'verification_not_configured', code: 'verification_not_configured' }, 503)
+        }
+        throw new Error(updateError.message)
+      }
+      const consumido = consumidos?.[0]
+      if (!consumido) {
+        const { data: row } = await supabase
+          .from('site_verification_links')
+          .select('status, expires_at')
+          .eq('token_hash', tokenHash)
+          .maybeSingle()
+        const reason = decideLinkValidity(row).reason
+        const mensagens: Record<string, string> = {
+          consumed: 'Esse link já foi usado. Se o número ainda não confirmou, pede um novo no site.',
+          expired: 'Esse link venceu. Pede um novo no site que a loja manda outro.',
+          cancelled: 'Esse link foi cancelado. Pede um novo no site que a loja manda outro.',
+          pending: 'Esse link ainda não está ativo. Fala com a loja no WhatsApp.',
+        }
+        return json({
+          ok: false, verified: false, reason,
+          error: mensagens[reason] || 'Link inválido. Confere se copiou o endereço inteiro.',
+        }, 409)
+      }
+      const { error: contaError } = await supabase.from('site_accounts')
+        .update({ phone_verified_at: agoraIso, updated_at: agoraIso })
+        .eq('id', consumido.account_id)
+      if (contaError) {
+        // Não deixa link queimado sem verificação: tenta devolver o
+        // link pra 'sent' pra pessoa confirmar de novo.
+        await supabase.from('site_verification_links')
+          .update({ status: 'sent', consumed_at: null, updated_at: new Date().toISOString() })
+          .eq('id', consumido.id)
+          .eq('status', 'consumed')
+        throw new Error(contaError.message)
+      }
+      // Nenhum outro pedido ativo da conta sobrevive à confirmação.
+      await supabase.from('site_verification_links')
+        .update({ status: 'cancelled', updated_at: agoraIso })
+        .eq('account_id', consumido.account_id)
+        .in('status', ['pending', 'sent'])
+        .neq('id', consumido.id)
+      return json({ ok: true, verified: true, phone_verified_at: agoraIso })
     }
 
     // ── ORDERS (token válido; account_id OU telefone legado) ─────────

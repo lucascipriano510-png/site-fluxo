@@ -40,10 +40,10 @@ enviado — a função responde `409 window_closed` +
 (a mensagem do cliente abre a janela e ele pede o código de novo) ou,
 na recuperação, o código de recuperação. Resolver fora da janela de
 verdade pede um **template de autenticação (categoria AUTHENTICATION,
-OTP) aprovado pela Meta** — submeter template é configuração na Meta e
-**exige o sim explícito da Vitoria**; nada foi submetido e nenhum
-template é fingido no código. Até lá, janela fechada = caminho do
-WhatsApp, sem parede pra comprar.
+OTP) aprovado pela Meta** — o `fluxo_codigo_acesso` foi submetido com
+o sim da Vitoria e segue **pendente de aprovação**; nenhum template é
+fingido no código. Até aprovar, janela fechada = caminho do WhatsApp
+ou o link manual abaixo, sem parede pra comprar.
 
 - Gate no checkout (antes de criar pedido/queimar cupom): logado +
   verificado + mesmo telefone = zero atrito; senão passo inline
@@ -80,6 +80,85 @@ WhatsApp, sem parede pra comprar.
 
 Ligar `MP_ACCESS_TOKEN` com a função `mercado-pago` antiga no ar
 pagaria sem a trava de verificação — por isso a ordem importa.
+
+### Link de confirmação manual (ponte até o template aprovar)
+
+Proposta da Vitoria em 2026-12-18: enquanto o template
+`fluxo_codigo_acesso` não aprova, quem está fora da janela de 24h não
+fica travado — a compra segue normal pelo WhatsApp e a confirmação do
+número acontece por **link manual**. Quando o template aprovar, o
+link continua existindo como **fallback** (cliente que não recebe o
+código, número trocado etc.), não é removido.
+
+Como funciona:
+
+1. Cliente logado e não verificado pede a confirmação no site
+   (`verify_manual_request`): nasce um pedido `pending` em
+   `site_verification_links`, **sem token nenhum**, anotado com conta
+   e telefone canônico. Máx. **3 pedidos/24h por conta**; pedido novo
+   cancela o ativo anterior (um vivo por conta, índice único parcial).
+2. A equipe vê a fila no admin (`GET /api/admin/orders?mode=verification_links`,
+   ativos `pending`/`sent` com nome e telefone) e clica em gerar:
+   o servidor cria um token de **32 bytes aleatórios** (base64url),
+   grava só o **sha256** (`token_hash`), marca `sent` com validade de
+   **12h** e devolve o link `/?confirmar=<token>` **uma única vez**
+   pra equipe copiar e mandar manualmente no WhatsApp do cliente.
+   Regenerar sobrescreve o hash — o link anterior morre na hora.
+   Cancelar encerra o pedido (`cancelled`).
+3. Cliente abre o link: `verify_link_info` é público e **não consome**
+   (prefetch do WhatsApp não queima o link); mostra só primeiro nome
+   e telefone mascarado (últimos 4 dígitos) pra pessoa reconhecer a
+   conta. Ao confirmar, `verify_link_confirm` consome **atomicamente**
+   (`sent` → `consumed` dentro do prazo; replay/clique duplo cai em
+   inválido/usado/expirado), marca `site_accounts.phone_verified_at`
+   e cancela outros pedidos ativos da conta.
+
+Travas: o token cru nunca é gravado nem logado (só o hash); abrir o
+link não devolve telefone completo nem sessão; **confirmar o link só
+verifica o número — nunca devolve token de sessão** (link não é
+login, quem confirma entra com a senha normalmente e aí paga online).
+A tabela é só `service_role` (RLS sem policy + revoke). Deploy fora
+de ordem não quebra: sem a migration
+`20261218_link_confirmacao_manual.sql`, `verify_manual_request`
+responde `503 verification_not_configured`, a lista do admin volta
+vazia com `not_configured: true` e o resto do site segue igual.
+Ordem: migration no SQL Editor → deploy da Edge Function
+`site-account` e da Vercel (admin) → frontend.
+
+Operação da equipe: conferir nome/telefone do pedido antes de gerar,
+mandar o link **só pro número do pedido** (é ele que está sendo
+provado), avisar que vale 12h e uma vez só, e nunca pedir o link de
+volta — a loja não precisa dele pra nada.
+
+Contrato (Edge Function `site-account` + admin):
+
+```http
+POST /functions/v1/site-account
+{ "action": "verify_manual_request", "token": "<token da conta>" }
+→ { ok: true, requested: true, status: "pending", phone }
+→ erros: 401 sessão · 429 rate_limited · 503 verification_not_configured
+
+{ "action": "verify_manual_status", "token": "<token da conta>" }
+→ { ok: true, verified: bool, pending: bool, status }
+
+{ "action": "verify_link_info", "link_token": "<token do link>" }
+→ { ok: true, valid: true, name, phone_masked, expires_at }
+→ { ok: true, valid: false, reason }   // não consome
+
+{ "action": "verify_link_confirm", "link_token": "<token do link>" }
+→ { ok: true, verified: true, phone_verified_at }   // sem sessão
+→ 409 { ok: false, verified: false, reason }        // usado/expirado/cancelado
+
+GET  /api/admin/orders?mode=verification_links        (admin)
+→ { links: [{ id, name, phone, status, requested_at, sent_at, expires_at }] }
+→ { links: [], not_configured: true }                 // sem a migration
+
+POST /api/admin/orders                                (admin)
+{ "action": "verification_link_generate", "id": "<uuid>" }
+→ { ok: true, link, phone, name, expires_at }         // link uma vez só
+{ "action": "verification_link_cancel", "id": "<uuid>" }
+→ { ok: true, id, status: "cancelled" }
+```
 
 ## Como funciona
 
@@ -145,7 +224,7 @@ where payment_status in ('pending','in_process')
 teste de **R$1,00**, que só tem 1x. A Vitoria esclareceu no mesmo dia:
 o **mínimo de R$50 é da compra** pra parcelar, não por parcela.
 Regra implantada no site e na Edge Function: compra **a partir de
-R$50** pode ir em até **2x sem juros**; compra **abaixo de R$50** vai
+R$50** pode ir em até **2x no cartão**; compra **abaixo de R$50** vai
 em **1x no cartão**, sem promessa de parcela no checkout e com teto
 `installments: 1` na preferência. A partir de R$50, o teto é
 `installments: 2`, sempre com `default_installments: 1` e os tipos
@@ -165,9 +244,11 @@ Dois pontos que o código **não** resolve sozinho:
 2. **Acima de 2x no online continua não existindo, de propósito.** O
    MP até diferenciaria (sem juros até X no painel + resto com juros
    do comprador se o teto da preferência subisse), mas a fundação
-   publicada é: online até 2x sem juros pra retirada em compra a partir
-   de R$50; abaixo disso, 1x. Acima de 2x, WhatsApp/loja (até 4x sem
-   juros lá). Subir o teto é decisão da Vitoria, não correção de bug.
+   publicada é: online até 2x no cartão pra retirada em compra a partir
+   de R$50; abaixo disso, 1x. Enquanto o sem-juros não estiver ativado
+   na conta, o site inteiro não anuncia "sem juros" nem valor de parcela
+   calculado como metade do total. Subir o teto é decisão da Vitoria,
+   não correção de bug.
 
 Como conferir em produção, sem cobrar nada:
 `GET /functions/v1/mercado-pago?installments=1` consulta a tabela de
@@ -186,6 +267,8 @@ de R$50: mostra cartão em 1x, e a preferência nasce com teto 1x.
 | `supabase/functions/mercado-pago/index.ts` | Health, `create_preference` (com trava de conta verificada), `status` autenticado, webhook |
 | `supabase/functions/site-account/index.ts` | Conta, `verify_start/confirm` (loja envia, cliente digita), recuperação por WhatsApp, pedidos account_id OU legado |
 | `api/meta/whatsapp/send.js` + `server/phoneVerification.js` | Modo interno `verification-code`: assinatura HMAC, janela de 24h, envio oficial, registro redigido no CRM. Webhook não intercepta código |
+| `supabase/migrations/20261218_link_confirmacao_manual.sql` | `site_verification_links` (pedido/link manual, só sha256, um ativo por conta, RLS só `service_role`) |
+| `server/verificationLink.js` + `api/admin/orders.js` | Lógica pura do link (hash/máscara/validade/TTL 12h) e fila/gerar/cancelar no admin existente, sem `api/` novo |
 | `supabase/config.toml` | `[functions.mercado-pago]` e `[functions.site-account]` com `verify_jwt = false` |
 | `docs/PAGAMENTO_MERCADO_PAGO.md` | Este documento |
 

@@ -92,3 +92,19 @@ export async function updateOrderValue(orderId, value) {
 export async function updateOrderFulfillment(orderId, stage) {
   return adminOrderRequest({ method: 'PATCH', body: { id: orderId, field: 'fulfillment', value: stage } });
 }
+
+// Confirmações manuais de número (link que a equipe manda no WhatsApp
+// do cliente enquanto o template da Meta não aprova). A lista traz
+// quem pediu e está esperando; gerar devolve o link pronto pra enviar.
+export async function fetchVerificationLinks() {
+  const result = await adminOrderRequest({ params: { mode: 'verification_links' } });
+  return Array.isArray(result?.links) ? result.links : [];
+}
+
+export async function generateVerificationLink(id) {
+  return adminOrderRequest({ method: 'POST', body: { action: 'verification_link_generate', id } });
+}
+
+export async function cancelVerificationLink(id) {
+  return adminOrderRequest({ method: 'POST', body: { action: 'verification_link_cancel', id } });
+}

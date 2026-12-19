@@ -2,8 +2,10 @@
 // WhatsApp NUNCA passa por aqui: gate é só pro dinheiro online, onde
 // conta + telefone verificado protegem pedido, recibo e recompra.
 //
-// ok=true  -> logado + verificado + telefone do checkout == conta:
-//             zero atrito, segue direto pro pedido/pagamento.
+// ok=true  -> logado + verificado + (telefone do checkout == conta OU
+//             checkout ainda sem telefone — a primeira tela agora é só
+//             opções de pagamento, cadastro vem depois de escolher; o
+//             pedido usa nome/telefone do perfil): zero atrito.
 // step     -> passo inline no checkout (sem sair da tela, sem beco):
 //   'account'        criar conta / entrar reaproveitando nome+telefone
 //   'phone_mismatch' telefone do checkout != telefone da conta:
@@ -13,7 +15,10 @@ import { canonicalPhoneBR, phonesMatchBR } from './phone.js';
 
 export function decidePaymentGate({ token, profile, leadPhone }) {
   if (!token || !profile?.phone) return { ok: false, step: 'account' };
-  if (leadPhone && !phonesMatchBR(leadPhone, profile.phone)) {
+  // Só telefone VÁLIDO e diferente vira mismatch. Vazio/parcial é
+  // "ainda não informou" (checkout opções-primeiro): vale o da conta.
+  const leadCanonico = canonicalPhoneBR(leadPhone);
+  if (leadCanonico.length >= 10 && !phonesMatchBR(leadCanonico, profile.phone)) {
     return {
       ok: false,
       step: 'phone_mismatch',

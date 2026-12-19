@@ -1,24 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, MessageCircle, RefreshCw } from 'lucide-react';
-import { confirmPhoneVerification, startPhoneVerification } from '../lib/account';
+import { CheckCircle2, Link2, MessageCircle, RefreshCw } from 'lucide-react';
+import { confirmPhoneVerification, fetchManualVerificationStatus, requestManualVerification, startPhoneVerification } from '../lib/account';
 import { formatPhoneBR } from '../lib/phone';
 
 // Passo "confirmar meu número": a LOJA envia um código de 6 dígitos pro
 // WhatsApp do cliente e ele DIGITA aqui. Fora da janela de 24h da Meta
-// a loja não pode mandar texto livre — a tela diz isso sem beco: chamar
-// a loja no WhatsApp abre a janela (e fecha a compra por lá também).
+// a loja não pode mandar texto livre — aí o caminho principal é pedir o
+// LINK de confirmação (a equipe manda no WhatsApp dele, ele confirma
+// pelo link e esta tela percebe sozinha via polling). Chamar a loja no
+// WhatsApp continua como alternativa: abre a janela pro código.
 // Backend ainda sem a migration/função nova (verification_not_configured)
 // chama onUnavailable: quem chamou decide o fallback honesto.
 const VerifyPhoneStep = ({ accountToken, phone, storeWhatsapp, onVerified, onUnavailable }) => {
-  const [fase, setFase] = useState('enviando'); // enviando | digitar | janela-fechada | erro
+  const [fase, setFase] = useState('enviando'); // enviando | digitar | janela-fechada | manual-aguardando | erro
   const [codigo, setCodigo] = useState('');
   const [erro, setErro] = useState(null);
   const [confirmando, setConfirmando] = useState(false);
+  const [pedindoLink, setPedindoLink] = useState(false);
   const [expiresAt, setExpiresAt] = useState(null);
   const [cooldownAte, setCooldownAte] = useState(0);
   const [agora, setAgora] = useState(Date.now());
   const vivoRef = useRef(true);
   const inputRef = useRef(null);
+  // onVerified muda de identidade a cada render do App (marquee etc.):
+  // o polling lê do ref pra não resetar o intervalo de 5s toda hora.
+  const onVerifiedRef = useRef(onVerified);
+  onVerifiedRef.current = onVerified;
 
   const enviar = useCallback(async () => {
     setFase((f) => (f === 'digitar' ? f : 'enviando'));
@@ -92,6 +99,59 @@ const VerifyPhoneStep = ({ accountToken, phone, storeWhatsapp, onVerified, onUna
     }
   }, [accountToken, confirmando, onVerified]);
 
+  // Link manual: registra o pedido pra equipe mandar o link no
+  // WhatsApp do cliente. Erro aqui NÃO é beco: fica na janela-fechada
+  // com as alternativas (chamar a loja / pedir código) visíveis.
+  const pedirLinkManual = useCallback(async () => {
+    if (pedindoLink) return;
+    setPedindoLink(true);
+    setErro(null);
+    try {
+      const data = await requestManualVerification(accountToken);
+      if (!vivoRef.current) return;
+      if (data?.verified || data?.already_verified) {
+        onVerified?.(data);
+        return;
+      }
+      setFase('manual-aguardando');
+    } catch (e) {
+      if (!vivoRef.current) return;
+      const msg = String(e?.message || '').trim();
+      setErro(msg && !/^[a-z_]+$/.test(msg)
+        ? msg
+        : 'Não consegui registrar o pedido do link agora. Chama a loja no WhatsApp aqui embaixo que a gente confirma seu número na conversa.');
+    } finally {
+      if (vivoRef.current) setPedindoLink(false);
+    }
+  }, [accountToken, onVerified, pedindoLink]);
+
+  // Aguardando o link: consulta a cada 5s. Confirmou pelo link (em
+  // qualquer aparelho), esta tela retoma sozinha. Falha de rede no
+  // polling é silenciosa — tenta de novo no próximo ciclo.
+  useEffect(() => {
+    if (fase !== 'manual-aguardando') return undefined;
+    let consultando = false;
+    const consultar = async () => {
+      if (consultando) return;
+      consultando = true;
+      try {
+        const data = await fetchManualVerificationStatus(accountToken);
+        if (!vivoRef.current) return;
+        if (data?.verified) {
+          onVerifiedRef.current?.(data);
+          return;
+        }
+        if (['cancelled', 'canceled', 'expired', 'rejected'].includes(String(data?.status || '').toLowerCase())) {
+          setErro('Esse pedido de link não vale mais. Pede um novo aqui embaixo ou chama a loja no WhatsApp.');
+          setFase('janela-fechada');
+        }
+      } catch { /* blip de rede: próximo ciclo tenta de novo */ }
+      finally { consultando = false; }
+    };
+    const t = setInterval(consultar, 5000);
+    return () => clearInterval(t);
+  }, [fase, accountToken]);
+
   const segundosExpira = expiresAt
     ? Math.max(0, Math.round((new Date(expiresAt).getTime() - agora) / 1000))
     : null;
@@ -108,9 +168,15 @@ const VerifyPhoneStep = ({ accountToken, phone, storeWhatsapp, onVerified, onUna
       <div className="text-center space-y-1">
         <p className="text-white font-black text-[13px] uppercase tracking-wide">Confirma seu número</p>
         <p className="text-zinc-400 text-[11px] font-bold leading-snug">
-          Pra pagar online, a loja envia um código de 6 dígitos pro seu
-          WhatsApp {formatPhoneBR(phone)} e você digita ele aqui.
-          Vale por 10 minutos e só uma vez.
+          {fase === 'janela-fechada' || fase === 'manual-aguardando' ? (
+            <>Pra pagar online, confirma que o WhatsApp {formatPhoneBR(phone)} é seu.</>
+          ) : (
+            <>
+              Pra pagar online, a loja envia um código de 6 dígitos pro seu
+              WhatsApp {formatPhoneBR(phone)} e você digita ele aqui.
+              Vale por 10 minutos e só uma vez.
+            </>
+          )}
         </p>
       </div>
 
@@ -163,7 +229,7 @@ const VerifyPhoneStep = ({ accountToken, phone, storeWhatsapp, onVerified, onUna
             type="button"
             onClick={enviar}
             disabled={cooldown > 0 || confirmando}
-            className="flex items-center justify-center gap-2 w-full py-3 text-zinc-400 font-black text-[10px] uppercase tracking-widest touch-manipulation disabled:opacity-50"
+            className="flex items-center justify-center gap-2 w-full min-h-[44px] py-3 text-zinc-400 font-black text-[10px] uppercase tracking-widest touch-manipulation disabled:opacity-50"
             data-testid="verify-resend-btn"
           >
             <RefreshCw size={13} />
@@ -176,15 +242,24 @@ const VerifyPhoneStep = ({ accountToken, phone, storeWhatsapp, onVerified, onUna
         <div className="space-y-3" data-testid="verify-window-closed">
           <p className="text-zinc-300 text-[11px] font-bold leading-snug bg-zinc-900 border border-white/10 rounded-xl px-4 py-3">
             Pra loja te mandar o código, vocês precisam ter conversado no
-            WhatsApp nas últimas 24 horas. Chama a loja lá — isso abre a
-            janela pro código e, se preferir, você já fecha sua compra
-            pela conversa mesmo.
+            WhatsApp nas últimas 24 horas. Sem conversa recente, pede o
+            link de confirmação: a equipe manda ele no seu WhatsApp e
+            você confirma por lá, sem sair da compra.
           </p>
+          <button
+            type="button"
+            onClick={pedirLinkManual}
+            disabled={pedindoLink}
+            className="flex items-center justify-center gap-2 w-full min-h-[44px] py-4 bg-flux text-flux-ink rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-60"
+            data-testid="verify-manual-request"
+          >
+            <Link2 size={15} /> {pedindoLink ? 'Pedindo link...' : 'Pedir link de confirmação'}
+          </button>
           <a
             href={linkLoja}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center justify-center gap-2 w-full py-4 bg-whatsapp text-zinc-950 rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation"
+            className="flex items-center justify-center gap-2 w-full min-h-[44px] py-4 bg-whatsapp text-zinc-950 rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation"
             data-testid="verify-open-whatsapp"
           >
             <MessageCircle size={15} /> Chamar a loja no WhatsApp
@@ -192,7 +267,44 @@ const VerifyPhoneStep = ({ accountToken, phone, storeWhatsapp, onVerified, onUna
           <button
             type="button"
             onClick={enviar}
-            className="flex items-center justify-center gap-2 w-full py-3 text-zinc-400 font-black text-[10px] uppercase tracking-widest touch-manipulation"
+            className="flex items-center justify-center gap-2 w-full min-h-[44px] py-3 text-zinc-400 font-black text-[10px] uppercase tracking-widest touch-manipulation"
+            data-testid="verify-retry-btn"
+          >
+            <RefreshCw size={13} /> Já chamei — pedir o código de novo
+          </button>
+        </div>
+      )}
+
+      {fase === 'manual-aguardando' && (
+        <div className="space-y-3" data-testid="verify-manual-waiting">
+          <div className="text-zinc-300 text-[11px] font-bold leading-snug bg-zinc-900 border border-white/10 rounded-xl px-4 py-3 space-y-2">
+            <p>
+              Pedido feito. A equipe vai te mandar um link de confirmação
+              neste WhatsApp em horário da loja — abre o link e toca em
+              confirmar.
+            </p>
+            <p className="text-zinc-400">
+              Pode deixar esta tela aberta: assim que você confirmar pelo
+              link, a gente continua daqui sozinho.
+            </p>
+          </div>
+          <p className="flex items-center justify-center gap-2 text-zinc-400 text-[10px] font-bold uppercase tracking-widest py-1" data-testid="verify-manual-polling">
+            <span className="w-2 h-2 rounded-full bg-flux animate-pulse" />
+            Aguardando sua confirmação pelo link...
+          </p>
+          <a
+            href={linkLoja}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-center gap-2 w-full min-h-[44px] py-4 bg-whatsapp text-zinc-950 rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation"
+            data-testid="verify-open-whatsapp"
+          >
+            <MessageCircle size={15} /> Chamar a loja no WhatsApp
+          </a>
+          <button
+            type="button"
+            onClick={enviar}
+            className="flex items-center justify-center gap-2 w-full min-h-[44px] py-3 text-zinc-400 font-black text-[10px] uppercase tracking-widest touch-manipulation"
             data-testid="verify-retry-btn"
           >
             <RefreshCw size={13} /> Já chamei — pedir o código de novo

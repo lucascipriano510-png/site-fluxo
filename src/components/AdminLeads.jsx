@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Barcode, Box, Check, Clock, Columns3, Database, Edit3, List, Megaphone, MessageCircle, Plus, Store, Truck, Undo2 } from 'lucide-react';
+import { Barcode, Box, Check, Clock, Columns3, Copy, Database, Edit3, List, Megaphone, MessageCircle, Plus, ShieldCheck, Store, Truck, Undo2, X } from 'lucide-react';
 import { createMetaEventId, dispatchCAPIPurchase, dispatchCAPIRefund } from '../lib/capi';
 import { getMetaCatalogId, getMetaCatalogVariantId } from '../lib/metaCatalogId';
 import { formatBRL } from '../lib/format';
 import { customerStages, effectiveFulfillmentStatus, fulfillmentLabel, isPaidOrder, stageIndex, FULFILLMENT_STAGES } from '../lib/fulfillment';
-import { cancelOrder, confirmOrderSale, getOrderPurchaseEventId, markOrderPurchaseSent, updateOrderFulfillment, updateOrderPhone, updateOrderStatus, updateOrderValue } from '../lib/orders';
+import { cancelOrder, cancelVerificationLink, confirmOrderSale, fetchVerificationLinks, generateVerificationLink, getOrderPurchaseEventId, markOrderPurchaseSent, updateOrderFulfillment, updateOrderPhone, updateOrderStatus, updateOrderValue } from '../lib/orders';
+import { formatPhoneBR } from '../lib/phone';
 import { fetchProducts } from '../lib/supabase';
 import ManualSale from './ManualSale';
 
@@ -303,6 +304,17 @@ const KANBAN_COLUMNS = [
 const KANBAN_RENDER_CAP = 30;
 const VIEW_STORAGE_KEY = 'fluxo-admin-pedidos-view-v1';
 
+// Confirmação manual de número: cliente pediu link (fora da janela de
+// 24h da Meta) e espera a equipe mandar no WhatsApp dele. Só status
+// vivo entra na fila; confirmado/cancelado/expirado some da seção.
+const VERIFICATION_TERMINAL = ['verified', 'confirmed', 'used', 'cancelled', 'canceled', 'expired', 'rejected'];
+const verificationStatusLabel = (status) => {
+  const s = String(status || '').toLowerCase();
+  if (['sent', 'link_sent', 'enviado'].includes(s)) return 'Link enviado';
+  if (['pending', 'requested', 'aguardando', 'waiting'].includes(s)) return 'Aguardando envio';
+  return status ? String(status) : 'Aguardando envio';
+};
+
 const AdminLeads = ({ leads, setLeads, products, setProducts, showToast, config, mapOrderRow , onOpenCrm }) => {
   const [showManualSale, setShowManualSale] = useState(false);
   const [expandedLead, setExpandedLead] = useState(null);
@@ -322,6 +334,8 @@ const AdminLeads = ({ leads, setLeads, products, setProducts, showToast, config,
   const [dragLeadId, setDragLeadId] = useState(null);
   const [dragOverCol, setDragOverCol] = useState(null);
   const [branchChoiceId, setBranchChoiceId] = useState(null);
+  const [verificationLinks, setVerificationLinks] = useState([]);
+  const [verificationBusyId, setVerificationBusyId] = useState(null);
   const [, setNowTick] = useState(0);
   const justDraggedRef = useRef(0);
 
@@ -334,6 +348,94 @@ const AdminLeads = ({ leads, setLeads, products, setProducts, showToast, config,
   const changeView = (next) => {
     setView(next);
     try { localStorage.setItem(VIEW_STORAGE_KEY, next); } catch { /* sem persistência, sem drama */ }
+  };
+
+  // Fila de confirmações pendentes: busca ao montar + a cada 60s.
+  // Falha (backend ainda subindo, rede) é silenciosa e mantém a fila
+  // anterior — nada de toast a cada minuto nem seção piscando.
+  const refreshVerificationLinks = async () => {
+    try {
+      const links = await fetchVerificationLinks();
+      setVerificationLinks(links.filter((l) => !VERIFICATION_TERMINAL.includes(String(l?.status || '').toLowerCase())));
+    } catch { /* mantém o que já está na tela */ }
+  };
+  useEffect(() => {
+    refreshVerificationLinks();
+    const timer = setInterval(refreshVerificationLinks, 60000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const verificationMessage = (name, link) => {
+    const primeiroNome = String(name || '').trim().split(/\s+/)[0];
+    return `${primeiroNome ? `Oi, ${primeiroNome}! ` : 'Oi! '}Aqui é da Fluxo Outlet. Pra confirmar seu número e liberar o pagamento online, abre este link e toca em confirmar: ${link}`;
+  };
+
+  const sendVerificationLink = async (item) => {
+    if (verificationBusyId) return;
+    // Abre a aba já no clique: window.open depois do await cai no
+    // bloqueador de popup. Se gerar falhar, fecha a aba vazia.
+    const win = window.open('', '_blank');
+    setVerificationBusyId(item.id);
+    try {
+      const data = await generateVerificationLink(item.id);
+      const link = String(data?.link || '');
+      if (!link) throw new Error('O servidor não devolveu o link.');
+      let digits = String(data?.phone || item.phone || '').replace(/\D/g, '');
+      if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) digits = digits.slice(2);
+      const url = `https://wa.me/55${digits}?text=${encodeURIComponent(verificationMessage(data?.name || item.name, link))}`;
+      if (win) { win.opener = null; win.location.href = url; }
+      else window.open(url, '_blank', 'noopener,noreferrer');
+      showToast('Link gerado — é só enviar no WhatsApp.');
+      refreshVerificationLinks();
+    } catch (err) {
+      try { win?.close(); } catch { /* aba já foi */ }
+      showToast(err?.message || 'Erro ao gerar o link.', 'error');
+    } finally {
+      setVerificationBusyId(null);
+    }
+  };
+
+  const copyVerificationLink = async (item) => {
+    if (verificationBusyId) return;
+    setVerificationBusyId(item.id);
+    try {
+      const data = await generateVerificationLink(item.id);
+      const link = String(data?.link || '');
+      if (!link) throw new Error('O servidor não devolveu o link.');
+      try {
+        await navigator.clipboard.writeText(link);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = link;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      showToast('Link copiado!');
+      refreshVerificationLinks();
+    } catch (err) {
+      showToast(err?.message || 'Erro ao gerar o link.', 'error');
+    } finally {
+      setVerificationBusyId(null);
+    }
+  };
+
+  const cancelVerification = async (item) => {
+    if (verificationBusyId) return;
+    setVerificationBusyId(item.id);
+    try {
+      await cancelVerificationLink(item.id);
+      setVerificationLinks((prev) => prev.filter((l) => l.id !== item.id));
+      showToast('Pedido de confirmação cancelado.');
+    } catch (err) {
+      showToast(err?.message || 'Erro ao cancelar.', 'error');
+    } finally {
+      setVerificationBusyId(null);
+    }
   };
 
   const openPhoneEditor = (lead) => {
@@ -765,6 +867,76 @@ const AdminLeads = ({ leads, setLeads, products, setProducts, showToast, config,
           showToast={showToast}
           onClose={() => setShowManualSale(false)}
         />
+      )}
+      {verificationLinks.length > 0 && (
+        <section className="rounded-[24px] border border-amber-500/25 bg-amber-500/[0.05] p-4 space-y-3" data-testid="verification-links">
+          <div className="flex items-center gap-2 flex-wrap">
+            <ShieldCheck size={15} className="text-amber-400 shrink-0" />
+            <h4 className="font-black text-white text-[11px] uppercase tracking-widest">Confirmações pendentes</h4>
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/25 text-amber-300 text-[10px] font-black">
+              {verificationLinks.length}
+            </span>
+            <p className="w-full text-[11px] font-semibold text-zinc-400">
+              Cliente pediu link pra confirmar o número e pagar online. Gera o link e manda no WhatsApp dele.
+            </p>
+          </div>
+          <div className="space-y-2">
+            {verificationLinks.map((item) => {
+              const busy = verificationBusyId === item.id;
+              return (
+                <article
+                  key={item.id}
+                  data-testid={`verification-link-${item.id}`}
+                  className="rounded-2xl border border-white/[0.06] bg-zinc-900 p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2 flex-wrap">
+                    <div className="min-w-0">
+                      <h5 className="font-black text-white text-[13px] uppercase truncate">{item.name || 'Cliente'}</h5>
+                      <p className="text-[11px] font-semibold text-zinc-400">
+                        {formatPhoneBR(item.phone)}
+                        {item.requested_at ? ` · pediu ${waitingLabel(item.requested_at)}` : ''}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-400 text-[10px] font-black uppercase tracking-wide shrink-0">
+                      <Clock size={11} />
+                      {verificationStatusLabel(item.status)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => sendVerificationLink(item)}
+                      data-testid={`verification-send-${item.id}`}
+                      className="flex-1 min-w-[180px] min-h-[44px] px-3 rounded-xl bg-emerald-500 text-zinc-950 text-[10px] font-black uppercase tracking-wide flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 touch-manipulation"
+                    >
+                      <MessageCircle size={13} className="shrink-0" />
+                      {busy ? 'Gerando…' : 'Enviar link no WhatsApp'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => copyVerificationLink(item)}
+                      data-testid={`verification-copy-${item.id}`}
+                      className="min-h-[44px] px-4 rounded-xl bg-zinc-800 border border-white/5 text-zinc-200 text-[10px] font-black uppercase tracking-wide flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 touch-manipulation"
+                    >
+                      <Copy size={13} /> Copiar link
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => cancelVerification(item)}
+                      data-testid={`verification-cancel-${item.id}`}
+                      className="min-h-[44px] px-4 rounded-xl bg-zinc-800/70 border border-white/5 text-zinc-400 text-[10px] font-black uppercase tracking-wide flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 touch-manipulation"
+                    >
+                      <X size={13} /> Cancelar
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
       )}
       <div className="flex items-center justify-between gap-3">
         <div className="grid grid-cols-2 gap-1 p-1 bg-zinc-900 rounded-2xl border border-white/5 w-[240px]">

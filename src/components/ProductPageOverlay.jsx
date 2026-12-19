@@ -31,7 +31,8 @@ const effectivePrice = (p) => isOfferLive(p)
   : ((p?.promotional_price > 0 && p.promotional_price < p.price) ? p.promotional_price : (p?.price || 0));
 
 // Linha Pix + parcelamento sob o preço. Oferta do Dia não acumula os 5% do
-// Pix (regra da sacola), então nela só o 4x aparece.
+// Pix (regra da sacola). Cartão: até 2x só em compra a partir de R$50,
+// sem prometer juros zero enquanto a conta do Mercado Pago não ativar.
 const PriceExtras = ({ product }) => {
   const eff = effectivePrice(product);
   if (!(eff > 0)) return null;
@@ -44,7 +45,7 @@ const PriceExtras = ({ product }) => {
         </span>
       )}
       <span className="text-[12px] font-bold text-zinc-400">
-        ou 4x de {formatBRL(eff / 4)} sem juros
+        {eff >= 50 ? 'ou até 2x no cartão em compras a partir de R$50' : 'ou 1x no cartão'}
       </span>
     </div>
   );

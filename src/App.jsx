@@ -115,6 +115,7 @@ import StoreFooter from './components/StoreFooter';
 import ProductPageOverlay from './components/ProductPageOverlay';
 import CartOverlay from './components/CartOverlay';
 import LeadModalOverlay from './components/LeadModalOverlay';
+import ConfirmLinkOverlay from './components/ConfirmLinkOverlay';
 import MyOrdersOverlay from './components/MyOrdersOverlay';
 import PaymentReceiptOverlay from './components/PaymentReceiptOverlay';
 import UserDrawerOverlay from './components/UserDrawerOverlay';
@@ -824,6 +825,25 @@ function App() {
   const [paymentGate, setPaymentGate] = useState(null);
   const [gatePassword, setGatePassword] = useState('');
   const [gateAuthMode, setGateAuthMode] = useState('signup');
+  // Checkout opções-primeiro: passo de contato (nome+WhatsApp, sem
+  // senha) só depois de escolher fechar pelo WhatsApp e só se faltar
+  // nome/telefone. Lead conhecido/perfil pula direto.
+  const [checkoutContactStep, setCheckoutContactStep] = useState(false);
+  const [checkoutContactError, setCheckoutContactError] = useState(null);
+  // Link de confirmação manual (?confirmar=TOKEN): capturado na
+  // abertura, antes de qualquer efeito de sync mexer na URL.
+  const [confirmLinkToken, setConfirmLinkToken] = useState(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('confirmar') : null
+  );
+  const closeConfirmLink = () => {
+    setConfirmLinkToken(null);
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      sp.delete('confirmar');
+      const qs = sp.toString();
+      window.history.replaceState(window.history.state, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+    } catch { /* URL suja não quebra a loja */ }
+  };
   // Idempotência do checkout: mesmo carrinho+telefone reutiliza
   // request_id e número do pedido em retry (não duplica pedido).
   const checkoutRequestRef = useRef(null);
@@ -1620,37 +1640,44 @@ function App() {
   };
 
   // mode: 'whatsapp' (frete/entrega combinados na conversa) | 'pix' (5% OFF,
-  // retirada) | 'card' (até 2x sem juros online, retirada). O pedido é criado
+  // retirada) | 'card' (até 2x no cartão online a partir de R$50, retirada).
+  // O pedido é criado
   // igual nos três; pix/card depois pedem a preferência ao Mercado Pago.
   const handleFinalize = async (mode = 'whatsapp') => {
     const finalizeVia = ['pix', 'card'].includes(mode) ? mode : 'whatsapp';
     if (isLoading) return;
     let redirectingToPayment = false;
     try {
-      // Validação básica (antes de qualquer estado de carregando/gate)
-      const customerName = String(currentLead?.name ?? '').trim();
-      const customerPhone = canonicalPhoneBR(currentLead?.phone);
-      if (!customerName) { showToast('Informe seu nome.', 'error'); return; }
-      if (customerPhone.length < 10) { showToast('Informe um WhatsApp válido com DDD.', 'error'); return; }
+      // OPÇÕES PRIMEIRO: a primeira tela não pede nome/telefone, então
+      // aqui o carrinho valida antes de qualquer dado pessoal. Nome/
+      // telefone resolvem DEPOIS da escolha: perfil da conta, lead
+      // conhecido (currentLead/userProfile) ou passo de contato.
       if (!cart || cart.length === 0) { showToast('Carrinho vazio.', 'error'); return; }
-      setKnownLead(customerPhone, customerName); // identifica o lead p/ os sinais
+      let customerName = String(currentLead?.name ?? '').trim();
+      let customerPhone = canonicalPhoneBR(currentLead?.phone);
+      const token = getSessionToken();
+      let profile = accountProfile;
+      // Perfil fresco quando falta dado ou a verificação pode ter
+      // mudado fora daqui (link manual confirmado em outro aparelho/
+      // aba). Verificado e completo não paga essa ida ao servidor.
+      if (token && (!profile || !customerName || customerPhone.length < 10
+        || (finalizeVia !== 'whatsapp' && !profile.phone_verified_at))) {
+        try {
+          const data = await fetchAccountProfile(token);
+          if (data?.profile) { profile = data.profile; setAccountProfile(profile); }
+        } catch { /* mantém o perfil em memória; o gate decide */ }
+      }
 
       // Gate SÓ do pagamento online, ANTES de criar pedido ou queimar
-      // cupom: logado + número confirmado + mesmo telefone = zero
-      // atrito. Senão passo inline no LeadModal e retoma daqui.
+      // cupom: logado + número confirmado = zero atrito (sem telefone
+      // no checkout vale o do perfil; telefone válido DIFERENTE ainda
+      // é mismatch guiado). Senão passo inline no LeadModal — é lá
+      // que o cadastro coleta nome/telefone/senha — e retoma daqui.
       // WhatsApp nunca ganha parede.
       if (finalizeVia !== 'whatsapp') {
-        let profile = accountProfile;
-        const token = getSessionToken();
-        if (token && !profile) {
-          try {
-            const data = await fetchAccountProfile(token);
-            profile = data?.profile || null;
-            if (profile) setAccountProfile(profile);
-          } catch { profile = null; }
-        }
         const gate = decidePaymentGate({ token, profile, leadPhone: customerPhone });
         if (!gate.ok) {
+          setCheckoutContactStep(false);
           setGatePassword('');
           setGateAuthMode(token ? 'login' : 'signup');
           setPaymentGate({
@@ -1663,7 +1690,40 @@ function App() {
           });
           return;
         }
+        // Pedido online sai no nome/telefone DO PERFIL confirmado.
+        customerName = String(profile?.name ?? '').trim() || customerName;
+        customerPhone = canonicalPhoneBR(profile?.phone) || customerPhone;
+      } else {
+        // WhatsApp: lead conhecido/perfil fecha direto; faltando
+        // nome ou telefone, passo de contato simples dentro do modal
+        // (sem senha) e então finaliza — sem criar pedido antes.
+        if (!customerName) customerName = String(profile?.name || userProfile?.name || '').trim();
+        if (customerPhone.length < 10) {
+          customerPhone = canonicalPhoneBR(profile?.phone || userProfile?.phone);
+        }
+        if (!customerName || customerPhone.length < 10) {
+          setPaymentGate(null);
+          setCheckoutContactError(null);
+          setCheckoutContactStep(true);
+          return;
+        }
       }
+      if (!customerName || customerPhone.length < 10) {
+        // Perfil confirmado sem nome/telefone utilizável: não inventa
+        // dado — pede no passo de contato e retoma pelo WhatsApp.
+        setPaymentGate(null);
+        setCheckoutContactError(null);
+        setCheckoutContactStep(true);
+        return;
+      }
+      setKnownLead(customerPhone, customerName); // identifica o lead p/ os sinais
+      setCurrentLead((lead) => (
+        lead?.name === customerName && canonicalPhoneBR(lead?.phone) === customerPhone
+          ? lead
+          : { name: customerName, phone: customerPhone }
+      ));
+      setCheckoutContactStep(false);
+      setCheckoutContactError(null);
       setPaymentGate(null);
       setIsLoading(true);
       setFinalizeMode(finalizeVia);
@@ -1757,10 +1817,11 @@ function App() {
         ] : []),
         // DOIS totais, iguais aos da sacola: a sacola mostra o total no Pix,
         // então a mensagem leva o normal E o Pix — sem surpresa de valor.
-        // Parcelamento acima de 2x só existe fechando pelo WhatsApp; quem
-        // tentou pagar online (e caiu pra cá) não recebe promessa maior.
-        finalizeVia === 'whatsapp'
-          ? `💰 Total: R$ ${totalPedido.toFixed(2)} (em até 4x sem juros)`
+        // A mensagem segue a mesma regra pública do site: até 2x no
+        // cartão só em compra a partir de R$50, sem prometer juros zero
+        // enquanto isso não estiver ativado na conta do Mercado Pago.
+        totalPedido >= 50
+          ? `💰 Total: R$ ${totalPedido.toFixed(2)} (em até 2x no cartão)`
           : `💰 Total: R$ ${totalPedido.toFixed(2)}`,
         ...(pixDiscount > 0
           ? [`⚡ No Pix (5% OFF): R$ ${totalComPix.toFixed(2)}`]
@@ -1910,7 +1971,15 @@ function App() {
   // (o pedido ainda não existia: gate roda antes de criar/queimar).
   const gateResume = (profile) => {
     const mode = paymentGate?.mode || 'pix';
-    if (profile) setAccountProfile(profile);
+    if (profile) {
+      setAccountProfile(profile);
+      // Checkout opções-primeiro: o lead pode estar vazio — completa
+      // com o perfil confirmado pra pedido/fallback não pedirem de novo.
+      setCurrentLead((lead) => ({
+        name: String(lead?.name ?? '').trim() || String(profile.name ?? '').trim(),
+        phone: canonicalPhoneBR(lead?.phone).length >= 10 ? lead.phone : (profile.phone || lead?.phone || ''),
+      }));
+    }
     setPaymentGate(null);
     setTimeout(() => handleFinalize(mode), 50);
   };
@@ -1974,7 +2043,10 @@ function App() {
     onAuthSubmit: gateAuthSubmit,
     onRecoveryOk: () => gateNextStep(paymentGate.pendingProfile || accountProfile),
     onUseAccountPhone: () => {
-      setCurrentLead((lead) => ({ ...lead, phone: paymentGate.accountPhone }));
+      setCurrentLead((lead) => ({
+        name: String(lead?.name ?? '').trim() || String(accountProfile?.name ?? '').trim(),
+        phone: paymentGate.accountPhone,
+      }));
       const profile = accountProfile;
       setTimeout(() => {
         const gate = decidePaymentGate({ token: getSessionToken(), profile, leadPhone: paymentGate.accountPhone });
@@ -2007,6 +2079,31 @@ function App() {
     },
     onCancel: () => setPaymentGate(null),
   } : null;
+
+  // Fechar o checkout reseta gate/contato: reabrir volta pras opções
+  // (primeira tela é só pagamento). Sucesso sem aviso limpa a sacola,
+  // como já era no X/botão voltar.
+  const closeLeadModal = () => {
+    setShowLeadModal(false);
+    setPaymentGate(null);
+    setCheckoutContactStep(false);
+    setCheckoutContactError(null);
+    if (checkoutSuccess && !checkoutPaymentNotice) setCart([]);
+    setCheckoutSuccess(false);
+    setCheckoutPaymentNotice(null);
+  };
+
+  // Passo de contato do WhatsApp: valida e finaliza. Erro fica inline
+  // no passo, sem toast perdido atrás do modal.
+  const handleContactSubmit = () => {
+    const name = String(currentLead?.name ?? '').trim();
+    const phone = canonicalPhoneBR(currentLead?.phone);
+    if (!name) { setCheckoutContactError('Informe seu nome.'); return; }
+    if (phone.length < 10) { setCheckoutContactError('Informe um WhatsApp válido com DDD.'); return; }
+    setCheckoutContactError(null);
+    setKnownLead(phone, name);
+    setTimeout(() => handleFinalize('whatsapp'), 50);
+  };
 
   // BUSCA IMERSIVA: a grade reage à query com ~260ms de respiro — sem isso,
   // cada letra dispara uma coreografia por cima da anterior e o cliente não
@@ -2394,11 +2491,12 @@ function App() {
   );
   // Ordem = prioridade do topo p/ o fundo (camada mais "por cima" fecha primeiro).
   const backLayers = [
+    !!confirmLinkToken && (() => closeConfirmLink()),
     !!zoomImage        && (() => setZoomImage(null)),
     !!stockAlertTarget && (() => setStockAlertTarget(null)),
     showSizeGuide      && (() => setShowSizeGuide(false)),
     !!infoPage         && (() => setInfoPage(null)),
-    showLeadModal     && (() => { setShowLeadModal(false); if (checkoutSuccess && !checkoutPaymentNotice) setCart([]); setCheckoutSuccess(false); setCheckoutPaymentNotice(null); }),
+    showLeadModal     && (() => closeLeadModal()),
     showCart          && (() => setShowCart(false)),
     showUserDrawer    && (() => setShowUserDrawer(false)),
     showQuickMenu     && (() => setShowQuickMenu(false)),
@@ -2966,7 +3064,7 @@ function App() {
           {[
             { icon: <Zap size={13} />, label: 'Entrega no mesmo dia em Uberaba' },
             { icon: <MapPin size={13} />, label: 'Retire na loja' },
-            { icon: <CreditCard size={13} />, label: 'Até 4x sem juros' },
+            { icon: <CreditCard size={13} />, label: 'Até 2x no cartão a partir de R$50' },
             { icon: <PixIcon size={13} />, label: '5% OFF no Pix' },
             { icon: <ShieldCheck size={13} />, label: 'Enviamos pra todo Brasil' },
           ].map(({ icon, label }) => (
@@ -3040,7 +3138,8 @@ function App() {
       })()}
 
       {/* Faixa de Natal — só na temporada (20/nov a 25/dez), só fatos que já
-          existem no site: entrega mesmo dia, Pix, 4x e a política de troca
+          existem no site: entrega mesmo dia, Pix, até 2x no cartão a partir
+          de R$50 e a política de troca
           publicada (7 dias, sem uso, com etiqueta). Sem oferta inventada. */}
       {(() => {
         const hoje = new Date();
@@ -3052,7 +3151,7 @@ function App() {
               <div className="min-w-0 flex-1">
                 <p className="flux-natal-eyebrow">Natal na Fluxo</p>
                 <p className="flux-natal-text">
-                  Presente com troca de tamanho ou cor em até 7 dias — entrega no mesmo dia em Uberaba, 5% OFF no Pix ou até 4x sem juros.
+                  Presente com troca de tamanho ou cor em até 7 dias — entrega no mesmo dia em Uberaba, 5% OFF no Pix ou até 2x no cartão em compras a partir de R$50.
                 </p>
               </div>
               <button
@@ -3287,7 +3386,24 @@ function App() {
         }}
       />
 
-      <LeadModalOverlay {...{ cart, checkoutOrderNumber, checkoutPaymentNotice, checkoutSuccess, currentLead, finalizeMode, handleFinalize, isLoading, paymentGate: paymentGateProps, storeWhatsapp: config?.whatsapp, onCloseSuccess: () => { if (!checkoutPaymentNotice) setCart([]); setCheckoutPaymentNotice(null); }, setCheckoutSuccess, setCurrentLead, setShowLeadModal, showLeadModal, showToast, totalCheio: Math.max(0, subtotal - cupomDiscount), totalPix: totalComPix, viewportOverlayStyle, whatsappLink }} />
+      <LeadModalOverlay {...{ cart, checkoutOrderNumber, checkoutPaymentNotice, checkoutSuccess, contactError: checkoutContactError, contactStep: checkoutContactStep, currentLead, finalizeMode, handleFinalize, isLoading, paymentGate: paymentGateProps, storeWhatsapp: config?.whatsapp, onCloseModal: closeLeadModal, onCloseSuccess: () => { if (!checkoutPaymentNotice) setCart([]); setCheckoutPaymentNotice(null); }, onContactCancel: () => { setCheckoutContactStep(false); setCheckoutContactError(null); }, onContactSubmit: handleContactSubmit, setCheckoutSuccess, setCurrentLead, setShowLeadModal, showLeadModal, showToast, totalCheio: Math.max(0, subtotal - cupomDiscount), totalPix: totalComPix, viewportOverlayStyle, whatsappLink }} />
+
+      <ConfirmLinkOverlay
+        linkToken={confirmLinkToken}
+        storeWhatsapp={config?.whatsapp}
+        viewportOverlayStyle={viewportOverlayStyle}
+        onClose={closeConfirmLink}
+        onConfirmed={() => {
+          // Confirmou neste aparelho: perfil local já reflete, sem
+          // esperar o próximo fetch do gate.
+          const token = getSessionToken();
+          if (token) {
+            fetchAccountProfile(token)
+              .then((data) => { if (data?.profile) setAccountProfile(data.profile); })
+              .catch(() => {});
+          }
+        }}
+      />
 
       <MyOrdersOverlay {...{ accountToken, myOrdersResults, onResumePayment: handleResumePayment, resumingOrder, setAuthForm, setAuthMode, setDrawerTab, setMyOrdersPhone, setMyOrdersResults, setShowMyOrders, setShowUserDrawer, showMyOrders, userProfile, viewportOverlayStyle }} />
       <PaymentReceiptOverlay receipt={paymentReceipt} onClose={() => setPaymentReceipt(null)} onTrackOrder={() => { setPaymentReceipt(null); if (getSessionToken()) setShowMyOrders(true); handleSearchMyOrders(); }} storeWhatsapp={config?.whatsapp} viewportOverlayStyle={viewportOverlayStyle} />

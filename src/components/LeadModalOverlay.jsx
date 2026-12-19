@@ -6,21 +6,31 @@ import PixIcon from './PixIcon';
 import VerifyPhoneStep from './VerifyPhoneStep';
 import { formatPhoneBR } from '../lib/phone';
 
-// Checkout: dados do cliente + 3 caminhos claros de fechamento.
+// Checkout OPÇÕES PRIMEIRO (ordem da dona): a primeira tela é só os 3
+// caminhos de fechamento com preço — cadastro/contato vem DEPOIS de
+// escolher. Pix/cartão caem no gate (conta + número confirmado, que
+// coleta nome/telefone/senha); WhatsApp pede só nome+WhatsApp num
+// passo simples, e só se ainda não tiver (lead conhecido vai direto).
 // Pix (5% OFF) e cartão são pagamento online pra RETIRADA na loja;
 // entrega/frete só combinando pelo WhatsApp. Cartão parcela em até 2x
-// sem juros só em compra a partir de R$50; abaixo disso é 1x, sem
-// promessa de parcela. Sem frete grátis e sem parcelamento acima de 2x.
+// só em compra a partir de R$50; abaixo disso é 1x, sem promessa de
+// parcela. Não anunciar juros zero enquanto a conta do Mercado Pago não
+// ativar essa condição. Sem frete grátis e sem parcelamento acima de 2x.
 const LeadModalOverlay = ({
   cart,
   checkoutOrderNumber,
   checkoutPaymentNotice,
   checkoutSuccess,
+  contactError,
+  contactStep,
   currentLead,
   finalizeMode,
   handleFinalize,
   isLoading,
+  onCloseModal,
   onCloseSuccess,
+  onContactCancel,
+  onContactSubmit,
   paymentGate,
   storeWhatsapp,
   setCheckoutSuccess,
@@ -54,10 +64,10 @@ const LeadModalOverlay = ({
     {
       mode: 'card',
       testId: 'checkout-card',
-      titulo: podeParcelar2x ? 'Cartão em até 2x sem juros' : 'Cartão de crédito',
+      titulo: podeParcelar2x ? 'Cartão em até 2x' : 'Cartão de crédito',
       badge: null,
       sub: podeParcelar2x
-        ? `Retirada na loja · 2x de ${formatBRL((Number(totalCheio) || 0) / 2)}`
+        ? 'Retirada na loja · compras a partir de R$50'
         : 'Retirada na loja · 1x no cartão',
       preco: totalCheio,
       precoSub: podeParcelar2x ? 'em até 2x' : '1x no cartão',
@@ -98,7 +108,7 @@ const LeadModalOverlay = ({
             transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
             data-testid="lead-modal"
             className="bg-zinc-950 w-full max-w-sm max-h-full overflow-y-auto rounded-[28px] p-6 space-y-5 shadow-2xl border border-white/10 relative">
-            <button onClick={() => { setShowLeadModal(false); if (checkoutSuccess && onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }} className="absolute top-4 right-4 text-zinc-500 bg-zinc-900 p-2 rounded-full touch-manipulation z-10"><X size={16} /></button>
+            <button onClick={() => { if (onCloseModal) { onCloseModal(); return; } setShowLeadModal(false); if (checkoutSuccess && onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }} aria-label="Fechar" className="absolute top-4 right-4 w-11 h-11 text-zinc-500 bg-zinc-900 rounded-full touch-manipulation z-10 flex items-center justify-center"><X size={16} /></button>
             {paymentGate?.step ? (
               /* Gate do pagamento online (Pix/cartão): conta + número
                  confirmado, inline, reaproveitando nome/telefone.
@@ -136,8 +146,8 @@ const LeadModalOverlay = ({
                 ) : paymentGate.step === 'account' ? (
                   <div className="space-y-3">
                     <div className="grid grid-cols-2 gap-1 p-1 bg-zinc-900 rounded-2xl border border-white/5">
-                      <button type="button" onClick={() => paymentGate.setAuthMode('signup')} className={`py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest ${paymentGate.authMode === 'signup' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-signup">Criar conta</button>
-                      <button type="button" onClick={() => paymentGate.setAuthMode('login')} className={`py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest ${paymentGate.authMode === 'login' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-login">Já tenho conta</button>
+                      <button type="button" onClick={() => paymentGate.setAuthMode('signup')} className={`min-h-[44px] py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest touch-manipulation ${paymentGate.authMode === 'signup' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-signup">Criar conta</button>
+                      <button type="button" onClick={() => paymentGate.setAuthMode('login')} className={`min-h-[44px] py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest touch-manipulation ${paymentGate.authMode === 'login' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-login">Já tenho conta</button>
                     </div>
                     <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Nome Completo</label><input placeholder="Ex: João da Silva" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={currentLead.name} onChange={e => setCurrentLead({ ...currentLead, name: e.target.value })} data-testid="gate-name" /></div>
                     <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">WhatsApp (Com DDD)</label><input placeholder="Ex: 34999999999" type="tel" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={currentLead.phone} onChange={e => setCurrentLead({ ...currentLead, phone: e.target.value.replace(/\D/g, '') })} data-testid="gate-phone" /></div>
@@ -172,10 +182,10 @@ const LeadModalOverlay = ({
 
                 {!paymentGate.recovery && (
                   <>
-                    <button type="button" onClick={paymentGate.onFallbackWhatsapp} className="w-full py-3 text-whatsapp font-black text-[10px] uppercase tracking-widest touch-manipulation flex items-center justify-center gap-2" data-testid="gate-fallback-whatsapp">
+                    <button type="button" onClick={paymentGate.onFallbackWhatsapp} className="w-full min-h-[44px] py-3 text-whatsapp font-black text-[10px] uppercase tracking-widest touch-manipulation flex items-center justify-center gap-2" data-testid="gate-fallback-whatsapp">
                       <MessageCircle size={13} /> Prefiro fechar pelo WhatsApp
                     </button>
-                    <button type="button" onClick={paymentGate.onCancel} className="w-full py-1 text-zinc-500 font-black text-[10px] uppercase tracking-widest touch-manipulation">
+                    <button type="button" onClick={paymentGate.onCancel} className="w-full min-h-[44px] py-1 text-zinc-500 font-black text-[10px] uppercase tracking-widest touch-manipulation">
                       Voltar
                     </button>
                   </>
@@ -204,27 +214,52 @@ const LeadModalOverlay = ({
                 >Enviar WhatsApp <Zap size={14} /></button>
                 <button
                   type="button"
-                  onClick={() => { setShowLeadModal(false); if (onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }}
-                  className="w-full py-3 mt-2 text-zinc-500 hover:text-white font-black text-[10px] uppercase tracking-widest transition-colors"
+                  onClick={() => { if (onCloseModal) { onCloseModal(); return; } setShowLeadModal(false); if (onCloseSuccess) onCloseSuccess(); setCheckoutSuccess(false); }}
+                  className="w-full min-h-[44px] py-3 mt-2 text-zinc-500 hover:text-white font-black text-[10px] uppercase tracking-widest transition-colors touch-manipulation"
                 >Fechar</button>
+              </div>
+            ) : contactStep ? (
+              /* Passo de contato do WhatsApp: só nome + WhatsApp, sem
+                 senha e sem parede — aparece depois de escolher fechar
+                 pelo WhatsApp e só quando ainda não temos os dados. */
+              <div className="animate-in space-y-4" data-testid="contact-step">
+                <div className="text-center space-y-1 mt-2">
+                  <div className="w-14 h-14 bg-whatsapp text-zinc-950 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-xl"><MessageCircle size={24} /></div>
+                  <h3 className="text-xl font-black uppercase text-white tracking-tighter">Finalizar pelo WhatsApp</h3>
+                  <p className="text-zinc-400 text-[10px] font-bold uppercase">
+                    Só seu nome e WhatsApp pra gente fechar o pedido na conversa.
+                  </p>
+                </div>
+                {contactError && (
+                  <p className="text-amber-300 text-[11px] font-bold bg-amber-400/10 border border-amber-400/30 rounded-xl px-4 py-3" data-testid="contact-error">
+                    {contactError}
+                  </p>
+                )}
+                <div className="space-y-3 text-left">
+                  <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Nome Completo</label><input placeholder="Ex: João da Silva" disabled={isLoading} className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 shadow-inner client-input disabled:opacity-60" value={currentLead.name} onChange={e => setCurrentLead({ ...currentLead, name: e.target.value })} data-testid="contact-name" /></div>
+                  <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">WhatsApp (Com DDD)</label><input placeholder="Ex: 34999999999" type="tel" disabled={isLoading} className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 shadow-inner client-input disabled:opacity-60" value={currentLead.phone} onChange={e => {
+                    const ph = e.target.value.replace(/\D/g, '');
+                    setCurrentLead({ ...currentLead, phone: ph });
+                    // Capturou contato: identifica o lead e liga todo o histórico anônimo ao telefone
+                    if (ph.length >= 10) { setKnownLead(ph, currentLead.name); emitSignal('telefone_informado', { phone: ph, name: currentLead.name, cart: cartSnapshot(cart) }); }
+                  }} onKeyDown={e => { if (e.key === 'Enter' && onContactSubmit) onContactSubmit(); }} data-testid="contact-phone" /></div>
+                  <button type="button" onClick={onContactSubmit} disabled={isLoading} className="w-full min-h-[44px] py-4 bg-whatsapp text-zinc-950 rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-60" data-testid="contact-submit">
+                    {isLoading ? 'Processando...' : 'Continuar pro WhatsApp'}
+                  </button>
+                  <button type="button" onClick={onContactCancel} className="w-full min-h-[44px] py-1 text-zinc-500 font-black text-[10px] uppercase tracking-widest touch-manipulation" data-testid="contact-back">
+                    Voltar
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="animate-in">
                 <div className="text-center relative z-10 space-y-2 mt-2">
                   <div className="w-14 h-14 bg-white text-zinc-950 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-xl"><ShieldCheck size={26} /></div>
                   <h3 className="text-2xl font-black uppercase text-white tracking-tighter">Finalizar Pedido</h3>
-                  <p className="text-zinc-400 text-[10px] font-bold uppercase">Preenche seus dados e escolhe como fechar.</p>
+                  <p className="text-zinc-400 text-[10px] font-bold uppercase">Escolhe como fechar.</p>
                 </div>
                 <div className="space-y-3 relative z-10 text-left pt-5">
-                  <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Nome Completo</label><input placeholder="Ex: João da Silva" disabled={isLoading} className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 shadow-inner client-input disabled:opacity-60" value={currentLead.name} onChange={e => setCurrentLead({ ...currentLead, name: e.target.value })} /></div>
-                  <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">WhatsApp (Com DDD)</label><input placeholder="Ex: 34999999999" type="tel" disabled={isLoading} className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 shadow-inner client-input disabled:opacity-60" value={currentLead.phone} onChange={e => {
-                    const ph = e.target.value.replace(/\D/g, '');
-                    setCurrentLead({ ...currentLead, phone: ph });
-                    // Capturou contato: identifica o lead e liga todo o histórico anônimo ao telefone
-                    if (ph.length >= 10) { setKnownLead(ph, currentLead.name); emitSignal('telefone_informado', { phone: ph, name: currentLead.name, cart: cartSnapshot(cart) }); }
-                  }} /></div>
-
-                  <p className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest pt-2">Como você quer fechar?</p>
+                  <p className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Como você quer fechar?</p>
                   {opcoes.map((opcao) => (
                     <button
                       key={opcao.mode}

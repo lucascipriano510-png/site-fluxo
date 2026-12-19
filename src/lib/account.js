@@ -71,6 +71,25 @@ export const startPhoneVerification = (token) =>
 export const confirmPhoneVerification = (token, code) =>
   callAccount({ action: 'verify_confirm', token, code });
 
+// Confirmação manual por link (ponte até o template da Meta aprovar):
+// fora da janela de 24h a loja não manda código, então o cliente pede
+// aqui e a EQUIPE manda um link no WhatsApp dele. A tela do checkout
+// fica aguardando e consulta o status até o link ser confirmado.
+export const requestManualVerification = (token) =>
+  callAccount({ action: 'verify_manual_request', token });
+
+export const fetchManualVerificationStatus = (token) =>
+  callAccount({ action: 'verify_manual_status', token });
+
+// Landing do link (?confirmar=TOKEN): info NÃO consome o link (só
+// mostra nome + telefone mascarado pra pessoa reconhecer); o confirm
+// é o toque explícito em "Confirmar meu número".
+export const fetchVerifyLinkInfo = (linkToken) =>
+  callAccount({ action: 'verify_link_info', link_token: linkToken });
+
+export const confirmVerifyLink = (linkToken) =>
+  callAccount({ action: 'verify_link_confirm', link_token: linkToken });
+
 // Recuperação por posse: conta já verificada recebe o código no
 // próprio WhatsApp, digita no site e define senha nova (código de
 // recuperação continua existindo como caminho paralelo).
