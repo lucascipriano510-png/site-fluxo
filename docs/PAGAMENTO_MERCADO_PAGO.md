@@ -40,10 +40,9 @@ enviado — a função responde `409 window_closed` +
 (a mensagem do cliente abre a janela e ele pede o código de novo) ou,
 na recuperação, o código de recuperação. Resolver fora da janela de
 verdade pede um **template de autenticação (categoria AUTHENTICATION,
-OTP) aprovado pela Meta** — o `fluxo_codigo_acesso` foi submetido com
-o sim da Vitoria e segue **pendente de aprovação**; nenhum template é
-fingido no código. Até aprovar, janela fechada = caminho do WhatsApp
-ou o link manual abaixo, sem parede pra comprar.
+OTP) aprovado pela Meta** — o `fluxo_codigo_acesso` foi **aprovado pela Meta em 2026-12-19**
+(código de teste entregue fora da janela no mesmo dia) e é o caminho
+principal dentro/fora da janela; link manual continua como fallback.
 
 - Gate no checkout (antes de criar pedido/queimar cupom): logado +
   verificado + mesmo telefone = zero atrito; senão passo inline
@@ -496,3 +495,16 @@ tem provedor configurado; a fila já aceita `channel='email'` pra ligar
 depois sem mudar o resto. Migration
 `20261218_pos_pagamento_kanban.sql` aplicada antes do deploy do site
 (o `ADMIN_SELECT` novo depende das colunas).
+### Esqueci minha senha (2026-12-19)
+
+Login da gaveta da conta e login do checkout têm **Esqueci minha
+senha**: cliente informa o WhatsApp, a loja envia código de 6 dígitos
+(template `fluxo_codigo_acesso` fora da janela, texto dentro dela),
+ele digita no site e define a senha nova, retomando a compra no
+checkout. Receber o código prova a posse do número, então não exige
+`phone_verified_at` prévio — ao redefinir, o número fica confirmado.
+Resposta do `recover_whatsapp_start` é genérica (número sem conta
+recebe o mesmo formato, sem envio) e erro do finish não revela se há
+conta. Mesmas travas do código de verificação (10 min, uso único,
+cooldown 60s, 5/hora, 5 tentativas). Código de recuperação guardado
+continua como alternativa.

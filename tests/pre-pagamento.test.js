@@ -22,6 +22,8 @@ import {
   verificationSendIdempotencyKey,
   sendVerificationCode,
   decideServerPaymentGate,
+  decideWhatsappRecoveryStart,
+  whatsappRecoveryGenericError,
 } from '../server/phoneVerification.js';
 import { decidePaymentGate } from '../src/lib/paymentGate.js';
 
@@ -323,4 +325,20 @@ test('gate do site: checkout só opções — sem telefone informado vale o da c
     decidePaymentGate({ token: 't', profile: { phone: '34999998888', phone_verified_at: null }, leadPhone: '' }).step,
     'verify',
   );
+});
+
+test('esqueci minha senha: start genérico não revela se há conta', () => {
+  const comConta = decideWhatsappRecoveryStart({ account: { id: 'a' }, phone: CONTA.phone, now: AGORA });
+  const semConta = decideWhatsappRecoveryStart({ account: null, phone: CONTA.phone, now: AGORA });
+  // Mesmo formato público; só o shouldSend interno difere.
+  const pub = ({ shouldSend, ...rest }) => rest;
+  assert.deepEqual(pub(comConta), pub(semConta));
+  assert.equal(comConta.shouldSend, true);
+  assert.equal(semConta.shouldSend, false);
+});
+
+test('esqueci minha senha: erro genérico não revela conta', () => {
+  const e = whatsappRecoveryGenericError();
+  assert.equal(e.code, 'wrong_code');
+  assert.ok(!/conta|encontrada|verificado/i.test(e.error));
 });

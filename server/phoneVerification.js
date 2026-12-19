@@ -332,3 +332,28 @@ export function decideServerPaymentGate({ tokenPhone, account, orderPhone, bodyP
   }
   return { ok: true };
 }
+
+// ---------------------------------------------------------------------
+// Esqueci minha senha: receber o código no WhatsApp prova a posse do
+// número, então a recuperação NÃO exige phone_verified_at prévio — ao
+// redefinir, o número fica confirmado. A resposta do start é genérica:
+// número sem conta recebe o mesmo formato de sucesso, sem envio, pra
+// não revelar se existe cadastro naquele WhatsApp.
+// ---------------------------------------------------------------------
+export function decideWhatsappRecoveryStart({ account, phone, now = Date.now() }) {
+  return {
+    ok: true,
+    sent: true,
+    phone,
+    expires_at: new Date(now + VERIFY_TTL_MINUTES * 60_000).toISOString(),
+    shouldSend: Boolean(account),
+  };
+}
+
+export function whatsappRecoveryGenericError() {
+  return {
+    error: 'Código incorreto ou vencido. Confere os 6 dígitos ou pede um código novo.',
+    code: 'wrong_code',
+    status: 401,
+  };
+}

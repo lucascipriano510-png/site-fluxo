@@ -2042,6 +2042,15 @@ function App() {
     accountToken: accountToken || getSessionToken(),
     onAuthSubmit: gateAuthSubmit,
     onRecoveryOk: () => gateNextStep(paymentGate.pendingProfile || accountProfile),
+    onRecovered: (data) => {
+      // Esqueci minha senha no gate: senha nova definida, número
+      // confirmado pela posse; mostra o código de recuperação novo
+      // uma vez e retoma a compra pelo gateNextStep.
+      entrarNaConta(data);
+      setGatePassword('');
+      showToast('Senha redefinida!', 'success');
+      setPaymentGate((g) => ({ ...(g || {}), busy: false, error: null, recovery: data.recovery, pendingProfile: data.profile }));
+    },
     onUseAccountPhone: () => {
       setCurrentLead((lead) => ({
         name: String(lead?.name ?? '').trim() || String(accountProfile?.name ?? '').trim(),

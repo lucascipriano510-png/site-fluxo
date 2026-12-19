@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, CheckCircle2, CreditCard, Lock, MessageCircle, ShieldCheck, X, Zap } from 'lucide-react';
 import { cartSnapshot, emitSignal, setKnownLead } from '../lib/leadSignals';
@@ -5,6 +6,7 @@ import { formatBRL } from '../lib/format';
 import PixIcon from './PixIcon';
 import VerifyPhoneStep from './VerifyPhoneStep';
 import { formatPhoneBR } from '../lib/phone';
+import { startWhatsappRecovery, finishWhatsappRecovery } from '../lib/account';
 
 // Checkout OPÇÕES PRIMEIRO (ordem da dona): a primeira tela é só os 3
 // caminhos de fechamento com preço — cadastro/contato vem DEPOIS de
@@ -48,6 +50,37 @@ const LeadModalOverlay = ({
   // COMPRA pra parcelar (não por parcela). Abaixo de R$50 o cartão é 1x
   // e o checkout não promete 2x que o Mercado Pago não vai oferecer.
   const podeParcelar2x = Number(totalCheio) >= 50;
+  // Esqueci minha senha no checkout: código de 6 dígitos no WhatsApp
+  // (template aprovado fora da janela), senha nova no campo do gate.
+  const [recoverWA, setRecoverWA] = useState(null);
+  const iniciarRecuperacaoGate = async () => {
+    const phone = String(currentLead.phone || '').replace(/\D/g, '');
+    if (phone.length < 10) { setRecoverWA({ error: 'Informe seu WhatsApp com DDD primeiro.' }); return; }
+    setRecoverWA((r) => ({ ...(r || {}), busy: true, error: null, phone }));
+    try {
+      const data = await startWhatsappRecovery(phone);
+      setRecoverWA({ busy: false, error: null, sent: true, phone, codigo: '', expiresAt: data.expires_at, cooldownAte: Date.now() + 60_000 });
+    } catch (e) {
+      if (e?.code === 'cooldown') {
+        setRecoverWA((r) => ({ ...(r || {}), busy: false, sent: true, phone, codigo: r?.codigo || '', cooldownAte: Date.now() + (e.retry_after_seconds || 60) * 1000, error: e.message }));
+        return;
+      }
+      setRecoverWA((r) => ({ ...(r || {}), busy: false, error: e?.message || 'Não consegui enviar o código.', phone }));
+    }
+  };
+  const finalizarRecuperacaoGate = async () => {
+    if (!recoverWA?.sent || recoverWA.busy) return;
+    if (String(recoverWA.codigo || '').length !== 6) { setRecoverWA((r) => ({ ...r, error: 'Digita os 6 dígitos do código.' })); return; }
+    if (String(paymentGate.password || '').length < 6) { setRecoverWA((r) => ({ ...r, error: 'Define a senha nova (mínimo 6) no campo acima.' })); return; }
+    setRecoverWA((r) => ({ ...r, busy: true, error: null }));
+    try {
+      const data = await finishWhatsappRecovery({ phone: recoverWA.phone, code: recoverWA.codigo, newPassword: paymentGate.password });
+      setRecoverWA(null);
+      paymentGate.onRecovered?.(data);
+    } catch (e) {
+      setRecoverWA((r) => ({ ...r, busy: false, codigo: '', error: e?.message || 'Erro. Tenta de novo.' }));
+    }
+  };
   const opcoes = [
     {
       mode: 'pix',
@@ -145,16 +178,69 @@ const LeadModalOverlay = ({
                   </div>
                 ) : paymentGate.step === 'account' ? (
                   <div className="space-y-3">
-                    <div className="grid grid-cols-2 gap-1 p-1 bg-zinc-900 rounded-2xl border border-white/5">
-                      <button type="button" onClick={() => paymentGate.setAuthMode('signup')} className={`min-h-[44px] py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest touch-manipulation ${paymentGate.authMode === 'signup' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-signup">Criar conta</button>
-                      <button type="button" onClick={() => paymentGate.setAuthMode('login')} className={`min-h-[44px] py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest touch-manipulation ${paymentGate.authMode === 'login' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-login">Já tenho conta</button>
-                    </div>
-                    <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Nome Completo</label><input placeholder="Ex: João da Silva" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={currentLead.name} onChange={e => setCurrentLead({ ...currentLead, name: e.target.value })} data-testid="gate-name" /></div>
+                    {paymentGate.authMode !== 'recover' ? (
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-zinc-900 rounded-2xl border border-white/5">
+                        <button type="button" onClick={() => paymentGate.setAuthMode('signup')} className={`min-h-[44px] py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest touch-manipulation ${paymentGate.authMode === 'signup' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-signup">Criar conta</button>
+                        <button type="button" onClick={() => paymentGate.setAuthMode('login')} className={`min-h-[44px] py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest touch-manipulation ${paymentGate.authMode === 'login' ? 'bg-white text-zinc-950' : 'text-zinc-500'}`} data-testid="gate-tab-login">Já tenho conta</button>
+                      </div>
+                    ) : (
+                      <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest leading-relaxed">
+                        Esqueci minha senha: a loja envia um código de 6 dígitos pro seu WhatsApp, você digita aqui e define a senha nova.
+                      </p>
+                    )}
+                    {paymentGate.authMode !== 'recover' && (
+                      <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Nome Completo</label><input placeholder="Ex: João da Silva" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={currentLead.name} onChange={e => setCurrentLead({ ...currentLead, name: e.target.value })} data-testid="gate-name" /></div>
+                    )}
                     <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">WhatsApp (Com DDD)</label><input placeholder="Ex: 34999999999" type="tel" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={currentLead.phone} onChange={e => setCurrentLead({ ...currentLead, phone: e.target.value.replace(/\D/g, '') })} data-testid="gate-phone" /></div>
-                    <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">Senha</label><input placeholder={paymentGate.authMode === 'signup' ? 'Crie uma senha (mín. 6)' : 'Sua senha'} type="password" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={paymentGate.password} onChange={e => paymentGate.setPassword(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') paymentGate.onAuthSubmit(); }} data-testid="gate-password" /></div>
-                    <button type="button" onClick={paymentGate.onAuthSubmit} disabled={paymentGate.busy} className="w-full py-4 bg-flux text-flux-ink rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-60" data-testid="gate-auth-submit">
-                      {paymentGate.busy ? 'Processando...' : paymentGate.authMode === 'signup' ? 'Criar conta e continuar' : 'Entrar e continuar'}
-                    </button>
+                    <div className="space-y-1"><label className="text-[9px] font-black uppercase text-zinc-500 px-2 tracking-widest">{paymentGate.authMode === 'recover' ? 'Senha nova' : 'Senha'}</label><input placeholder={paymentGate.authMode === 'signup' ? 'Crie uma senha (mín. 6)' : paymentGate.authMode === 'recover' ? 'Senha nova (mín. 6)' : 'Sua senha'} type="password" className="w-full p-3.5 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-bold text-white outline-none focus:border-white/30 client-input" value={paymentGate.password} onChange={e => paymentGate.setPassword(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && paymentGate.authMode !== 'recover') paymentGate.onAuthSubmit(); }} data-testid="gate-password" /></div>
+                    {paymentGate.authMode === 'recover' ? (
+                      recoverWA?.sent ? (
+                        <div className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900 p-4" data-testid="gate-recover-step">
+                          <p className="text-zinc-300 text-[11px] font-bold leading-snug">
+                            Se esse WhatsApp tiver conta, a loja enviou um código de 6 dígitos pra {formatPhoneBR(recoverWA.phone)}. Digita ele aqui. Vale por 10 minutos.
+                          </p>
+                          <input
+                            value={recoverWA.codigo || ''}
+                            onChange={(e) => setRecoverWA((r) => ({ ...r, codigo: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            placeholder="000000"
+                            disabled={recoverWA.busy}
+                            className="w-full py-3.5 bg-zinc-950 border border-white/10 rounded-xl text-center text-[24px] font-black tracking-[0.35em] text-white placeholder:text-zinc-700 outline-none focus:border-flux/50 disabled:opacity-50 client-input"
+                            data-testid="gate-recover-code"
+                            aria-label="Código de 6 dígitos recebido no WhatsApp"
+                          />
+                          {recoverWA.error && <p className="text-amber-300 text-[11px] font-bold">{recoverWA.error}</p>}
+                          <button type="button" onClick={finalizarRecuperacaoGate} disabled={recoverWA.busy || String(recoverWA.codigo || '').length !== 6} className="w-full py-3.5 bg-flux text-flux-ink rounded-xl font-black text-[10px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-50" data-testid="gate-recover-finish">
+                            {recoverWA.busy ? 'Conferindo...' : 'Redefinir senha e continuar'}
+                          </button>
+                          <button type="button" onClick={iniciarRecuperacaoGate} disabled={recoverWA.busy} className="w-full min-h-[44px] py-2 text-zinc-400 font-black text-[10px] uppercase tracking-widest touch-manipulation disabled:opacity-50" data-testid="gate-recover-resend">
+                            Não chegou — reenviar código
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <button type="button" onClick={iniciarRecuperacaoGate} disabled={recoverWA?.busy} className="flex items-center justify-center gap-2 w-full py-4 bg-flux text-flux-ink rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-60" data-testid="gate-recover-start">
+                            <MessageCircle size={13} /> {recoverWA?.busy ? 'Enviando código...' : 'Receber código no meu WhatsApp'}
+                          </button>
+                          {recoverWA?.error && <p className="text-amber-300 text-[11px] font-bold">{recoverWA.error}</p>}
+                        </>
+                      )
+                    ) : (
+                      <button type="button" onClick={paymentGate.onAuthSubmit} disabled={paymentGate.busy} className="w-full py-4 bg-flux text-flux-ink rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-60" data-testid="gate-auth-submit">
+                        {paymentGate.busy ? 'Processando...' : paymentGate.authMode === 'signup' ? 'Criar conta e continuar' : 'Entrar e continuar'}
+                      </button>
+                    )}
+                    {paymentGate.authMode === 'login' && (
+                      <button type="button" onClick={() => { setRecoverWA(null); paymentGate.setAuthMode('recover'); }} className="w-full min-h-[44px] py-1 text-[10px] font-black uppercase tracking-widest text-zinc-400 touch-manipulation" data-testid="gate-forgot">
+                        Esqueci minha senha
+                      </button>
+                    )}
+                    {paymentGate.authMode === 'recover' && (
+                      <button type="button" onClick={() => { setRecoverWA(null); paymentGate.setAuthMode('login'); }} className="w-full min-h-[44px] py-1 text-[10px] font-black uppercase tracking-widest text-zinc-400 touch-manipulation" data-testid="gate-recover-back">
+                        Voltar pro login
+                      </button>
+                    )}
                   </div>
                 ) : paymentGate.step === 'phone_mismatch' ? (
                   <div className="space-y-3" data-testid="gate-phone-mismatch">

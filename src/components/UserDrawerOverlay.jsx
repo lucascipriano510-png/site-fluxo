@@ -334,7 +334,7 @@ const UserDrawerOverlay = ({
                         </div>
                       ) : (
                         <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest leading-relaxed">
-                          Recuperar acesso: informe seu WhatsApp, o código de recuperação que você guardou e a senha nova.
+                          Esqueci minha senha: receba um código de 6 dígitos no seu WhatsApp, digite aqui e defina a senha nova. O código de recuperação guardado também funciona.
                         </p>
                       )}
 
@@ -364,7 +364,7 @@ const UserDrawerOverlay = ({
                         </div>
                         {authMode === 'recover' && (
                           <div className="space-y-1">
-                            <label className="text-[9px] font-black text-zinc-500 uppercase tracking-widest px-1">Código de recuperação</label>
+                            <label className="text-[9px] font-black text-zinc-500 uppercase tracking-widest px-1">Código de recuperação (se você guardou)</label>
                             <input
                               placeholder="FLX-XXXX-XXXX"
                               className="w-full p-4 bg-zinc-900 border border-white/5 rounded-xl text-[16px] font-black tracking-widest text-amber-400 outline-none focus:border-amber-400/40 client-input uppercase"
@@ -397,14 +397,16 @@ const UserDrawerOverlay = ({
                       <button
                         onClick={handleAuthSubmit}
                         disabled={authLoading}
-                        className="w-full py-4 bg-flux text-flux-ink rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 transition-transform touch-manipulation shadow-[0_6px_8px_rgba(0,0,0,0.34)] disabled:opacity-60"
+                        className={authMode === 'recover'
+                          ? "w-full py-3.5 rounded-xl border border-white/15 text-zinc-300 font-black text-[10px] uppercase tracking-widest active:scale-95 touch-manipulation disabled:opacity-60"
+                          : "w-full py-4 bg-flux text-flux-ink rounded-xl font-black text-[11px] uppercase tracking-widest active:scale-95 transition-transform touch-manipulation shadow-[0_6px_8px_rgba(0,0,0,0.34)] disabled:opacity-60"}
                         data-testid="auth-submit"
                       >
-                        {authLoading ? 'Processando...' : authMode === 'login' ? 'Entrar na minha conta' : authMode === 'signup' ? 'Criar minha conta' : 'Redefinir senha e entrar'}
+                        {authLoading ? 'Processando...' : authMode === 'login' ? 'Entrar na minha conta' : authMode === 'signup' ? 'Criar minha conta' : 'Usar código de recuperação'}
                       </button>
 
                       {authMode === 'login' && (
-                        <button onClick={() => setAuthMode('recover')} className="w-full py-1 text-[10px] font-black uppercase tracking-widest text-zinc-500 touch-manipulation" data-testid="auth-forgot">
+                        <button onClick={() => setAuthMode('recover')} className="w-full min-h-[44px] py-1 text-[10px] font-black uppercase tracking-widest text-zinc-400 touch-manipulation" data-testid="auth-forgot">
                           Esqueci minha senha
                         </button>
                       )}
@@ -453,9 +455,9 @@ const UserDrawerOverlay = ({
                           ) : recoverWA?.windowClosed ? (
                             <div className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900 p-4" data-testid="recover-wa-window-closed">
                               <p className="text-zinc-300 text-[11px] font-bold leading-snug">
-                                Pra loja te mandar o código, vocês precisam ter conversado no
-                                WhatsApp nas últimas 24 horas. Chama a loja lá e depois pede
-                                o código de novo — ou usa o código de recuperação no campo acima.
+                                Não consegui enviar o código agora. Chama a loja no WhatsApp
+                                e depois pede o código de novo — ou usa o código de
+                                recuperação no campo acima.
                               </p>
                               <a
                                 href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g, '')}?text=${encodeURIComponent('Oi! Preciso recuperar o acesso da minha conta no site da Fluxo.')}`}
@@ -482,7 +484,7 @@ const UserDrawerOverlay = ({
                                 type="button"
                                 onClick={iniciarRecuperacaoWhats}
                                 disabled={recoverWA?.busy}
-                                className="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl border border-[#25D366] text-[#25D366] text-[10px] font-black uppercase tracking-widest touch-manipulation disabled:opacity-60"
+                                className="flex items-center justify-center gap-2 w-full py-4 rounded-xl bg-[#25D366] text-zinc-950 text-[11px] font-black uppercase tracking-widest touch-manipulation disabled:opacity-60"
                                 data-testid="recover-wa-start"
                               >
                                 <MessageCircle size={13} /> {recoverWA?.busy ? 'Enviando código...' : 'Receber código no meu WhatsApp'}

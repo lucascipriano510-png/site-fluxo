@@ -25,10 +25,9 @@
 // ao navegador) e pede o envio ao endpoint existente da Vercel
 // (api/meta/whatsapp/send.js, modo verification-code) com assinatura
 // HMAC derivada da service key — sem api/ novo e sem segredo novo.
-// Dentro da janela de 24h da Meta o envio é texto livre; fora dela o
-// endpoint responde window_closed/template_required e NADA é enviado
-// (template de autenticação aprovado resolveria, mas submeter template
-// exige o sim da Vitoria). Código: uso único, 10 min, cooldown 60s
+// Template de autenticação fluxo_codigo_acesso aprovado pela Meta em
+// 2026-12-19 é o caminho principal dentro/fora da janela de 24h; sem
+// template, texto livre só dentro da janela. Código: uso único, 10 min, cooldown 60s
 // entre envios, máx. 5 emissões/hora, máx. 5 tentativas de digitação,
 // código novo invalida o anterior.
 //
@@ -653,19 +652,20 @@ serve(async (req) => {
       })
     }
 
-    // ── RECOVER_WHATSAPP_START (conta VERIFICADA: loja envia código) ─
-    // Quem já provou o número recupera recebendo o código no próprio
-    // WhatsApp e digitando no site — a prova é receber no número.
+    // ── RECOVER_WHATSAPP_START (esqueci minha senha) ────────────────
+    // Receber o código no WhatsApp prova a posse do número: NÃO exige
+    // phone_verified_at prévio (ao redefinir, o número fica confirmado).
+    // Resposta genérica: número sem conta recebe o mesmo formato, sem
+    // envio, pra não revelar se existe cadastro naquele WhatsApp.
     if (action === 'recover_whatsapp_start') {
       const phone = normPhone(body.phone)
       if (phone.length < 10) return json({ error: 'WhatsApp inválido (use DDD + número).' }, 400)
       const conta = await getConta(phone)
-      if (!conta) return json({ error: 'Conta não encontrada pra esse WhatsApp.' }, 404)
-      if (!conta.phone_verified_at) {
+      if (!conta) {
         return json({
-          error: 'Esse número ainda não foi confirmado na conta. Usa o código de recuperação ou chama a loja no WhatsApp.',
-          code: 'phone_not_verified',
-        }, 403)
+          ok: true, sent: true, phone,
+          expires_at: new Date(Date.now() + VERIFY_TTL_MIN * 60_000).toISOString(),
+        })
       }
       const emitido: any = await emiteEEnviaCodigo(conta, 'recover')
       if (emitido.error) return json(emitido, emitido.status)
@@ -681,26 +681,36 @@ serve(async (req) => {
       if (!code) return json({ error: 'Digita os 6 dígitos do código.', code: 'invalid_code' }, 400)
 
       const conta = await getConta(phone)
-      if (!conta) return json({ error: 'Conta não encontrada pra esse WhatsApp.' }, 404)
-      if (!conta.phone_verified_at) {
-        return json({
-          error: 'Esse número ainda não foi confirmado na conta. Usa o código de recuperação ou chama a loja no WhatsApp.',
-          code: 'phone_not_verified',
-        }, 403)
+      // Erro genérico: não revela se o número tem conta ou não.
+      const generico = {
+        error: 'Código incorreto ou vencido. Confere os 6 dígitos ou pede um código novo.',
+        code: 'wrong_code',
       }
+      if (!conta) return json(generico, 401)
 
       const confirmado: any = await confirmaCodigo(conta, 'recover', code)
-      if (confirmado.error) return json(confirmado, confirmado.status)
+      if (confirmado.error) {
+        // Rate-limit/tentativas continuam explícitos (não revelam conta:
+        // só quem recebeu código chega aqui); o resto vira genérico.
+        if (['too_many_attempts'].includes(confirmado.code)) {
+          return json(confirmado, confirmado.status)
+        }
+        return json({ ...generico, attempts_left: confirmado.attempts_left ?? null }, 401)
+      }
 
       const novoCodigo = genRecovery()
+      const agoraIso = new Date().toISOString()
       const { error } = await supabase.from('site_accounts').update({
         password_hash: await hashSecret(newPassword),
         recovery_hash: await hashSecret(novoCodigo),
         failed_attempts: 0,
         locked_until: null,
-        updated_at: new Date().toISOString(),
+        // Provou posse do número recebendo o código: fica confirmado.
+        phone_verified_at: conta.phone_verified_at ?? agoraIso,
+        updated_at: agoraIso,
       }).eq('id', conta.id)
       if (error) throw new Error(error.message)
+      conta.phone_verified_at = conta.phone_verified_at ?? agoraIso
 
       const canon = await normalizaTelefone(conta)
       return json({ token: await makeToken(canon), profile: profileOf(conta), recovery: novoCodigo })
