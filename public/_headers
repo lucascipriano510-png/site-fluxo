@@ -1,0 +1,6 @@
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/hero-brand.mp4
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/hero-poster.jpg
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

@@ -1,0 +1,13 @@
+{
+  "name": "site-fluxo",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/p/*", "/s/*", "/qr/*", "/status/*", "/sitemap.xml"]
+  },
+  "observability": { "enabled": true }
+}
