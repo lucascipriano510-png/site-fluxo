@@ -42,7 +42,7 @@ async function run(handler, request, env) {
   let status = 200; const headers = new Headers(); let body = null; let resolveDone;
   const done = new Promise(r => { resolveDone = r; });
   const res = {
-    setHeader: (k, v) => headers.set(k, String(v)),
+    setHeader: (k, v) => { headers.set(k, String(v)); return res; },
     getHeader: k => headers.get(k),
     status(c) { status = c; return res; },
     json(o) { headers.set('content-type', 'application/json'); body = JSON.stringify(o); resolveDone(); return res; },
