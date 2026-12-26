@@ -118,6 +118,37 @@ export function pendingDue({ ageMs, overnight = false, isTest = false, agentOwne
   return ageMs >= waitMs;
 }
 const FOLLOW_UP_MS = 10 * 60 * 1000;
+// Aviso segunda linha do relógio (correção 2026-12-26, caso Antônio
+// final 0029): a sequência aprovada é saudação + 4 fotos Patek primeira
+// linha + aviso, na mesma rodada. Foto já tinha exceção de complemento
+// (10 min), texto não — o aviso esbarrava na trava "última mensagem não
+// é do cliente" (409) logo após as fotos. Exceção ESTREITA: só este
+// texto exato, só se as 4 mensagens imediatamente anteriores forem as
+// fotos internas do Patek primeira linha (4 cores, enviadas pelo
+// agente, há até 10 min). Não abre texto livre: qualquer outro texto,
+// foto faltando/repetida, foto de fora do registro interno ou sequência
+// velha continua 409. Janela 24h, pendente e idempotência intactos.
+export const WATCH_SECOND_LINE_NOTICE = 'Agora só tem Patek. Também tem segunda linha, tá sem foto, é quase idêntico: 179,90 nas cores azul, branco e verde.';
+const WATCH_FIRST_LINE_COLORS = ['preto', 'azul', 'branco', 'verde'];
+export function watchSecondLineNoticeAllowed({ text = '', rows = [], nowMs = Date.now() } = {}) {
+  if (String(text).trim() !== WATCH_SECOND_LINE_NOTICE) return false;
+  const photos = (rows || []).slice(0, 4);
+  if (photos.length < 4) return false;
+  const colors = new Set();
+  for (const row of photos) {
+    if (row?.direction !== 'outbound' || row?.sender !== 'agent' || row?.message_type !== 'image') return false;
+    if (row?.delivery_status && row.delivery_status !== 'sent') return false;
+    const at = Date.parse(row?.message_at || '');
+    if (!Number.isFinite(at) || nowMs - at < 0 || nowMs - at > FOLLOW_UP_MS) return false;
+    const content = String(row?.content || '');
+    const color = WATCH_FIRST_LINE_COLORS.find((c) =>
+      content.includes(`interno/relogios/patek-primeira-${c}.jpg`)
+      && content.includes(`Relógio Patek Philippe primeira linha ${c} — 249,90`));
+    if (!color || colors.has(color)) return false;
+    colors.add(color);
+  }
+  return colors.size === 4;
+}
 const FOLLOW_UP_SILENCE_MS = 2 * 60 * 60 * 1000; // follow-up de quem sumiu: silêncio mínimo desde a última mensagem da loja
 const TEST_PHONES = new Set(['5534998827471', '5534997944272']); // Números de teste (Vitoria e Lucas): o agente responde na hora, sem esperar 15 min.
 const MAX_TEXT_LEN = 1000;
@@ -390,10 +421,10 @@ export default async function handler(req, res) {
     if (!contact) return sendJson(res, 409, { error: 'Contato não encontrado no CRM.' });
     const { data: lastRows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
       params: {
-        select: 'direction,message_at',
+        select: 'direction,message_at,sender,message_type,content,delivery_status',
         contact_id: `eq.${contact.id}`,
         order: 'message_at.desc',
-        limit: 1,
+        limit: 8,
       },
     });
     const { data: lastInboundRows } = await crmStoreRequest(baseUrl, serviceRoleKey, 'whatsapp_crm_messages', {
@@ -435,6 +466,15 @@ export default async function handler(req, res) {
       const lastAt = Date.parse(last?.message_at || '');
       if (!last || last.direction !== 'outbound' || !Number.isFinite(lastAt) || Date.now() - lastAt < FOLLOW_UP_SILENCE_MS) {
         return sendJson(res, 409, { error: 'Follow-up bloqueado: precisa de silêncio de pelo menos 2h desde a última mensagem da loja, dentro da janela de 24h.' });
+      }
+    } else if (last?.direction === 'outbound' && (body.watch_second_line_notice === true || text === WATCH_SECOND_LINE_NOTICE)) {
+      // Aviso exato da segunda linha imediatamente após as 4 fotos do
+      // Patek na mesma rodada (prova no CRM, não na flag de quem chama).
+      // Se o cliente já respondeu, a sequência não é mais imediata e o
+      // aviso segue a regra normal de última inbound — aqui só libera
+      // com as 4 fotos coladas antes.
+      if (!watchSecondLineNoticeAllowed({ text, rows: lastRows || [] })) {
+        return sendJson(res, 409, { error: 'Aviso de segunda linha bloqueado: só o texto exato imediatamente após as 4 fotos internas do Patek primeira linha enviadas pelo agente há até 10 min.' });
       }
     } else if (!last || last.direction !== 'inbound') {
       return sendJson(res, 409, { error: 'A última mensagem não é do cliente; nada a responder.' });
