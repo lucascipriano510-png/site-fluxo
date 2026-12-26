@@ -68,6 +68,35 @@ function safeItems(input) {
   });
 }
 
+
+// A RPC grava os itens como vêm; sem image o admin mostra foto genérica
+// (defeito apontado em 2026-12-26). Completa a foto a partir de products.
+async function enrichItemsImage(items, serviceRoleKey) {
+  const missing = items.filter((item) => !item.image);
+  if (!missing.length) return items;
+  try {
+    const ids = [...new Set(missing.map((item) => item.id))];
+    const products = await rest(
+      `products?select=id,sku,name,image&id=in.(${ids.join(',')})`,
+      serviceRoleKey,
+    );
+    const byId = new Map((products || []).map((p) => [Number(p.id), p]));
+    return items.map((item) => {
+      const product = byId.get(item.id);
+      if (!product) return item;
+      return {
+        ...item,
+        image: item.image || String(product.image || '').slice(0, 2000),
+        sku: item.sku || String(product.sku || '').slice(0, 100),
+        name: item.name && item.name !== 'Produto' ? item.name : String(product.name || item.name).slice(0, 200),
+      };
+    });
+  } catch (error) {
+    console.error('[admin-orders] foto do item não completada', { message: error?.message });
+    return items;
+  }
+}
+
 function unwrapRows(result) {
   return Array.isArray(result) ? (result[0] || null) : result;
 }
@@ -183,7 +212,7 @@ export default async function handler(req, res) {
         if (name.length < 1 || phone.length < 10 || phone.length > 15 || !Number.isFinite(value) || value <= 0 || !orderNumber) {
           return sendJson(res, 400, { error: 'Dados da venda inválidos.' });
         }
-        const items = safeItems(body.items);
+        const items = await enrichItemsImage(safeItems(body.items), serviceRoleKey);
         const result = await rest('rpc/fluxo_create_whatsapp_sale', serviceRoleKey, {
           method: 'POST', body: JSON.stringify({
             p_request_id: requestId,
