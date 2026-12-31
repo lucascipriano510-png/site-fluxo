@@ -202,7 +202,7 @@
           <svg class="boot-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
         </div>
       </header>
-      <div class="boot-benefits"><span>⚡ Entrega no mesmo dia em Uberaba</span><span>◎ Retire na loja</span><span>Até 2x no cartão a partir de R$50</span><span>5% OFF no Pix</span></div>
+      <div class="boot-benefits"><span id="boot-entrega">⚡ Entrega no mesmo dia em Uberaba</span><span>◎ Retire na loja</span><span>Até 2x no cartão a partir de R$50</span><span>5% OFF no Pix</span></div>
       <main class="boot-hero">
         <img src="/hero-poster.jpg" alt="" fetchpriority="high" />
         <div class="boot-hero-overlay"><div class="boot-hero-title">Grife masculina<br />em Uberaba</div><span class="boot-hero-cta">Ver catálogo</span></div>
@@ -216,9 +216,9 @@
         </div>
       </div>
       <div class="boot-natal-wrap" id="boot-natal"><div class="boot-natal">
-        <div class="boot-natal-eyebrow">NATAL NA FLUXO</div>
-        <div class="boot-natal-text">Presente com troca de tamanho ou cor em até 7 dias — entrega no mesmo dia em Uberaba, 5% OFF no Pix ou até 2x no cartão em compras a partir de R$50.</div>
-        <span class="boot-natal-cta">Ver peças pra presentear</span>
+        <div class="boot-natal-eyebrow">VIRADA NA FLUXO</div>
+        <div class="boot-natal-text" id="boot-virada-text">Hoje, 31/12, a loja tá aberta e entrega no mesmo dia em Uberaba. No feriado fechamos e voltamos terça-feira, 05/01.</div>
+        <span class="boot-natal-cta">Ver peças</span>
       </div></div>
       <div class="boot-search"><svg style="flex:none;color:#9ca3af" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Busque peça, cor, tamanho, preço</div>
       <div class="boot-cats"><div class="boot-cats-label">Categorias</div>
@@ -226,8 +226,18 @@
       </div>
     </div>
     <script>
-      // Faixa de Natal do shell segue o mesmo auto-off do App (25/12).
-      try { if (Date.now() > new Date('2026-12-25T23:59:59-03:00').getTime()) { var _bn = document.getElementById('boot-natal'); if (_bn) _bn.remove(); } } catch (e) {}
+      // Virada de ano: 31/12 aberto; 01/01–04/01 fechado, volta terça-feira,
+      // 05/01; depois a faixa some e a entrega volta ao normal sozinha.
+      try {
+        var _d = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+        var _bn = document.getElementById('boot-natal');
+        if (_d >= '2027-01-01' && _d <= '2027-01-04') {
+          var _t = document.getElementById('boot-virada-text');
+          if (_t) _t.textContent = 'Estamos fechados no feriado e voltamos terça-feira, 05/01. Pode olhar as peças e chamar no WhatsApp que a gente responde na volta.';
+          var _e = document.getElementById('boot-entrega');
+          if (_e) _e.textContent = '⚡ Entrega volta terça-feira, 05/01';
+        } else if (_d !== '2026-12-31' && _bn) _bn.remove();
+      } catch (e) {}
     </script>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>

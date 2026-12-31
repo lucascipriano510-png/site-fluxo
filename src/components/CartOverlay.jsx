@@ -1,4 +1,5 @@
 import React from 'react';
+import { entregaLabel } from '../lib/feriado';
 import PixIcon from './PixIcon';
 import { useDialogLayer } from '../hooks/useDialogLayer';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -217,7 +218,7 @@ const CartOverlay = ({
                 </div>
                 {/* Entrega local — diferencial Uberaba */}
                 <div className="flex flex-col gap-2 mb-4 p-3 rounded-2xl" style={{ background: 'var(--flux-gunmetal)', border: '1px solid var(--flux-border)' }}>
-                   <div className="flex items-center gap-2"><Zap size={13} className="text-flux-deep shrink-0" /><span className="text-[10px] font-bold text-white">Entrega no mesmo dia em Uberaba</span></div>
+                   <div className="flex items-center gap-2"><Zap size={13} className="text-flux-deep shrink-0" /><span className="text-[10px] font-bold text-white">{entregaLabel()}</span></div>
                    <div className="flex items-center gap-2"><MapPin size={13} className="text-flux-deep shrink-0" /><span className="text-[10px] font-bold text-zinc-300">Ou retire na loja</span></div>
                    <div className="flex items-center gap-2"><Truck size={13} className="text-zinc-500 shrink-0" /><span className="text-[10px] font-bold text-zinc-500">Outras regiões: frete combinado no WhatsApp</span></div>
                 </div>

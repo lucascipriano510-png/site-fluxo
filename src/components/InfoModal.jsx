@@ -1,4 +1,5 @@
 import React from 'react';
+import { estadoFeriado, RETORNO } from '../lib/feriado';
 import { X, MapPin, Truck, ShieldCheck, MessageCircle } from 'lucide-react';
 
 // ──────────────────────────────────────────────────────────────
@@ -22,7 +23,7 @@ const InfoModal = ({ page, config, onClose }) => {
       sections: [
         { h: 'Quem somos', p: `A ${brand} é loja física de streetwear e peças premium em ${city}. Coleções limitadas, peça selecionada uma a uma — sem atacado de qualidade duvidosa.` },
         { h: 'Como funciona', p: 'Você escolhe no site e finaliza pelo WhatsApp, com atendimento humano antes e depois da compra.' },
-        { h: 'Entrega', p: `Entrega no mesmo dia em ${cityShort}, retirada na loja ou envio para todo o Brasil com frete combinado no atendimento.` },
+        { h: 'Entrega', p: `${estadoFeriado() === 'feriado' ? `Loja fechada no feriado, voltamos ${RETORNO}; entrega e retirada voltam nesse dia.` : `Entrega no mesmo dia em ${cityShort}, retirada na loja`} ou envio para todo o Brasil com frete combinado no atendimento.` },
       ],
     },
     trocas: {

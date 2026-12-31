@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { Plus, Minus, Trash2, X, Search, LayoutDashboard, ShoppingBag, Package, Box, MessageCircle, Zap, Info, Star, ChevronRight, ChevronLeft, ChevronDown, ArrowRight, Layers, Settings, MapPin, User, CheckCircle2, LogOut, ClipboardList, Database, Image as ImageIcon, ZoomIn, Truck, Check, Flame, ShieldCheck, Award, CreditCard, Lock, Megaphone, Instagram, Menu, Share2, Bell, Ruler, Ticket } from 'lucide-react';
 import { fetchProducts, upsertProduct, deleteProduct, uploadImage, uploadVideo, fetchAllKitItems } from './lib/supabase';
+import { estadoFeriado, entregaLabel, RETORNO } from './lib/feriado';
 import OfferCountdown from './components/OfferCountdown';
 import ProductReviewsList from './components/ProductReviewsList';
 import StarRatingInline from './components/StarRatingInline';
@@ -581,6 +582,22 @@ function App() {
   const [selectedProduct, setSelectedProduct] = useState(null);
   // Deeplink de peca esgotada/inexistente: aviso + parecidas (nunca home muda)
   const [produtoIndisponivel, setProdutoIndisponivel] = useState(null);
+  // Rota inexistente (soft-404): link errado caía na home sem aviso. Rotas reais da
+  // loja: /, /p/<sku> e /paginaN — qualquer outra ganha aviso com saída, nunca silêncio.
+  const [rotaInvalida, setRotaInvalida] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    const path = window.location.pathname;
+    return /^\/?$|^\/p\/|^\/pagina\d*\/?$|^\/pagina\/\d+\/?$/i.test(path) ? null : path;
+  });
+  useEffect(() => {
+    if (!rotaInvalida) return;
+    document.title = 'Página não encontrada | FLUXO OUTLET';
+    const meta = document.createElement('meta');
+    meta.name = 'robots'; meta.content = 'noindex';
+    document.head.appendChild(meta);
+    const t = setTimeout(() => document.querySelector('[data-testid="rota-invalida"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350);
+    return () => { clearTimeout(t); meta.remove(); };
+  }, [rotaInvalida]);
   useEffect(() => {
     if (!produtoIndisponivel) return;
     const t = setTimeout(() => document.querySelector('[data-testid="produto-indisponivel"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350);
@@ -1184,7 +1201,9 @@ function App() {
     setIsAdmin(false);
   };
 
-  const categories = useMemo(() => ['TODOS', ...new Set((products || []).filter(p => !p.is_kit).map(p => p.category))], [products]);
+  // Categoria só aparece com peça vendável (ativa e com estoque): sem isso
+  // tile vazio (TESTES, RELÓGIOS) levava o cliente pra grade com 0 peças.
+  const categories = useMemo(() => ['TODOS', ...new Set((products || []).filter(p => !p.is_kit && p.is_active !== false && (p.stock || 0) > 0).map(p => p.category))], [products]);
 
   // ── Carrossel INFINITO de categorias (mobile) ──
   // 3 cópias da fileira + "teleporte" invisível nas bordas: passou de 1.5x a
@@ -3071,7 +3090,7 @@ function App() {
       >
         <div className="flex items-center gap-6 lg:gap-10 px-6 shrink-0">
           {[
-            { icon: <Zap size={13} />, label: 'Entrega no mesmo dia em Uberaba' },
+            { icon: <Zap size={13} />, label: entregaLabel() },
             { icon: <MapPin size={13} />, label: 'Retire na loja' },
             { icon: <CreditCard size={13} />, label: 'Até 2x no cartão a partir de R$50' },
             { icon: <PixIcon size={13} />, label: '5% OFF no Pix' },
@@ -3146,35 +3165,56 @@ function App() {
         );
       })()}
 
-      {/* Faixa de Natal — só na temporada (20/nov a 25/dez), só fatos que já
-          existem no site: entrega mesmo dia, Pix, até 2x no cartão a partir
-          de R$50 e a política de troca
-          publicada (7 dias, sem uso, com etiqueta). Sem oferta inventada. */}
+      {/* Faixa de virada de ano (31/12/2026–04/01/2027): hoje aberto com
+          entrega no mesmo dia; feriado fechado, volta terça-feira, 05/01.
+          Troca sozinha por data (lib/feriado) e some no retorno. */}
       {(() => {
-        const hoje = new Date();
-        const temporada = (hoje.getMonth() === 10 && hoje.getDate() >= 20) || (hoje.getMonth() === 11 && hoje.getDate() <= 25);
-        if (!temporada) return null;
+        const estado = estadoFeriado();
+        if (estado === 'normal') return null;
         return (
-          <section className="flux-natal-wrap" data-testid="faixa-natal">
+          <section className="flux-natal-wrap" data-testid="faixa-virada">
             <div className="flux-natal">
               <div className="min-w-0 flex-1">
-                <p className="flux-natal-eyebrow">Natal na Fluxo</p>
+                <p className="flux-natal-eyebrow">Virada na Fluxo</p>
                 <p className="flux-natal-text">
-                  Presente com troca de tamanho ou cor em até 7 dias — entrega no mesmo dia em Uberaba, 5% OFF no Pix ou até 2x no cartão em compras a partir de R$50.
+                  {estado === 'hoje'
+                    ? `Hoje, 31/12, a loja tá aberta e entrega no mesmo dia em Uberaba. No feriado fechamos e voltamos ${RETORNO}.`
+                    : `Estamos fechados no feriado e voltamos ${RETORNO}. Pode olhar as peças e chamar no WhatsApp que a gente responde na volta.`}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => document.getElementById('products-grid-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                data-testid="faixa-natal-cta"
+                data-testid="faixa-virada-cta"
                 className="flux-natal-cta"
               >
-                Ver peças pra presentear
+                Ver peças
               </button>
             </div>
           </section>
         );
       })()}
+
+      {rotaInvalida && !productPageOpen && (
+        <section className="mx-6 lg:mx-auto lg:max-w-[900px] mt-6 rounded-3xl border border-white/10 bg-zinc-950/70 p-6 text-center" style={{ scrollMarginTop: '96px' }} data-testid="rota-invalida">
+          <h2 className="text-xl font-black uppercase text-white">Esse link não existe</h2>
+          <p className="mt-2 text-[13px] leading-relaxed text-zinc-400">
+            O endereço pode estar errado ou ser de uma página que já saiu. A vitrine está logo abaixo — ou chama no WhatsApp que a gente te mostra a peça.
+          </p>
+          <div className="mt-5 flex flex-col sm:flex-row justify-center gap-2.5">
+            <button type="button"
+              onClick={() => { setRotaInvalida(null); window.history.replaceState(window.history.state, '', '/'); }}
+              className="inline-flex items-center justify-center min-h-[48px] px-6 rounded-full border border-white/25 text-white text-[11px] font-black uppercase tracking-widest hover:bg-white hover:text-zinc-950 active:scale-95 transition-all touch-manipulation">
+              Ver a vitrine
+            </button>
+            <a href={`https://wa.me/${String(config?.whatsapp || '5534984148067').replace(/\D/g, '')}?text=${encodeURIComponent('Olá! Abri um link da Fluxo Outlet e caiu numa página que não existe. Podem me ajudar?')}`}
+              target="_blank" rel="noopener noreferrer" data-testid="rota-invalida-whatsapp"
+              className="inline-flex items-center justify-center min-h-[48px] px-6 rounded-full border border-[#25D366] text-[#25D366] text-[11px] font-black uppercase tracking-widest active:scale-95 transition-all touch-manipulation">
+              Perguntar no WhatsApp
+            </a>
+          </div>
+        </section>
+      )}
 
       {produtoIndisponivel && !productPageOpen && (() => {
         const found = produtoIndisponivel.found;

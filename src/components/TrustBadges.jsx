@@ -1,4 +1,5 @@
 import { ArrowRight, Instagram, MapPin, MessageCircle, ShieldCheck, Zap } from 'lucide-react';
+import { estadoFeriado, RETORNO } from '../lib/feriado';
 
 // Extraído do App.jsx (verbatim) — recebe estado/handlers do App por props.
 const TrustBadges = ({
@@ -25,8 +26,8 @@ const TrustBadges = ({
             <div className="flex items-start gap-3 border-t border-white/7 p-3 sm:border-l sm:border-t-0">
               <Zap size={18} className="text-flux-deep shrink-0 mt-0.5" />
               <div>
-                <p className="text-[11px] font-black uppercase tracking-wide text-white leading-tight">Entrega no mesmo dia</p>
-                <p className="text-[10px] font-medium text-zinc-400 mt-1 leading-snug">Recebeu hoje em {(config.location || 'Uberaba, MG').split(',')[0]}? A gente entrega hoje.</p>
+                <p className="text-[11px] font-black uppercase tracking-wide text-white leading-tight">{estadoFeriado() === 'feriado' ? `Entrega volta ${RETORNO}` : 'Entrega no mesmo dia'}</p>
+                <p className="text-[10px] font-medium text-zinc-400 mt-1 leading-snug">{estadoFeriado() === 'feriado' ? `Loja fechada no feriado, voltamos ${RETORNO}.` : `Recebeu hoje em ${(config.location || 'Uberaba, MG').split(',')[0]}? A gente entrega hoje.`}</p>
               </div>
             </div>
             <div className="flex items-start gap-3 border-t border-white/7 p-3 sm:border-l sm:border-t-0">

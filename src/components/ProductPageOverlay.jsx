@@ -17,6 +17,7 @@ import { hasSizeGuide } from './SizeGuideModal';
 import { isOfferLive, offerEndsAt, offerPercent, offerPrice } from '../lib/offers';
 import { buildMobileSrcSet, buildSrcSet, optimizeImage, supabaseTransform, warmImages } from '../lib/images';
 import PixIcon from './PixIcon';
+import { entregaHojeLabel } from '../lib/feriado';
 import { useDialogLayer } from '../hooks/useDialogLayer';
 import { emitSignal } from '../lib/leadSignals';
 import { trackEvent } from '../lib/metaPixel';
@@ -960,7 +961,7 @@ const ProductPageOverlay = ({
                   </div>
                   <div className="flex flex-col items-center gap-2 text-center">
                     <div className="w-11 h-11 rounded-full bg-zinc-900 border border-white/10 flex items-center justify-center"><Truck size={16} className="text-flux-deep"/></div>
-                    <span className="text-[9px] font-black text-zinc-500 uppercase tracking-wide leading-tight">{`Entrega Hoje ${cityShort}`}</span>
+                    <span className="text-[9px] font-black text-zinc-500 uppercase tracking-wide leading-tight">{entregaHojeLabel(cityShort)}</span>
                   </div>
                   <div className="flex flex-col items-center gap-2 text-center">
                     <div className="w-11 h-11 rounded-full bg-zinc-900 border border-white/10 flex items-center justify-center"><MessageCircle size={16} className="text-whatsapp"/></div>
@@ -1175,7 +1176,7 @@ const ProductPageOverlay = ({
                     </div>
                     <div className="flex flex-col items-center gap-2 text-center">
                       <div className="w-11 h-11 rounded-full bg-zinc-900 border border-white/10 flex items-center justify-center"><Truck size={17} className="text-flux-deep"/></div>
-                      <span className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">{`Entrega Hoje ${cityShort}`}</span>
+                      <span className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">{entregaHojeLabel(cityShort)}</span>
                     </div>
                     <div className="flex flex-col items-center gap-2 text-center">
                       <div className="w-11 h-11 rounded-full bg-zinc-900 border border-white/10 flex items-center justify-center"><MessageCircle size={17} className="text-whatsapp"/></div>

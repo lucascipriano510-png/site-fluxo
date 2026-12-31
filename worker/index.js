@@ -85,6 +85,14 @@ export default {
   async fetch(request, env) {
     const handled = await handle(request, env);
     if (handled) return handled;
-    return env.ASSETS.fetch(request);
+    const res = await env.ASSETS.fetch(request);
+    // Soft-404: rota que não existe respondia 200 + home. A tela já avisa
+    // "Esse link não existe"; agora o status também é 404 de verdade.
+    // Rotas reais: /, /paginaN, /admin/*, /lab/* e arquivos com extensão.
+    const path = new URL(request.url).pathname;
+    const real = path === '/' || /^\/pagina\d*\/?$/i.test(path) || /^\/pagina\/\d+\/?$/i.test(path)
+      || path.startsWith('/admin/') || path.startsWith('/lab/') || /\.[a-z0-9]+$/i.test(path);
+    if (!real && res.status === 200) return new Response(res.body, { status: 404, headers: res.headers });
+    return res;
   },
 };
